@@ -1246,3 +1246,14 @@ thesis ← S1、S3　fundamentals ← S1、S3　valuation ← S4　risks ← S5�
 复测：同一请求"在估值前加一个同业对比步骤，并设一个检查点汇合"，**一轮成功**（`assist.end{state:"done", applied:true}`，49 401 tokens、约 0.008 USD），草稿 6 步 → 7 步、`draftRevision` 1 → 2。
 > 教训：助手与生成共用同一个 `submit_result` 通道，但**输出体积**才是真实模型上的主要失败面；mock 与单测证明不了这一点，所以真实引擎冒烟应作为每次修改助手提示词/schema 的回归步骤。
 
+
+---
+
+## 迭代 1 终评与提交（Final Review · Iteration 1）
+
+对照 §4 变更计划逐项核对：后端 12 个新服务模块 + 路由 + 迁移 0010 + 契约/金标夹具，前端 `lib/workflow/*`、`components/workflow/*`、编辑器/列表页、生成遮罩时间线、报告元信息均已落地；`run_manager.py` 净增 24 行（≤40，I-W9 门面化）；`grep -r create_all api/app` 为空；Alembic 单头 `0010_workflow_graph`；`web` 无新增 LLM 依赖（仅 `@xyflow/react`，懒加载，首屏不含）。
+
+终评门禁（实测）：pytest 2797 passed / 10 skipped / 0 failed（5 分片并行，每个进程独立临时库）；vitest 1055 passed / 1 skipped；`tsc`、`eslint`、`ruff` 全绿；`next build` 通过；`check-bundle`：首屏 228.0 ≤ 245 kB，编辑器路由 209.9 ≤ 230 kB，三个首屏路由不含 xyflow（AC-35 通过）。
+
+终评修正：`snapshot.py` 多余空行（风格）。未发现需要改动逻辑的缺陷；已知观察项——vitest 在后端 pytest 并行占满 CPU 时，`a11y.test.tsx` 等偶发超时/环境销毁后的异步回调报错（`window is not defined`），空闲时复跑全绿，属既有测试的时序敏感，与本特性无关。
+特性代码已由提交 `d01fcb4`（174 个文件，仅含本特性）落库；与本特性无关的 `CLAUDE.md`、`.claude-index/`、LOGO 候选图在各自的独立提交中，未混入。本次终评只追加此记录。
