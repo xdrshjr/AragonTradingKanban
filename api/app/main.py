@@ -52,6 +52,8 @@ from .routers import (
     watchlist,
     workflows,
     workflows_assist,
+    workflows_routing,
+    workflows_trials,
 )
 from .security import csrf, deps, policy
 from .services import (
@@ -470,6 +472,10 @@ def create_app() -> FastAPI:
     app.include_router(admin.router, prefix=api_prefix, dependencies=gated)
     # 研究流程图：先挂助手路由，使字面量 `/assists/…` 先于 `/{id}/…` 匹配。
     app.include_router(workflows_assist.router, prefix=api_prefix, dependencies=gated)
+    # 迭代 2：`/starters`、`/routing` 同为字面量路径，必须先于 `workflows.router` 的 `/{template_id}`。
+    app.include_router(workflows_routing.router, prefix=api_prefix, dependencies=gated)
+    # 迭代 2：试运行 / 运行记录 / 回放（`/trials/{id}`、`/runs/{id}/trace` 为字面量前缀路径，同样先挂）。
+    app.include_router(workflows_trials.router, prefix=api_prefix, dependencies=gated)
     app.include_router(workflows.router, prefix=api_prefix, dependencies=gated)
     if settings.auth_test_hooks:
         # e2e 钩子：**不进策略表**（`policy.EXEMPT_PREFIXES`），默认配置下该路由 404。

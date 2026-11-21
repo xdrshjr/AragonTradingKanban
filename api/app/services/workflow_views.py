@@ -27,6 +27,7 @@ from ..schemas.workflow import (
     doc_from_json,
 )
 from . import workflow_contract as C
+from . import workflow_effect, workflow_routing
 from .workflow_validator import content_hash
 
 #: Worst-case extra bytes the `base_digest` of a follow-up run adds to `prompt.md` (spec §3.5.4).
@@ -66,7 +67,7 @@ def _runs_since(db: Session, template_ids: Iterable[str], days: int) -> dict[str
     rows = db.execute(
         select(WorkflowVersion.template_id, func.count(Run.id))
         .join(Run, Run.workflow_version_id == WorkflowVersion.id)
-        .where(Run.started_at >= cutoff, WorkflowVersion.template_id.in_(list(template_ids)))
+        .where(Run.is_production, Run.started_at >= cutoff, WorkflowVersion.template_id.in_(list(template_ids)))
         .group_by(WorkflowVersion.template_id)
     ).all()
     return {template_id: int(count) for template_id, count in rows}
@@ -86,6 +87,7 @@ def summarize(db: Session, rows: Sequence[WorkflowTemplate]) -> list[TemplateSum
     latest = _latest_versions(db, rows)
     names = _user_names(db, (row.updated_by for row in rows))
     runs = _runs_since(db, (row.id for row in rows), 30)
+    routed = workflow_routing.routed_markets_by_template(db)
     out: list[TemplateSummary] = []
     for row in rows:
         version = latest.get(row.current_version_id or "")
@@ -104,6 +106,7 @@ def summarize(db: Session, rows: Sequence[WorkflowTemplate]) -> list[TemplateSum
                 updatedAt=row.updated_at,
                 updatedByName=names.get(row.updated_by or ""),
                 runs30d=runs.get(row.id, 0),
+                routedMarkets=routed.get(row.id, []),
             )
         )
     return out
@@ -156,9 +159,12 @@ def detail(db: Session, row: WorkflowTemplate, validation: ValidationReport, doc
     """`TemplateDetail` for a template whose draft already parsed and validated."""
     meta = summarize(db, [row])[0]
     versions, _next = list_versions(db, row.id, limit=C.MAX_VERSIONS_PER_TEMPLATE)
+    from .workflow_trial import draft_trial_hint  # local: workflow_trial imports workflow_service → this module
+
+    hint = draft_trial_hint(db, row, content_hash(doc))
     return TemplateDetail(
         meta=meta,
-        draft=DraftState(doc=doc, revision=row.draft_revision, validation=validation, dirty=meta.dirty),
+        draft=DraftState(doc=doc, revision=row.draft_revision, validation=validation, dirty=meta.dirty, trial=hint),
         versions=versions,
     )
 
@@ -240,14 +246,15 @@ def usage(db: Session, template_id: str, days: int) -> dict[str, Any]:
     if by_id:
         rows = db.execute(
             select(Run.workflow_version_id, Run.status, Run.workflow_adherence, func.count(Run.id))
-            .where(Run.workflow_version_id.in_(list(by_id)), Run.started_at >= cutoff)
+            .where(Run.is_production, Run.workflow_version_id.in_(list(by_id)), Run.started_at >= cutoff)
             .group_by(Run.workflow_version_id, Run.status, Run.workflow_adherence)
         ).all()
         for version_id, status, adherence, count in rows:
             _add_stat(stats[version_id], status, adherence, int(count))
         for version_id, count in _fallback_counts(db, list(by_id), cutoff).items():
             stats[version_id]["fallbacks"] = count
-    return {"byVersion": [stats[version.id] for version in versions]}
+    legacy = {"byVersion": [stats[version.id] for version in versions]}
+    return workflow_effect.extend_usage(db, template_id, days, legacy)
 
 
 def _fallback_counts(db: Session, version_ids: list[str], cutoff: str) -> dict[str, int]:
@@ -258,7 +265,12 @@ def _fallback_counts(db: Session, version_ids: list[str], cutoff: str) -> dict[s
     )
     rows = db.execute(
         select(Run.workflow_version_id, func.count(Run.id))
-        .where(Run.workflow_version_id.in_(version_ids), Run.started_at >= cutoff, Run.id.in_(fell_back))
+        .where(
+            Run.is_production,
+            Run.workflow_version_id.in_(version_ids),
+            Run.started_at >= cutoff,
+            Run.id.in_(fell_back),
+        )
         .group_by(Run.workflow_version_id)
     ).all()
     return {version_id: int(count) for version_id, count in rows}

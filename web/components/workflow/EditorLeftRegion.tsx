@@ -20,6 +20,8 @@ import { Inspector } from './Inspector';
 import { StructurePane } from './StructurePane';
 import { useContainerSize } from './useContainerSize';
 
+const ReplayOverlay = dynamic(() => import('./ReplayOverlay').then((module) => module.ReplayOverlay), { ssr: false });
+
 const WorkflowCanvas = dynamic(() => import('./WorkflowCanvas'), {
   ssr: false,
   loading: () => (
@@ -71,6 +73,7 @@ export function EditorLeftRegion({ leftPx, className }: EditorLeftRegionProps) {
   const { height } = useContainerSize(ref);
   const inner = useInnerLayout(leftPx, height);
   const [structureOpen, setStructureOpen] = useState(false);
+  const replaying = useWorkflowStore((state) => state.mode === 'replay');
   const hasSelection = useWorkflowStore((state) => state.selection.nodes.length + state.selection.edges.length > 0);
   const setSelection = useWorkflowStore((state) => state.setSelection);
   const dockBar = inner.dock === 'collapsed';
@@ -95,7 +98,11 @@ export function EditorLeftRegion({ leftPx, className }: EditorLeftRegionProps) {
           <StructurePane mode="icon" onOpen={() => setStructureOpen((open) => !open)} />
         )}
         <div className="relative min-w-0 flex-1" data-testid="wf-canvas-region">
-          <WorkflowCanvas />
+          {/* 回放期间编辑画布保持挂载但 inert（视口与选中原样保留），回放视图叠在上面（§10.3.3.3）。 */}
+          <div className="h-full" inert={replaying}>
+            <WorkflowCanvas />
+          </div>
+          {replaying ? <ReplayOverlay /> : null}
           {inner.structure === 'icon' && structureOpen ? (
             <OverlayPanel side="left" width={STRUCTURE_W} onEscape={() => setStructureOpen(false)}>
               <StructurePane />

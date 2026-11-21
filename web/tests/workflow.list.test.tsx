@@ -30,6 +30,7 @@ function template(overrides: Partial<TemplateSummary>): TemplateSummary {
     updatedAt: '2026-11-19T00:00:00Z',
     updatedByName: 'alice',
     runs30d: 12,
+    routedMarkets: [],
     ...overrides,
   };
 }

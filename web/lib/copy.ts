@@ -658,7 +658,7 @@ export const copy = {
     gateOverride: '仍然生成',
     gateCancel: '取消',
     overridden: '已按预算覆盖继续生成',
-    kinds: { run: '生成', ask_deep: '深度追问', workflow_assist: '流程设计助手' },
+    kinds: { run: '生成', ask_deep: '深度追问', workflow_assist: '流程设计助手', workflow_trial: '流程试运行' },
     state: { ok: '额度充足', near: '接近上限', exceeded: '已超上限', unlimited: '不限额' },
     /** ★v7（H7）：成本三态的三个标签 —— **永不合并成一个数**（R-31）。 */
     confirmed: '已确认成本',

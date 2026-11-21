@@ -2,7 +2,7 @@
 
 import { Eye, GitCompare, RotateCcw, Undo2 } from 'lucide-react';
 import dynamic from 'next/dynamic';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 import { Button } from '@/components/ui/Button';
 import { ConfirmDialog } from '@/components/ui/ConfirmDialog';
@@ -12,7 +12,8 @@ import { adminApi } from '@/lib/api.admin';
 import { diffDocs } from '@/lib/workflow/canvasModel';
 import { canvasCopy } from '@/lib/workflow/copy.canvas';
 import { useWorkflowStore } from '@/lib/workflow/store';
-import type { VersionDetail, VersionSummary } from '@/lib/workflow/types';
+import { ADHERENCE_LABELS, trialCopy } from '@/lib/workflow/copy.trial';
+import type { TrialSummary, UsageRow, VersionDetail, VersionSummary } from '@/lib/workflow/types';
 
 import { VersionDiff } from './VersionDiff';
 
@@ -66,8 +67,67 @@ function VersionViewer({ detail, mode, onClose }: ViewerProps) {
   );
 }
 
+/** 某版本的验证证据：最近一次试运行 + 近 30 天生产遵循度（§10.3.2.7，设默认前的参考）。 */
+interface Verification {
+  lastTrial: TrialSummary | null;
+  usage: UsageRow | null;
+}
+
+function VerificationCell({ evidence }: { evidence: Verification | null }) {
+  const v = trialCopy.versions;
+  if (!evidence) return <span className="text-[var(--text-tertiary)]">…</span>;
+  const { lastTrial, usage } = evidence;
+  const trialText = lastTrial
+    ? v.lastTrial(lastTrial.adherence ? ADHERENCE_LABELS[lastTrial.adherence] : '—', lastTrial.groundedRatio !== null ? lastTrial.groundedRatio.toFixed(2) : '—')
+    : v.noTrial;
+  const prodText = usage && usage.runs > 0 ? v.production(usage.adherence.full, usage.adherence.partial, usage.adherence.none) : v.noProduction;
+  return (
+    <span className="flex flex-col text-[11px] text-[var(--text-tertiary)]" data-testid="wf-version-verification">
+      <span>{trialText}</span>
+      <span>{prodText}</span>
+    </span>
+  );
+}
+
+/** 参考信息取不到就当没有：任何失败（含接口缺失）都回退到空，绝不影响版本表本身。 */
+async function orElse<T>(load: () => Promise<T>, fallback: T): Promise<T> {
+  try {
+    return (await load()) ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+
+/** 一次性取该模板的试运行与用量，按版本号索引。 */
+function useVerification(templateId: string): Record<number, Verification> | null {
+  const [byVersion, setByVersion] = useState<Record<number, Verification> | null>(null);
+  useEffect(() => {
+    if (!templateId) return undefined;
+    let alive = true;
+    void Promise.all([
+      orElse(() => adminApi.workflows.trials(templateId, 50), { items: [] as TrialSummary[] }),
+      orElse(() => adminApi.workflows.usage(templateId, 30), { byVersion: [] as UsageRow[] }),
+    ]).then(([trials, usage]) => {
+      if (!alive) return;
+      const map: Record<number, Verification> = {};
+      for (const trial of trials.items) {
+        if (trial.sourceKind !== 'version' || trial.version === null || trial.status === 'running') continue;
+        const entry = (map[trial.version] ??= { lastTrial: null, usage: null });
+        if (!entry.lastTrial) entry.lastTrial = trial; // 列表按时间倒序：第一条即最近
+      }
+      for (const row of usage.byVersion) (map[row.version] ??= { lastTrial: null, usage: null }).usage = row;
+      setByVersion(map);
+    });
+    return () => {
+      alive = false;
+    };
+  }, [templateId]);
+  return byVersion;
+}
+
 interface RowProps {
   version: VersionSummary;
+  evidence: Verification | null;
   isLatest: boolean;
   readOnly: boolean;
   busy: boolean;
@@ -75,7 +135,7 @@ interface RowProps {
   onAsk: (kind: 'restore' | 'rollback', version: VersionSummary) => void;
 }
 
-function VersionRow({ version, isLatest, readOnly, busy, onOpen, onAsk }: RowProps) {
+function VersionRow({ version, evidence, isLatest, readOnly, busy, onOpen, onAsk }: RowProps) {
   const v = canvasCopy.versions;
   return (
     <tr className="border-t border-[var(--border-subtle)]" data-testid={`wf-version-${version.version}`}>
@@ -88,6 +148,9 @@ function VersionRow({ version, isLatest, readOnly, busy, onOpen, onAsk }: RowPro
         {version.changeNote || '—'}
       </td>
       <td className="px-3 py-1 text-[var(--text-tertiary)]">{v.steps(version.stepCount)}</td>
+      <td className="px-3 py-1">
+        <VerificationCell evidence={evidence} />
+      </td>
       <td className="px-3 py-1 text-[var(--text-tertiary)]">{version.publishedByName ?? '—'}</td>
       <td className="px-3 py-1 text-[11px] text-[var(--text-tertiary)]">{formatTime(version.publishedAt)}</td>
       <td className="px-3 py-1">
@@ -117,6 +180,7 @@ export function VersionsPanel() {
   const [viewer, setViewer] = useState<{ detail: VersionDetail; mode: Mode } | null>(null);
   const [pending, setPending] = useState<Pending>(null);
   const [busy, setBusy] = useState(false);
+  const verification = useVerification(templateId);
   const v = canvasCopy.versions;
 
   const open = async (version: VersionSummary, mode: Mode): Promise<void> => {
@@ -156,6 +220,7 @@ export function VersionsPanel() {
             <VersionRow
               key={version.id}
               version={version}
+              evidence={verification ? (verification[version.version] ?? { lastTrial: null, usage: null }) : null}
               isLatest={version.version === latest}
               readOnly={readOnly}
               busy={busy}

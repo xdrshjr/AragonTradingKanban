@@ -22,14 +22,14 @@ from sqlalchemy.orm import Session
 
 from ..config import get_settings
 from ..logging import get_logger
-from ..models import Run, WorkflowTemplate, WorkflowVersion
+from ..models import Run, WorkflowTemplate, WorkflowTrial, WorkflowVersion
 from ..schemas.run import STAGE_BOUNDS, STAGE_START
 from ..schemas.workflow import WorkflowDoc, doc_from_json
-from . import settings_service
+from . import settings_service, workflow_routing
 from . import workflow_contract as C
 from .workflow_builtin import builtin_doc
 from .workflow_compiler import CompileContext, CompiledWorkflow, WorkflowCompileError, compile_workflow
-from .workflow_trace import TraceParser, TraceSummary, strip_markers
+from .workflow_trace import TraceParser, TraceSummary, build_trace, strip_markers
 
 logger = get_logger("workflow_runtime")
 
@@ -39,6 +39,8 @@ _TIMEFRAME = "日线"
 FALLBACK_DOC_CORRUPT = "doc_corrupt"
 FALLBACK_COMPILE_FAILED = "compile_failed"
 FALLBACK_PLAN_TOO_LARGE = "plan_too_large"
+#: `PreparedWorkflow.source` values that mean "the configured workflow could not be used" (§10.3.2.3).
+FALLBACK_SOURCES = ("builtin-code", "trial-fallback")
 
 
 @dataclass(frozen=True)
@@ -49,14 +51,24 @@ class ResolvedWorkflow:
     label: str  # "标准五段式研究 v3" (denormalised for lists and the overlay)
 
 
-def resolve_for_run(db: Session) -> ResolvedWorkflow | None:
+def resolve_for_run(
+    db: Session, *, market: str | None = None, trial: Any | None = None
+) -> ResolvedWorkflow | None:
     """`None` only when `workflow.enabled != "1"`; otherwise always a result (§3.6.1, RW-2).
 
-    "No default row" is **not** "disabled": it is a fallback to the code-owned built-in.
+    Order (§10.3.8.1): trial binding → disabled → **market route** → site default → built-in.
+    "No default row" is **not** "disabled": it is a fallback to the code-owned built-in. With no route
+    rows the behaviour is byte-identical to iteration 1 (AC-W70).
+    A trial (`TrialBinding`) short-circuits everything: it reads neither the default pointer nor routes.
     """
+    if trial is not None:
+        return ResolvedWorkflow(trial.version_id, trial.label)
     try:
         if not settings_service.workflow_enabled(db):
             return None
+        routed = workflow_routing.resolve_route(db, market)
+        if routed is not None:
+            return routed
         row = db.execute(
             select(WorkflowTemplate, WorkflowVersion)
             .join(WorkflowVersion, WorkflowVersion.id == WorkflowTemplate.current_version_id)
@@ -81,7 +93,7 @@ class PreparedWorkflow:
     template_name: str
     version: int | None
     version_id: str | None
-    source: str  # published | builtin-code
+    source: str  # published | builtin-code | trial-draft | trial-version | trial-builtin | trial-fallback
     fallback_reason: str | None
     max_turns: int
     max_duration_ms: int
@@ -130,7 +142,7 @@ class PreparedWorkflow:
             "templateName": self.template_name,
             "version": self.version,
             "hash": self.compiled.sha1,
-            "fallback": self.source != "published",
+            "fallback": self.source in FALLBACK_SOURCES,
             "total": len(items),
             "items": items,
         }
@@ -182,6 +194,8 @@ def prepare(db: Session, run: Run, snapshot: dict[str, Any]) -> PreparedWorkflow
         return None
     context = _context(snapshot)
     reason: str | None = None
+    if run.workflow_trial_id:  # 试运行：文档来自 workflow_trials 行，而不是默认指针（§10.3.2.3）
+        return _prepare_trial(db, run, context)
     if run.workflow_version_id:
         try:
             doc, template, version = _load_frozen(db, run.workflow_version_id)
@@ -197,7 +211,49 @@ def prepare(db: Session, run: Run, snapshot: dict[str, Any]) -> PreparedWorkflow
     return _prepare_builtin(run, context, reason)
 
 
-def _prepare_builtin(run: Run, context: CompileContext, reason: str | None) -> PreparedWorkflow | None:
+def _trial_doc(db: Session, row: WorkflowTrial) -> tuple[WorkflowDoc, WorkflowTemplate | None, WorkflowVersion | None]:
+    """The frozen document of a trial, by `source_kind` (draft copy / pinned version / code built-in)."""
+    if row.source_kind == "draft":
+        return doc_from_json(row.doc_json or ""), db.get(WorkflowTemplate, row.template_id), None
+    if row.source_kind == "version":
+        doc, template, version = _load_frozen(db, row.version_id or "")
+        return doc, template, version
+    return builtin_doc(), None, None
+
+
+def _prepare_trial(db: Session, run: Run, context: CompileContext) -> PreparedWorkflow | None:
+    """Compile a trial's frozen document. C-4 holds here too: any trouble falls back to the built-in
+    (`source="trial-fallback"`) and the reason is kept so the admin sees it (AC-W48)."""
+    reason: str | None = None
+    try:
+        row = db.get(WorkflowTrial, run.workflow_trial_id or "")
+        if row is None:
+            raise LookupError(f"workflow trial {run.workflow_trial_id} is missing")
+        doc, template, version = _trial_doc(db, row)
+        name = template.name if template is not None else C.BUILTIN_NAME
+        compiled = compile_workflow(doc, context, template_name=name, version=version.version if version else None)
+        turns, duration = _effective_limits(doc)
+        return PreparedWorkflow(
+            compiled,
+            template.id if template is not None else C.BUILTIN_TEMPLATE_ID,
+            name,
+            version.version if version else None,
+            version.id if version else None,
+            f"trial-{row.source_kind}",
+            None,
+            turns,
+            duration,
+            doc.policy.progressMarkers,
+        )
+    except (LookupError, ValueError, ValidationError, WorkflowCompileError) as error:
+        reason = _fallback_reason(error)
+        logger.warning("workflow_fallback run=%s trial reason=%s detail=%s", run.id, reason, error)
+    return _prepare_builtin(run, context, reason, source="trial-fallback")
+
+
+def _prepare_builtin(
+    run: Run, context: CompileContext, reason: str | None, *, source: str = "builtin-code"
+) -> PreparedWorkflow | None:
     doc = builtin_doc()
     try:
         compiled = compile_workflow(doc, context, template_name=C.BUILTIN_NAME, version=None)
@@ -206,7 +262,7 @@ def _prepare_builtin(run: Run, context: CompileContext, reason: str | None) -> P
         return None
     turns, duration = _effective_limits(doc)
     return PreparedWorkflow(
-        compiled, C.BUILTIN_TEMPLATE_ID, C.BUILTIN_NAME, None, None, "builtin-code", reason,
+        compiled, C.BUILTIN_TEMPLATE_ID, C.BUILTIN_NAME, None, None, source, reason,
         turns, duration, doc.policy.progressMarkers,
     )  # fmt: skip
 
@@ -281,6 +337,13 @@ class WorkflowTracker:
         if self._total and len(summary.finished_keys) >= self._total:
             return "full"
         return "partial"
+
+    def trace_json(self) -> str:
+        """`runs.workflow_trace_json` (§10.3.3.1): per-step final state, ≤ 8 KB."""
+        prepared = self.prepared
+        items = [(i.key, i.node_id, i.kind) for i in prepared.compiled.items if i.kind in ("step", "gate")]
+        template = {"id": prepared.template_id, "name": prepared.template_name, "version": prepared.version}
+        return build_trace(items, template, self._parser.summary())
 
     def quality_payload(self) -> dict[str, Any]:
         """`quality.workflow` (§3.6.5) — producer side of the three-place landing."""
@@ -367,3 +430,4 @@ def end_trace(tracker: WorkflowTracker | None, run: Run, result: Any, record: Re
     for event_type, payload in close_trace(tracker, result):
         record(event_type, payload, touch_run=False)
     run.workflow_adherence = tracker.adherence()
+    run.workflow_trace_json = tracker.trace_json()  # D5：轨迹与 adherence 同点写入，无新接线

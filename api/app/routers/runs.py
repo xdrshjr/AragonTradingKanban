@@ -112,6 +112,16 @@ def _load(db: Session, run_id: str) -> Run:
     return run
 
 
+def _load_for(db: Session, run_id: str, principal: Principal) -> Run:
+    """`_load`, plus: a workflow **trial** run exists only for those who may manage workflows — everyone
+    else gets the same 404 as for a missing run (RW2-6; no existence leak). `/events` has no principal:
+    it relies on the token, so the gate sits where the token is issued (`events_token`)."""
+    run = _load(db, run_id)
+    if run.workflow_trial_id and not principal.can("admin.workflow.manage"):
+        raise RunNotFound()
+    return run
+
+
 @router.post("", include_in_schema=False)
 def runs_root_is_not_a_creation_entry() -> Response:
     """★v6（V6-P0-1 / C-13 / AC-56）：`POST /api/v1/runs` 显式为 **405**。
@@ -145,12 +155,14 @@ def estimate_run(payload: EstimateRequest, db: Session = Depends(get_db)) -> Est
 def get_run(
     run_id: str, db: Session = Depends(get_db), principal: Principal = Depends(deps.get_principal)
 ) -> RunOut:
-    return to_run_out(_load(db, run_id), principal)
+    return to_run_out(_load_for(db, run_id, principal), principal)
 
 
 @router.post("/{run_id}/events-token", response_model=EventsTokenResponse)
-def events_token(run_id: str, db: Session = Depends(get_db)) -> EventsTokenResponse:
-    _load(db, run_id)
+def events_token(
+    run_id: str, db: Session = Depends(get_db), principal: Principal = Depends(deps.get_principal)
+) -> EventsTokenResponse:
+    _load_for(db, run_id, principal)
     token, expires_in = issue_sse_token(run_id)
     return EventsTokenResponse(token=token, expiresIn=expires_in or TOKEN_TTL_SEC)
 
@@ -232,7 +244,7 @@ async def cancel_run(
     ★P1-9: the transition state is `cancelling` and it must be visible, not a
     lie about having finished. The worker sets the terminal state.
     """
-    run = _load(db, run_id)
+    run = _load_for(db, run_id, principal)
     # ★v15：拥有者或 `report.manage_any`；`created_by IS NULL`（历史/系统 run）仅管理员。
     objects.assert_can_manage_run(principal, run)
     manager.request_cancel(db, run.id)

@@ -227,7 +227,7 @@ def test_retention_zero_disables_the_purge(session, frozen_now, monkeypatch: pyt
 
 
 def test_the_action_vocabulary_is_the_specified_one() -> None:
-    assert len(audit_service.ACTIONS) == len(set(audit_service.ACTIONS)) == 41  # §25：31 + 5；研究流程图 +5
+    assert len(audit_service.ACTIONS) == len(set(audit_service.ACTIONS)) == 43  # §25：31 + 5；研究流程图 +5；迭代 2 +2
     assert "auth.login.success" in audit_service.ACTIONS and "root.password.cli_reset" in audit_service.ACTIONS
     assert set(audit_service.ACTIONS) >= PENDING_ACTIONS
     # 每个 action 都 ≤ 32 字符（`audit_log.action VARCHAR(32)`）。
@@ -397,7 +397,7 @@ def test_a_full_login_and_registration_never_logs_a_secret(
 def test_every_action_in_the_vocabulary_is_written_by_a_real_flow(
     auth_client, make_user, login_as, solve_captcha, frozen_now, instrument, sample_report, engine
 ) -> None:  # noqa: ANN001
-    """一个场景把 41 个动作各打一遍（经真实 HTTP / CLI / 引导，不是直接调 `record()`）。
+    """一个场景把 43 个动作各打一遍（经真实 HTTP / CLI / 引导，不是直接调 `record()`）。
 
     与"词表反查 grep"互补：grep 证明字符串**写在了**某处，这条证明那处**真的会被执行**。
     """
@@ -583,6 +583,9 @@ def test_every_action_in_the_vocabulary_is_written_by_a_real_flow(
     assert admin.post(f"{wf}/{wf_a}/publish", json={"baseRevision": 2}).status_code == 201
     assert admin.post(f"{wf}/{wf_a}/versions/1/rollback", json={}).status_code == 201  # workflow.rollback
     assert admin.delete(f"{wf}/{wf_b}").status_code == 200  # workflow.archive
+    assert admin.put(f"{wf}/routing", json={"HK": wf_a}).status_code == 200  # workflow.route
+    trial = admin.post(f"{wf}/{wf_a}/trials", json={"source": "builtin", "symbol": "000001"})
+    assert trial.status_code == 202, trial.text  # workflow.trial
 
     # 离线 CLI
     assert cli.main(["reset-root-password", "--password", "Recovered-Root-Pass-5k"]) == 0

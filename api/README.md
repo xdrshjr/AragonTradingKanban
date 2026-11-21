@@ -73,6 +73,23 @@ python -m app.cli clear-recovery <username>            # 吊销某账号的恢�
 - **运维要点**：`PUT /admin/workflows/enabled` 立即生效（无需重启）；API 仍须**单 worker**（`AssistRegistry` 与 `RunManager._trackers` 都是进程内内存）；
   `usage` 接口可看每版本的遵循度分布与回退次数。AC-W37：上线前须在**真实引擎**下做 `workflow.enabled=0/1` 的 A/B 对照，未达标则出厂默认值保持 `"0"`。
 
+### 迭代 2：试运行 · 轨迹 · 效果 · 路由（M66–M72）
+
+- **试运行不入库。** `POST /admin/workflows/{id}/trials` 走**同一个** `RunManager.start()` 与 `_pipeline()`（并发闸门、`ux_runs_active`、
+  硬截止、成本三态全部沿用），只在两个**出口**分叉到 `workflow_trial`：成功写 `workflow_trials` 而不是 `reports`，失败不生成 provisional 报告。
+  分叉**只替换"写 reports"**——run 行的终态与 `run.done` / `run.error` 照常写，否则 SSE 永不关闭、同标的名额永久被占（RW2-1）。
+  路由是 `async def`（需要事件循环去 `schedule()`），试运行行与 run 行在 `start()` 的同一次 `commit()` 里入库（被拒绝时无孤行）。
+- **成本必须显式记账。** 试运行不经 `report_service`（`cost_service.record` 的唯一常规调用方），所以 `finish_trial` / `fail_trial` 写 `cost_ledger(kind="workflow_trial")`，
+  月度预算闸门才看得见这笔花费。不扣用户日额度。
+- **试运行 run 不是普通 run。** `Run.is_production` 是唯一的生产口径谓词（`.where(Run.is_production)`，不要手写 `IS NULL`）；
+  `test_workflow_trial_isolation.py` 对 `Run` 读者做静态清点，新增读者未登记即红。`runs.report_id IS NULL 且 status='succeeded'` 是第一类"成功但无报告"的 run。
+  `GET /runs/{id}`、`events-token`、`cancel` 对试运行 run 只认 `admin.workflow.manage`（其余 404）；`/events` 无 principal，靠令牌签发把关。
+- **轨迹**：`runs.workflow_trace_json`（≤8 KB，`end_trace` 同点写入）；`GET /admin/workflows/runs/{run_id}/trace` 返回**冻结**文档 + 轨迹用于回放。
+- **证据 = 数字与 id。** 助手工作区的 `evidence.json` 只含计数 / 数值指标 / 错误码 / 管理员自己写的节点标题，**绝不含**运行产出的自由文本（二阶提示词注入防线）。
+  review 模式把结果存 `workflow_chat_messages.findings_json`（不复用 `applied_json`），采纳由服务端重放并盖章。
+- **路由是覆盖层**：`workflow_routes(market → template)`；`resolve_for_run` 的顺序 试运行 → 关闭 → 市场路由 → 全站默认 → 内置；空表时与迭代 1 逐字节一致。
+  被路由的模板不可归档（`workflow_is_routed`）。
+
 ## 数据库迁移
 
 ```text

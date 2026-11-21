@@ -100,7 +100,7 @@ def fingerprint_repeat_count(session: Session, instrument_id: str, fingerprint: 
     rows = (
         session.execute(
             select(Run.failure_fingerprint)
-            .where(Run.instrument_id == instrument_id, Run.failure_fingerprint.is_not(None))
+            .where(Run.is_production, Run.instrument_id == instrument_id, Run.failure_fingerprint.is_not(None))
             .order_by(Run.started_at.desc())
             .limit(RECENT_RUNS)
         )
@@ -119,7 +119,7 @@ def recent_failure(session: Session) -> dict[str, Any] | None:
     row = (
         session.execute(
             select(Run)
-            .where(Run.error_code.is_not(None))
+            .where(Run.is_production, Run.error_code.is_not(None))
             .order_by(Run.started_at.desc())
             .limit(1)
         )

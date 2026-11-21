@@ -35,6 +35,7 @@ from ..errors import (
     WorkflowInvalid,
     WorkflowInvalidOps,
     WorkflowIsDefault,
+    WorkflowIsRouted,
     WorkflowLimitReached,
     WorkflowNotFound,
     WorkflowNotPublished,
@@ -51,7 +52,7 @@ from ..schemas.workflow import (
     doc_to_json,
 )
 from ..security.principal import Principal
-from . import audit_service, settings_service, workflow_views
+from . import audit_service, settings_service, workflow_routing, workflow_starters, workflow_views
 from . import workflow_contract as C
 from .audit_service import AuditTarget
 from .workflow_builtin import builtin_doc
@@ -162,14 +163,28 @@ def _source_doc(db: Session, source: str | dict[str, str]) -> WorkflowDoc:
         return create_anchor_only_doc()
     if source == "builtin":
         return builtin_doc()
+    if "starter" in source:  # §10.3.7: code-owned, clone-only; ids are regenerated (C-26)
+        starter_id = str(source["starter"])
+        if not workflow_starters.has_starter(starter_id):
+            raise WorkflowInvalid(f"未知的起步模板：{starter_id}")
+        return workflow_starters.clone_with_fresh_ids(workflow_starters.starter_doc(starter_id))
     return _parse(get_row(db, str(source["templateId"])))  # type: ignore[index]
 
 
+def _origin(source: str | dict[str, str]) -> str:
+    if isinstance(source, str):
+        return source
+    return f"starter:{source['starter']}" if "starter" in source else source["templateId"]
+
+
 def create(db: Session, principal: Principal, name: str, description: str, source: str | dict[str, str]):  # noqa: ANN201
-    """`from = blank | builtin | {templateId}`. Node ids are kept so a clone stays comparable."""
+    """`from = blank | builtin | {templateId} | {starter}`. Node ids are kept for a clone of an existing
+    template (so it stays comparable) but regenerated for a starter."""
     if _active_count(db) >= C.MAX_ACTIVE_TEMPLATES:
         raise WorkflowLimitReached(f"活动流程已达上限（{C.MAX_ACTIVE_TEMPLATES}）")
     doc = _source_doc(db, source)
+    if not name.strip() and isinstance(source, dict) and "starter" in source:
+        name = f"{workflow_starters.starter_meta(str(source['starter'])).name}（副本）"
     now = iso()
     row = WorkflowTemplate(
         id=new_id(),
@@ -187,8 +202,9 @@ def create(db: Session, principal: Principal, name: str, description: str, sourc
     )
     db.add(row)
     db.flush()
-    origin = source if isinstance(source, str) else source["templateId"]
-    audit_service.record(db, principal, "workflow.create", AuditTarget("workflow", row.id, row.name), {"from": origin})
+    audit_service.record(
+        db, principal, "workflow.create", AuditTarget("workflow", row.id, row.name), {"from": _origin(source)}
+    )
     db.commit()
     return detail(db, row.id)
 
@@ -213,6 +229,9 @@ def archive(db: Session, principal: Principal, template_id: str) -> None:
         raise WorkflowBuiltinReadonly()
     if row.is_default:
         raise WorkflowIsDefault()
+    routed = workflow_routing.routed_markets(db, row.id)
+    if routed:
+        raise WorkflowIsRouted(detail={"markets": routed})
     if row.status == "active":
         row.status = "archived"
         row.updated_at = iso()
@@ -549,6 +568,11 @@ def set_default(db: Session, principal: Principal, template_id: str) -> dict[str
     row, _previous = _retry_once(db, template_id, attempt)
     version = db.get(WorkflowVersion, row.current_version_id)
     return {"defaultTemplateId": row.id, "version": version.version if version else None}
+
+
+def set_routing(db: Session, principal: Principal, changes: dict[str, str | None]):  # noqa: ANN201
+    """`PUT /admin/workflows/routing` — the single writer, forwarded to `workflow_routing` (§10.3.8.2)."""
+    return workflow_routing.set_routes(db, principal, changes)
 
 
 def default_summary(db: Session) -> dict[str, Any]:

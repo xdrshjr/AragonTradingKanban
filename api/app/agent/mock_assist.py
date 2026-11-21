@@ -7,6 +7,7 @@ the unit tests need no network:
 * "整理布局 / 自动布局"              -> `auto_layout`
 * "删除 / 删掉 <节点名>"              -> `delete_node`
 * "加 / 新增 / 添加 …步骤 [和检查点]" -> a new step (+ gate) spliced in before "在<X>前" (default: the end)
+* `mode: "review"` (request.json)  -> `plan_review`: 1–2 deterministic findings, never `ops` (§10.3.6.2)
 
 It speaks the **model's** dialect (`ref`, `near`, `@ref`, no ids of its own), exactly like a real
 engine, so the whole expand → apply → validate → commit path is exercised.
@@ -127,6 +128,72 @@ def plan(message: str, graph: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _top_skipped(evidence: dict[str, Any]) -> dict[str, Any] | None:
+    """The most-skipped step in `evidence.json`, if any step was skipped at all."""
+    steps = [s for s in evidence.get("steps", []) if isinstance(s, dict) and s.get("skipped")]
+    return max(steps, key=lambda s: s["skipped"] / max(s.get("observed") or 1, 1), default=None)
+
+
+def plan_review(graph: dict[str, Any], evidence: dict[str, Any]) -> dict[str, Any]:
+    """Review mode: 1–2 deterministic findings, **no `ops`** (`findings` only).
+
+    * evidence says a step is often skipped -> a medium finding quoting its numbers (no proposal: whether to
+      merge or reword it is the admin's call);
+    * a step without `successCriteria` -> a finding with an applicable `update_node` proposal;
+    * otherwise a low finding proposing `auto_layout` (always applicable).
+    """
+    findings: list[dict[str, Any]] = []
+    skipped = _top_skipped(evidence)
+    if skipped is not None:
+        findings.append(
+            {
+                "severity": "medium",
+                "title": f"「{skipped['title']}」经常被跳过"[:40],
+                "rationale": (
+                    f"近 30 天 {skipped['observed']} 次观测里跳过 {skipped['skipped']} 次、完成 {skipped['done']} 次；"
+                    "考虑与相邻步骤合并，或写清楚什么时候该跳过。"
+                ),
+                "evidenceRefs": [skipped["nodeId"]],
+            }
+        )
+    bare = next(
+        (
+            n
+            for n in graph.get("nodes", [])
+            if n.get("kind") == "step" and not (n.get("config") or {}).get("successCriteria")
+        ),
+        None,
+    )
+    if bare is not None:
+        title = str(bare.get("title", ""))
+        findings.append(
+            {
+                "severity": "high",
+                "title": f"「{title}」缺少完成标准"[:40],
+                "rationale": "没有完成标准，Agent 无法判断这一步做到什么程度算完成，也就无从跳过或收尾。",
+                "proposal": {
+                    "ops": [
+                        {
+                            "op": "update_node",
+                            "id": bare["id"],
+                            "patch": {"config": {"successCriteria": f"已给出{title}的结论，并标明依据与口径。"}},
+                        }
+                    ]
+                },
+            }
+        )
+    if not findings:
+        findings.append(
+            {
+                "severity": "low",
+                "title": "整理画布布局",
+                "rationale": "流程结构没有发现明显问题；可以按层级整理一次布局，便于阅读。",
+                "proposal": {"ops": [{"op": "auto_layout"}]},
+            }
+        )
+    return {"reply": f"评审完成，有 {len(findings)} 条建议。", "findings": findings[:2], "openQuestions": []}
+
+
 class MockAssistRunner:
     name = "mock-assist"
     source = "mock"
@@ -151,7 +218,10 @@ class MockAssistRunner:
         await asyncio.sleep(0)
         if self._cancelled:
             return AgentResult(error_code="cancelled", error_message="已取消", source=self.source)
-        doc = plan(str(body.get("message", "")), graph)
+        if body.get("mode") == "review":
+            doc = plan_review(graph, _load(request.workspace, "evidence.json"))
+        else:
+            doc = plan(str(body.get("message", "")), graph)
         if body.get("repair"):
             doc = {"reply": "上一轮的修改无法应用，本次不再改动流程。", "ops": [], "openQuestions": []}
         return AgentResult(

@@ -6,6 +6,7 @@ import json
 from typing import Any
 
 from sqlalchemy import Float, ForeignKey, Index, Integer, String, Text, text
+from sqlalchemy.ext.hybrid import hybrid_property
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ..db.base import Base
@@ -75,6 +76,12 @@ class Run(Base):
     #: `full | partial | none | unreported`；`NULL` = 未使用流程。
     workflow_adherence: Mapped[str | None] = mapped_column(String(10))
 
+    # ── ★v17（0011_workflow_trials_routes）：试运行标记与逐步骤轨迹。全部可空、不回填。
+    #: 非空 = 这是管理员的**流程试运行**（不产生 Report）；`NULL` = 生产 run。无 FK。
+    workflow_trial_id: Mapped[str | None] = mapped_column(String(32))
+    #: 逐步骤最终状态（§10.3.3.1），≤ 8 KB；`NULL` = 未使用流程。
+    workflow_trace_json: Mapped[str | None] = mapped_column(Text)
+
     __table_args__ = (
         # One live run per instrument — including the `cancelling` hand-over state
         # (★P1-9), otherwise a second POST sneaks in during the kill window.
@@ -88,7 +95,27 @@ class Run(Base):
         Index("ix_runs_instrument_started", "instrument_id", "started_at"),
         Index("ix_runs_created_by", "created_by", "started_at"),
         Index("ix_runs_workflow", "workflow_version_id", "started_at"),
+        Index(
+            "ix_runs_trial",
+            "workflow_trial_id",
+            sqlite_where=text("workflow_trial_id IS NOT NULL"),
+            postgresql_where=text("workflow_trial_id IS NOT NULL"),
+        ),
     )
+
+    @hybrid_property
+    def is_production(self) -> bool:
+        """True for every run except an admin's workflow trial (RW2-5).
+
+        The **single** predicate for production-scoped readers (`.where(Run.is_production)`): never hand-write
+        `workflow_trial_id IS NULL` elsewhere. Note a trial is the first kind of run that is
+        `succeeded` with `report_id IS NULL`.
+        """
+        return self.workflow_trial_id is None
+
+    @is_production.expression  # type: ignore[no-redef]
+    def is_production(cls):  # noqa: N805
+        return cls.workflow_trial_id.is_(None)
 
     def __repr__(self) -> str:  # pragma: no cover
         return f"<Run {self.id} {self.status} {self.stage} {self.pct}%>"

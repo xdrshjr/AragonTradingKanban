@@ -248,6 +248,10 @@ _api("GET", "/admin/workflows", _WF)
 _api("POST", "/admin/workflows", _WF, public_note="审计 workflow.create")
 _api("PUT", "/admin/workflows/enabled", _WF, public_note="审计 settings.update（workflow.enabled）")
 _api("GET", "/admin/workflows/default-summary", _WF)
+# 迭代 2（§10.5.1）：模板库与市场路由。字面量路径，注册在 `/{template_id}` 之前。
+_api("GET", "/admin/workflows/starters", _WF, public_note="代码拥有的起步模板，只读（C-26）")
+_api("GET", "/admin/workflows/routing", _WF)
+_api("PUT", "/admin/workflows/routing", _WF, public_note="仅出现的键被改，null 清除；单事务；审计 workflow.route")
 _api("GET", "/admin/workflows/{template_id}", _WF)
 _api("PATCH", "/admin/workflows/{template_id}", _WF, object_rule="内置模板不可改名 409")
 _api("DELETE", "/admin/workflows/{template_id}", _WF, public_note="归档；默认/内置 409；审计 workflow.archive")
@@ -262,6 +266,16 @@ _api("GET", "/admin/workflows/{template_id}/versions/{version}", _WF)
 _api("POST", "/admin/workflows/{template_id}/versions/{version}/restore", _WF)
 _api("POST", "/admin/workflows/{template_id}/versions/{version}/rollback", _WF, public_note="审计 workflow.rollback")
 _api("GET", "/admin/workflows/{template_id}/usage", _WF)
+_api("GET", "/admin/workflows/trials/{trial_id}", _WF)
+_api("GET", "/admin/workflows/runs/{run_id}/trace", _WF)
+_api(
+    "POST",
+    "/admin/workflows/{template_id}/trials",
+    _WF,
+    public_note="真实生成但不入库（D4）；审计 workflow.trial；同时仅 1 个、每日 20 次；成本记账 kind=workflow_trial",
+)
+_api("GET", "/admin/workflows/{template_id}/trials", _WF)
+_api("GET", "/admin/workflows/{template_id}/runs", _WF)
 _api("GET", "/admin/workflows/{template_id}/chat", _WF, object_rule="仅当前管理员自己的对话")
 _api("DELETE", "/admin/workflows/{template_id}/chat", _WF, object_rule="仅清空当前管理员自己的对话")
 _api(
@@ -278,6 +292,13 @@ _api(
     public_note="只验 ?token=（绑定 assist_id，60 s）；令牌即授权（同 /asks/{ask_id}/events）",
 )
 _api("POST", "/admin/workflows/assists/{assist_id}/cancel", _WF)
+_api(
+    "POST",
+    "/admin/workflows/{template_id}/findings/{message_id}/{finding_id}/apply",
+    _WF,
+    public_note="评审建议逐条采纳：服务端重放存档 op，冲突 409 workflow_finding_stale；草稿编辑不入审计",
+)
+_api("POST", "/admin/workflows/{template_id}/findings/{message_id}/{finding_id}/dismiss", _WF)
 
 
 #: ★TEMPORARY. Table rows whose route does not exist yet. Empty since M50 (`/me/*` left with M48,

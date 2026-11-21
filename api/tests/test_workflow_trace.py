@@ -154,3 +154,62 @@ def test_summary_counts_are_per_key_and_finished_keys_dedupe() -> None:
     summary = parser.summary()
     assert summary.finished_keys == ("S1", "S2")
     assert summary.skipped == 1 and summary.done == 2
+
+
+# ── 迭代 2（§10.3.3.1）：轨迹落库形状 ───────────────────────────────────────────
+
+
+def _items(count: int) -> list[tuple[str, str, str]]:
+    return [(f"S{i}", f"n_{i}", "step") for i in range(1, count + 1)]
+
+
+def _parse(text: str, count: int) -> TraceParser:
+    parser = TraceParser({f"S{i}": f"n_{i}" for i in range(1, count + 1)})
+    parser.feed(text)
+    parser.finish()
+    return parser
+
+
+def test_trace_shape_has_one_state_per_step_and_unseen_is_not_failure() -> None:
+    import json
+
+    from app.services.workflow_trace import build_trace
+
+    parser = _parse("[[wf:S1:done]][[wf:S2:skip 估值数据不足]][[wf:S3:start]]", 4)
+    trace = json.loads(build_trace(_items(4), {"id": "t", "name": "n", "version": 3}, parser.summary()))
+    assert trace["v"] == 1 and trace["template"]["version"] == 3
+    states = {s["key"]: s["state"] for s in trace["steps"]}
+    assert states == {"S1": "done", "S2": "skip", "S3": "start", "S4": "unseen"}
+    skip = next(s for s in trace["steps"] if s["key"] == "S2")
+    assert skip["note"] == "估值数据不足" and skip["seq"] == 2
+    assert next(s for s in trace["steps"] if s["key"] == "S4")["seq"] is None
+
+
+def test_trace_over_8kb_first_trims_notes_then_drops_them_but_never_step_states(monkeypatch) -> None:  # noqa: ANN001
+    import json
+
+    from app.services import workflow_contract as C
+    from app.services.workflow_trace import build_trace
+
+    long_note = "很长的理由" * 16  # 80 字：解析器的 note 上限
+    parser = _parse("".join(f"[[wf:S{i}:skip {long_note}]]" for i in range(1, 31)), 30)
+    template = {"id": "t", "name": "n", "version": 1}
+    raw = build_trace(_items(30), template, parser.summary())  # 30 × 80 字 ≈ 10 KB：先裁到 40 字
+    trimmed = json.loads(raw)
+    assert len(raw.encode("utf-8")) <= C.TRACE_MAX_BYTES
+    assert all(len(s["note"]) <= C.TRACE_NOTE_TRIMMED for s in trimmed["steps"]) and "notesDropped" not in trimmed
+    monkeypatch.setattr(C, "TRACE_MAX_BYTES", 3000)  # 再收紧：只剩步骤状态
+    raw = build_trace(_items(30), template, parser.summary())
+    dropped = json.loads(raw)
+    assert dropped["notesDropped"] is True and not any("note" in s for s in dropped["steps"])
+    assert len(dropped["steps"]) == 30 and all(s["state"] == "skip" for s in dropped["steps"])
+
+
+def test_control_characters_in_notes_are_removed() -> None:
+    import json
+
+    from app.services.workflow_trace import build_trace
+
+    _, _, parser = run(["[[wf:S1:skip a\x07b]]"])
+    trace = json.loads(build_trace(_items(1), {"id": "t", "name": "n", "version": 1}, parser.summary()))
+    assert "\x07" not in trace["steps"][0]["note"]

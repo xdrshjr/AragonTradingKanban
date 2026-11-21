@@ -26,4 +26,10 @@
 请修正后重新提交一整批操作；不要重复上一轮已经出错的写法。
 {% endif %}
 
+{% if mode == "review" %}
+
+## 本次是「评审」模式
+请评审当前流程，**只**给出 `findings`（最多 6 条，按严重度排序），**不要**给 `ops`。每条建议要有 `title`、`rationale`（≤200 字），可选带 `proposal.ops`（≤8 条，写法同编辑模式）；没有把握的问题不要附 `proposal`。若有 `evidence.json`，用其中的数字说明依据并在 `evidenceRefs` 里引用节点 id；没有该文件就不要编造运行数据。
+{% endif %}
+
 读完上述文件后，只调用 `submit_result` 一次。

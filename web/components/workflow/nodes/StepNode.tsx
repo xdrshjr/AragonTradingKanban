@@ -8,6 +8,8 @@ import { cn } from '@/lib/cn';
 import { canvasCopy, ROLE_LABELS } from '@/lib/workflow/copy.canvas';
 
 import { IssueBadge } from './IssueBadge';
+import { decorClass, NodeDecor } from './NodeDecor';
+import { ReplayBadge, replayClass } from './ReplayBadge';
 import { ROLE_TONE, type FlowNodeData } from './nodeData';
 
 type StepFlowNode = Node<FlowNodeData, 'step'>;
@@ -28,6 +30,8 @@ function StepNodeView({ data, selected }: NodeProps<StepFlowNode>) {
         selected ? 'border-[var(--accent)] ring-2 ring-[var(--accent-ring)]/50' : 'border-[var(--border-strong)]',
         highlighted && 'wf-pulse',
         errors > 0 && 'border-[var(--danger)]/70',
+        decorClass(data),
+        replayClass(data),
       )}
     >
       <span aria-hidden="true" className="absolute inset-y-0 left-0 w-[3px]" style={{ background: tone }} />
@@ -54,6 +58,8 @@ function StepNodeView({ data, selected }: NodeProps<StepFlowNode>) {
             {sections}
           </span>
         </div>
+        <NodeDecor data={data} />
+        <ReplayBadge data={data} />
       </div>
       <Handle type="target" position={Position.Left} isConnectable={!readOnly} className="wf-handle" />
       <Handle type="source" position={Position.Right} isConnectable={!readOnly} className="wf-handle" />

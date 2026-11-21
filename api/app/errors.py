@@ -729,3 +729,63 @@ class WorkflowDocCorrupt(AppError):
     code = "workflow_doc_corrupt"
     status_code = 422
     message = "流程文档已损坏，可重置草稿"
+
+
+# ── 研究流程图 · 迭代 2（§10.5.4）：码稳定、不更名 ───────────────────────────────────
+
+
+class WorkflowDisabled(Conflict):
+    code = "workflow_disabled"
+    message = "研究流程功能已关闭，不能发起试运行"
+
+
+class WorkflowTrialBusy(Conflict):
+    """The same admin already has an active trial (`detail.trialId`)."""
+
+    code = "workflow_trial_busy"
+    message = "你已有进行中的流程试运行，请等待其结束"
+
+
+class WorkflowTrialLimit(Conflict):
+    code = "workflow_trial_limit"
+    message = "今日流程试运行次数已达上限"
+
+
+class WorkflowTrialInstrumentBusy(Conflict):
+    """Trial side: the instrument already has a *user* run in flight (`detail.symbol`)."""
+
+    code = "workflow_trial_instrument_busy"
+    message = "该标的正在被生成，换一个标的或稍后再试"
+
+
+class WorkflowTrialInProgress(Conflict):
+    """User side: the instrument has a trial in flight. Deliberately carries **no** `activeRunId`
+    (RW2-5/8): a normal user must never be handed a trial's run id to subscribe to."""
+
+    code = "workflow_trial_in_progress"
+    message = "该标的正在进行流程试运行，约 2–3 分钟后可重试"
+    #: Callers raise it with `detail={"retryable": True, "retryAfterSec": 150}`.
+
+
+class WorkflowRouteInvalid(AppError):
+    code = "workflow_route_invalid"
+    status_code = 422
+    message = "路由目标无效：模板须已发布且处于活动状态，内置流程不能作为路由目标"
+
+
+class WorkflowIsRouted(Conflict):
+    code = "workflow_is_routed"
+    message = "该流程正被市场路由引用，请先改路由再归档"
+
+
+class WorkflowFindingNotFound(NotFound):
+    code = "workflow_finding_not_found"
+    message = "评审建议不存在"
+
+
+class WorkflowFindingStale(Conflict):
+    """Same HTTP status as `workflow_revision_conflict`, different code so the UI can say
+    “草稿已变化，请重新评审”."""
+
+    code = "workflow_finding_stale"
+    message = "草稿已变化，请重新评审"

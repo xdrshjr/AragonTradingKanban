@@ -1,18 +1,26 @@
 'use client';
 
+import { useQuery } from '@tanstack/react-query';
 import { useId, useState } from 'react';
 
+import { adminApi } from '@/lib/api.admin';
 import { LIMITS } from '@/lib/workflow/contract';
+import { copyRouting } from '@/lib/workflow/copy.routing';
 import { copyWorkflow } from '@/lib/workflow/copy.workflow';
 import type { CreateFrom, TemplateSummary } from '@/lib/workflow/types';
+import type { StarterSummary } from '@/lib/workflow/types.routing';
 
+import { adminKeys } from '../admin/keys';
 import { Button } from '../ui/Button';
 import { Dialog, DialogContent } from '../ui/Dialog';
 import { Input } from '../ui/Input';
 import { NativeSelect } from '../ui/Select';
 import { Textarea } from '../ui/Textarea';
+import { StarterGallery, type GalleryChoice } from './StarterGallery';
 
 const t = copyWorkflow.create;
+const g = copyRouting.gallery;
+const STARTER_PREFIX = 'starter:';
 
 export interface CreateWorkflowDialogProps {
   open: boolean;
@@ -25,14 +33,21 @@ export interface CreateWorkflowDialogProps {
   onSubmit: (body: { name: string; description: string; from: CreateFrom }) => void | Promise<void>;
 }
 
-type FromChoice = 'blank' | 'builtin' | 'template';
-
-function choiceOf(from: CreateFrom | undefined): FromChoice {
+/** 卡片选中值：`blank | builtin | starter:<id>`；`null` = 正在复制某个已有流程。 */
+function pickOf(from: CreateFrom | undefined): GalleryChoice | null {
   if (from === undefined || from === 'blank') return 'blank';
-  return from === 'builtin' ? 'builtin' : 'template';
+  if (from === 'builtin') return 'builtin';
+  if ('starter' in from) return `${STARTER_PREFIX}${from.starter}`;
+  return null;
 }
 
-/** 新建 / 克隆对话框：名称 + 说明 + 起点（空白 | 内置 | 已有流程）。 */
+function toFrom(pick: GalleryChoice | null, templateId: string): CreateFrom {
+  if (pick === null) return { templateId };
+  if (pick.startsWith(STARTER_PREFIX)) return { starter: pick.slice(STARTER_PREFIX.length) };
+  return pick === 'builtin' ? 'builtin' : 'blank';
+}
+
+/** 新建 / 克隆对话框：名称 + 说明 + 起点（模板库卡片 | 复制已有流程）。 */
 export function CreateWorkflowDialog(props: CreateWorkflowDialogProps) {
   const { open, onOpenChange, templates, initialFrom, initialName = '', loading = false, onSubmit } = props;
   return (
@@ -63,15 +78,39 @@ interface CreateFormProps {
   onSubmit: CreateWorkflowDialogProps['onSubmit'];
 }
 
+function useStarters(): { starters: StarterSummary[]; failed: boolean } {
+  const query = useQuery({
+    queryKey: adminKeys.workflowStarters,
+    queryFn: () => adminApi.workflows.starters(),
+    retry: false,
+    staleTime: 5 * 60_000,
+  });
+  return { starters: query.data?.items ?? [], failed: query.isError };
+}
+
 function CreateForm({ templates, initialFrom, initialName, loading, onCancel, onSubmit }: CreateFormProps) {
-  const ids = { name: useId(), description: useId(), from: useId(), pick: useId(), hint: useId() };
+  const ids = { name: useId(), description: useId(), clone: useId(), hint: useId() };
+  const { starters, failed } = useStarters();
   const [name, setName] = useState(initialName);
   const [description, setDescription] = useState('');
-  const [choice, setChoice] = useState<FromChoice>(choiceOf(initialFrom));
+  const [pick, setPick] = useState<GalleryChoice | null>(pickOf(initialFrom));
   const [templateId, setTemplateId] = useState(
-    typeof initialFrom === 'object' ? initialFrom.templateId : (templates[0]?.id ?? ''),
+    typeof initialFrom === 'object' && 'templateId' in initialFrom ? initialFrom.templateId : '',
   );
   const [error, setError] = useState<string | null>(null);
+
+  const choose = (value: GalleryChoice) => {
+    setPick(value);
+    setTemplateId('');
+    const starter = starters.find((item) => `${STARTER_PREFIX}${item.id}` === value);
+    // 选起步模板时帮忙起个名字（只在名称仍空着时），与后端"（副本）"默认一致。
+    if (starter && name.trim() === '') setName(`${starter.name}（副本）`.slice(0, LIMITS.NAME_MAX));
+  };
+
+  const chooseClone = (value: string) => {
+    setTemplateId(value);
+    setPick(value === '' ? 'blank' : null);
+  };
 
   const submit = (event: React.FormEvent) => {
     event.preventDefault();
@@ -81,8 +120,7 @@ function CreateForm({ templates, initialFrom, initialName, loading, onCancel, on
       return;
     }
     setError(null);
-    const from: CreateFrom = choice === 'template' ? { templateId } : choice;
-    void onSubmit({ name: name.trim(), description: description.trim(), from });
+    void onSubmit({ name: name.trim(), description: description.trim(), from: toFrom(pick, templateId) });
   };
 
   return (
@@ -119,40 +157,33 @@ function CreateForm({ templates, initialFrom, initialName, loading, onCancel, on
           onChange={(event) => setDescription(event.target.value)}
         />
       </div>
-      <div>
-        <label htmlFor={ids.from} className="mb-1 block text-[12px] font-medium text-[var(--text-secondary)]">
-          {t.from}
-        </label>
-        <NativeSelect
-          id={ids.from}
-          value={choice}
-          onChange={(event) => setChoice(event.target.value as FromChoice)}
-          className="w-full"
-        >
-          <option value="blank">{t.fromBlank}</option>
-          <option value="builtin">{t.fromBuiltin}</option>
-          {templates.length > 0 ? <option value="template">{t.fromTemplate}</option> : null}
-        </NativeSelect>
-      </div>
-      {choice === 'template' ? (
-        <div>
-          <label htmlFor={ids.pick} className="mb-1 block text-[12px] font-medium text-[var(--text-secondary)]">
-            {t.pickTemplate}
-          </label>
-          <NativeSelect
-            id={ids.pick}
-            value={templateId}
-            onChange={(event) => setTemplateId(event.target.value)}
-            className="w-full"
-          >
-            {templates.map((template) => (
-              <option key={template.id} value={template.id}>
-                {template.name}
-              </option>
-            ))}
-          </NativeSelect>
-        </div>
-      ) : null}
+      <fieldset className="min-w-0 space-y-2">
+        <legend className="mb-1 text-[12px] font-medium text-[var(--text-secondary)]">{t.from}</legend>
+        <StarterGallery starters={starters} value={pick} onChange={choose} disabled={loading} />
+        <p className="text-[11.5px] leading-relaxed text-[var(--text-tertiary)]" role={failed ? 'status' : undefined}>
+          {failed ? g.unavailable : g.hint}
+        </p>
+        {templates.length > 0 ? (
+          <div>
+            <label htmlFor={ids.clone} className="mb-1 block text-[12px] font-medium text-[var(--text-secondary)]">
+              {g.cloneLabel}
+            </label>
+            <NativeSelect
+              id={ids.clone}
+              value={templateId}
+              onChange={(event) => chooseClone(event.target.value)}
+              className="w-full"
+            >
+              <option value="">{g.cloneNone}</option>
+              {templates.map((template) => (
+                <option key={template.id} value={template.id}>
+                  {template.name}
+                </option>
+              ))}
+            </NativeSelect>
+          </div>
+        ) : null}
+      </fieldset>
       <div className="flex justify-end gap-2 pt-1">
         <Button type="button" variant="ghost" onClick={onCancel}>
           {t.cancel}

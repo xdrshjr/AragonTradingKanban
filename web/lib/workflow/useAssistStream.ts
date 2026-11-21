@@ -13,10 +13,11 @@ import {
   type AssistEventType,
   type AssistState,
   type AssistUiMessage,
+  type ReviewFinding,
 } from './assistState';
 import { assistCopy } from './copy.assist';
 import { useWorkflowStore } from './store';
-import type { ValidationReport, WorkflowOp } from './types';
+import type { AssistMode, ValidationReport, WorkflowOp } from './types';
 
 /**
  * AI 助手的 SSE 客户端 + 面板控制器（spec §3.8.6 / §3.10.7）。
@@ -141,11 +142,16 @@ export function describeAssistError(error: unknown): { text: string; unavailable
 
 export interface UseAssistStreamResult {
   state: AssistState;
-  send: (text: string, focusNodeIds?: string[]) => Promise<void>;
+  send: (text: string, focusNodeIds?: string[], mode?: AssistMode) => Promise<void>;
   cancel: () => Promise<void>;
   clear: () => Promise<void>;
   undo: (message: AssistUiMessage) => void;
   locate: (ids: string[]) => void;
+  /** 评审建议：预览 / 采纳 / 忽略 / 撤销已采纳（采纳由服务端对当前草稿重放，RW2-7 / C-24）。 */
+  preview: (finding: ReviewFinding) => void;
+  applyFinding: (message: AssistUiMessage, finding: ReviewFinding) => Promise<void>;
+  dismissFinding: (message: AssistUiMessage, finding: ReviewFinding) => Promise<void>;
+  undoFinding: (message: AssistUiMessage, finding: ReviewFinding) => void;
 }
 
 export function useAssistStream(): UseAssistStreamResult {
@@ -205,7 +211,7 @@ export function useAssistStream(): UseAssistStreamResult {
   }, [teardown]);
 
   const send = useCallback(
-    async (text: string, focusNodeIds: string[] = []) => {
+    async (text: string, focusNodeIds: string[] = [], mode: AssistMode = 'edit') => {
       const store = useWorkflowStore.getState();
       const trimmed = text.trim();
       if (!trimmed || !store.templateId) return;
@@ -219,6 +225,8 @@ export function useAssistStream(): UseAssistStreamResult {
           message: trimmed,
           baseRevision: fresh.revision,
           ...(focusNodeIds.length > 0 ? { focusNodeIds } : {}),
+          // `edit` 的请求体逐字不变：缺省即 edit，只有评审才带 `mode`。
+          ...(mode === 'review' ? { mode } : {}),
         });
         assistIdRef.current = assistId;
         dispatch({ type: 'started', assistId });
@@ -271,5 +279,71 @@ export function useAssistStream(): UseAssistStreamResult {
     store.setHighlight(ids);
   }, []);
 
-  return { state, send, cancel, clear, undo, locate };
+  const patchFinding = useCallback((message: AssistUiMessage, finding: ReviewFinding, patch: Partial<ReviewFinding>) => {
+    const reviewMessageId = message.review?.messageId;
+    if (reviewMessageId === null || reviewMessageId === undefined) return;
+    dispatch({ type: 'findingState', reviewMessageId, findingId: finding.id, patch });
+  }, []);
+
+  const preview = useCallback((finding: ReviewFinding) => {
+    const store = useWorkflowStore.getState();
+    const ops = finding.proposal?.ops;
+    // 再点一次同一条 = 退出预览；预览只在客户端内存里，不写库。
+    store.setPreviewOps(!ops || store.previewOps === ops ? null : ops);
+  }, []);
+
+  const applyFinding = useCallback(
+    async (message: AssistUiMessage, finding: ReviewFinding) => {
+      const store = useWorkflowStore.getState();
+      const messageId = message.review?.messageId;
+      if (messageId === null || messageId === undefined || !store.templateId) return;
+      store.setPreviewOps(null);
+      try {
+        await store.flush();
+        const response = await adminApi.workflows.applyFinding(useWorkflowStore.getState().templateId, messageId, finding.id);
+        // 响应里的 ops 是服务端盖章后的：本地照此应用并登记撤销句柄（"撤销 AI 修改"完全依赖它）。
+        const handle = useWorkflowStore.getState().applyAssistResult({
+          ops: response.ops,
+          revision: response.revision,
+          validation: response.validation,
+        });
+        patchFinding(message, finding, { state: 'applied', undoHandle: handle || null, undone: false });
+      } catch (error) {
+        if (error instanceof ApiError && error.code === 'workflow_finding_stale') {
+          patchFinding(message, finding, { state: 'stale' });
+          dispatch({ type: 'failed', error: assistCopy.finding.stale });
+          return;
+        }
+        dispatch({ type: 'failed', error: describeAssistError(error).text || assistCopy.finding.applyFailed });
+      }
+    },
+    [patchFinding],
+  );
+
+  const dismissFinding = useCallback(
+    async (message: AssistUiMessage, finding: ReviewFinding) => {
+      const messageId = message.review?.messageId;
+      const store = useWorkflowStore.getState();
+      if (messageId === null || messageId === undefined) return;
+      if (store.previewOps === finding.proposal?.ops) store.setPreviewOps(null);
+      try {
+        await adminApi.workflows.dismissFinding(store.templateId, messageId, finding.id);
+        patchFinding(message, finding, { state: 'dismissed' });
+      } catch (error) {
+        dispatch({ type: 'failed', error: describeAssistError(error).text });
+      }
+    },
+    [patchFinding],
+  );
+
+  const undoFinding = useCallback(
+    (message: AssistUiMessage, finding: ReviewFinding) => {
+      if (!finding.undoHandle) return;
+      useWorkflowStore.getState().undoAssist(finding.undoHandle);
+      patchFinding(message, finding, { undone: true });
+    },
+    [patchFinding],
+  );
+
+  return { state, send, cancel, clear, undo, locate, preview, applyFinding, dismissFinding, undoFinding };
 }

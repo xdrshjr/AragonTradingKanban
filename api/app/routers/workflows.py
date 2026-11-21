@@ -25,6 +25,7 @@ from ..schemas.workflow import (
     ChatMessageOut,
     CreateTemplateRequest,
     EnabledRequest,
+    FromStarter,
     FromTemplate,
     OpsBatch,
     PatchTemplateRequest,
@@ -50,6 +51,7 @@ def _chat_out(row: Any) -> ChatMessageOut:
         role=row.role,
         content=row.content,
         applied=json.loads(row.applied_json) if row.applied_json else None,
+        findings=json.loads(row.findings_json) if row.findings_json else None,
         assistId=row.assist_id,
         createdAt=row.created_at,
     )
@@ -73,9 +75,13 @@ def list_templates(
 
 @router.post("", status_code=201)
 def create_template(payload: CreateTemplateRequest, db: DbDep, principal: PrincipalDep):  # noqa: ANN201
-    source: str | dict[str, str] = (
-        {"templateId": payload.from_.templateId} if isinstance(payload.from_, FromTemplate) else payload.from_
-    )
+    source: str | dict[str, str]
+    if isinstance(payload.from_, FromTemplate):
+        source = {"templateId": payload.from_.templateId}
+    elif isinstance(payload.from_, FromStarter):
+        source = {"starter": payload.from_.starter}
+    else:
+        source = payload.from_
     return workflow_service.create(db, principal, payload.name, payload.description, source)
 
 

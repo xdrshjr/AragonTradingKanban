@@ -2,6 +2,9 @@
  * 研究流程的类型镜像（真源：`api/app/schemas/workflow.py`，架构不变量 3：先改后端再同步这里）。
  */
 
+import type { ReportDoc } from '../types';
+import type { RoutingMarket } from './types.routing';
+
 export type NodeKind = 'start' | 'step' | 'gate' | 'note' | 'end';
 export type Role = 'data' | 'analysis' | 'synthesis' | 'review' | 'custom';
 export type Effort = 'light' | 'normal' | 'deep';
@@ -129,6 +132,8 @@ export interface TemplateSummary {
   updatedAt: string;
   updatedByName: string | null;
   runs30d: number;
+  /** 路由指向本模板的市场（§10.3.8）；列表页「生效于」徽标。 */
+  routedMarkets?: RoutingMarket[];
 }
 
 export interface VersionSummary {
@@ -147,6 +152,8 @@ export interface DraftState {
   revision: number;
   validation: ValidationReport;
   dirty: boolean;
+  /** 迭代 2：该草稿最近一次已终态的试运行；`null` = 尚未试运行。 */
+  trial?: DraftTrialHint | null;
 }
 
 export interface TemplateDetail {
@@ -161,7 +168,7 @@ export interface TemplateList {
   items: TemplateSummary[];
 }
 
-export type CreateFrom = 'blank' | 'builtin' | { templateId: string };
+export type CreateFrom = 'blank' | 'builtin' | { templateId: string } | { starter: string };
 
 export interface CreateTemplateBody {
   name: string;
@@ -211,6 +218,17 @@ export interface PlanPreview {
   budget: { promptTotal: number; limit: number };
 }
 
+/** 效果看板的逐步骤观测（来自生产 run 的 `workflow_trace_json`，§10.3.4.1）。 */
+export interface UsageStepStat {
+  nodeId: string;
+  key: string;
+  title: string;
+  observed: number;
+  done: number;
+  skipped: number;
+  unseen: number;
+}
+
 export interface UsageRow {
   version: number;
   runs: number;
@@ -218,10 +236,28 @@ export interface UsageRow {
   failed: number;
   adherence: { full: number; partial: number; none: number };
   fallbacks: number;
+  // ── 迭代 2 追加（旧键不变）──
+  failRate: number;
+  tokens: { mean: number | null; p50: number | null; n: number };
+  costUsd: { mean: number | null; knownRuns: number; n: number };
+  durationSec: { p50: number | null; p90: number | null; n: number };
+  groundedRatio: { mean: number | null; n: number };
+  /** `n < 5` ⇒ `low`：前端灰显且不着色差值。 */
+  sample: 'ok' | 'low';
+  stepStats: UsageStepStat[];
+}
+
+export interface UsageTrials {
+  count: number;
+  succeeded: number;
+  tokensMean: number | null;
+  groundedMean: number | null;
 }
 
 export interface UsageResponse {
   byVersion: UsageRow[];
+  trials?: UsageTrials;
+  corruptTraces?: number;
 }
 
 export interface DefaultSummary {
@@ -232,10 +268,36 @@ export interface DefaultSummary {
   enabled: boolean;
 }
 
+export type AssistMode = 'edit' | 'review';
+
 export interface AssistBody {
   message: string;
   baseRevision: number;
   focusNodeIds?: string[];
+  /** 缺省 = `edit`（迭代 1 行为不变）。 */
+  mode?: AssistMode;
+}
+
+export type FindingSeverity = 'high' | 'medium' | 'low';
+export type FindingState = 'pending' | 'applied' | 'dismissed' | 'stale';
+
+/** 评审模式的一条建议卡片（§10.5.1）；`proposal.ops` 已由服务端展开、盖章并干跑过。 */
+export interface Finding {
+  id: string;
+  severity: FindingSeverity;
+  title: string;
+  rationale: string;
+  evidenceRefs?: string[];
+  proposal?: { ops: WorkflowOp[]; applicable: boolean; reason?: string };
+  state: FindingState;
+}
+
+/** `POST …/findings/{message_id}/{finding_id}/apply` 的响应：与 `assist.end` 的 `applied` 同形（RW2-7）。 */
+export interface FindingApplyResponse {
+  ops: WorkflowOp[];
+  revision: number;
+  validation: ValidationReport;
+  changed: boolean;
 }
 
 export interface ChatMessage {
@@ -243,6 +305,8 @@ export interface ChatMessage {
   role: 'user' | 'assistant';
   content: string;
   applied: Record<string, unknown> | null;
+  /** 仅 review 消息有；review 消息的 `applied` 恒为 `null`（RW2-7）。 */
+  findings?: { baseRevision: number; findings: Finding[] } | null;
   assistId: string | null;
   createdAt: string;
 }
@@ -255,4 +319,114 @@ export interface AssistSummary {
 }
 
 /** 编辑器底部工具窗页签。 */
-export type DockTab = 'problems' | 'plan' | 'versions' | 'usage';
+export type DockTab = 'problems' | 'plan' | 'versions' | 'trial' | 'runs' | 'effect';
+
+// ── 迭代 2 · 试运行 / 轨迹 / 回放（spec §10.5.1；web 只读后端契约，不反向发明字段）──────────
+
+export type TrialSourceKind = 'draft' | 'version' | 'builtin';
+export type TrialStatus = 'running' | 'succeeded' | 'failed' | 'cancelled';
+export type TrialAdherence = Adherence;
+
+/** `POST …/trials` 的 `source`：草稿 / 内置 / 某个已发布版本。 */
+export type TrialSource = 'draft' | 'builtin' | { version: number };
+
+export interface StartTrialBody {
+  source: TrialSource;
+  symbol: string;
+  /** 仅 `draft`：点下去时的草稿 revision（过期 ⇒ 409）。 */
+  baseRevision?: number;
+}
+
+export interface TrialSummary {
+  id: string;
+  templateId: string;
+  sourceKind: TrialSourceKind;
+  version: number | null;
+  draftRevision: number | null;
+  symbol: string;
+  runId: string;
+  status: TrialStatus;
+  errorCode: string | null;
+  adherence: TrialAdherence | null;
+  groundedRatio: number | null;
+  tokensIn: number | null;
+  tokensOut: number | null;
+  costUsd: number | null;
+  costKnown: boolean;
+  durationMs: number | null;
+  fallbackReason: string | null;
+  createdAt: string;
+  finishedAt: string | null;
+  createdByName: string | null;
+}
+
+/** `GET …/trials/{trial_id}`：结果文档可能近 1 MB，仅详情返回。 */
+export interface TrialDetail extends TrialSummary {
+  doc: WorkflowDoc | null;
+  resultDoc: ReportDoc | null;
+  quality: { workflow?: { fallbackReason?: string | null; source?: string } | null } & Record<string, unknown> | null;
+}
+
+export type TraceState = 'done' | 'skip' | 'start' | 'unseen';
+
+export interface TraceStep {
+  key: string;
+  nodeId: string;
+  kind: 'step' | 'gate';
+  state: TraceState;
+  seq: number | null;
+  /** 运行产出的自由文本：**只**在管理员 UI 里作为纯文本展示，永远不当指令。 */
+  note?: string;
+}
+
+/** `runs.workflow_trace_json`（§10.3.3.1）。 */
+export interface RunTrace {
+  v: number;
+  template: { id: string; name: string; version: number | null };
+  steps: TraceStep[];
+  notesDropped?: boolean;
+}
+
+export interface RunBrief {
+  runId: string;
+  kind: 'trial' | 'production';
+  symbol: string;
+  status: string;
+  label: string;
+  adherence: TrialAdherence | null;
+  groundedRatio: number | null;
+  tokens: number | null;
+  costUsd: number | null;
+  durationMs: number | null;
+  startedAt: string;
+}
+
+/** `GET …/runs/{run_id}/trace`：`doc` 永远是**冻结**的那份，不是当前草稿。 */
+export interface RunTraceResponse {
+  run: RunBrief;
+  doc: WorkflowDoc;
+  /** 进行中的试运行可能还没有轨迹。 */
+  trace: RunTrace | null;
+  quality: Record<string, unknown> | null;
+}
+
+export type RunKindFilter = 'all' | 'trial' | 'production';
+
+/** `TemplateDetail.draft.trial`：该草稿最近一次已终态的试运行（§10.3.2.7）。 */
+export interface DraftTrialHint {
+  lastTrialId: string;
+  status: TrialStatus;
+  hashMatches: boolean;
+  adherence: TrialAdherence | null;
+  groundedRatio: number | null;
+  finishedAt: string | null;
+}
+
+/** 编辑器画布的形态（§10.3.3.3）：编辑 / 版本查看 / 回放 / 热力。 */
+export type CanvasViewMode = 'edit' | 'version' | 'replay' | 'heat';
+
+/** 要回放的 run（`live` = 试运行进行中，画布随 `run.workflow` 事件实时点亮）。 */
+export interface ReplayTarget {
+  runId: string;
+  live: boolean;
+}

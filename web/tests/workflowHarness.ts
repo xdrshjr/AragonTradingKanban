@@ -65,6 +65,7 @@ export function sampleMeta(overrides: Partial<TemplateSummary> = {}): TemplateSu
     updatedAt: '2026-01-01T00:00:00Z',
     updatedByName: null,
     runs30d: 0,
+    routedMarkets: [],
     ...overrides,
   };
 }
@@ -101,5 +102,11 @@ export function makeWorkflowsApi() {
     rollback: vi.fn(),
     usage: vi.fn(),
     validate: vi.fn(),
+    // 迭代 2 · 试运行 / 运行记录 / 回放
+    startTrial: vi.fn(),
+    trials: vi.fn(),
+    trial: vi.fn(),
+    runs: vi.fn(),
+    runTrace: vi.fn(),
   };
 }

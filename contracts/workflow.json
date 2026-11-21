@@ -223,5 +223,90 @@
   "global": {
     "aragonMaxTurns": 40,
     "aragonMaxDurationMinutes": 15
+  },
+  "trial": {
+    "dailyLimit": 20,
+    "keepPerTemplate": 50,
+    "traceMaxBytes": 8192,
+    "noteMax": 120,
+    "traceNoteTrimmed": 40,
+    "sources": [
+      "draft",
+      "version",
+      "builtin"
+    ],
+    "statuses": [
+      "running",
+      "succeeded",
+      "failed",
+      "cancelled"
+    ],
+    "reason": "workflow_trial",
+    "costKind": "workflow_trial",
+    "retryAfterSec": 150
+  },
+  "routing": {
+    "markets": [
+      "CN",
+      "HK",
+      "US"
+    ],
+    "sources": [
+      "route",
+      "default",
+      "builtin-code"
+    ]
+  },
+  "effect": {
+    "lowSampleBelow": 5,
+    "heatMinRuns": 5,
+    "heatBuckets": [
+      0,
+      0.1,
+      0.3
+    ],
+    "windows": [
+      7,
+      30,
+      90
+    ],
+    "usageRowLimit": 2000
+  },
+  "starters": [
+    "starter_quick",
+    "starter_deep",
+    "starter_risk_first",
+    "starter_global"
+  ],
+  "traceStates": [
+    "done",
+    "skip",
+    "start",
+    "unseen"
+  ],
+  "compiledSources": [
+    "published",
+    "builtin-code",
+    "trial-draft",
+    "trial-version",
+    "trial-builtin",
+    "trial-fallback"
+  ],
+  "assistModes": [
+    "edit",
+    "review"
+  ],
+  "findingStates": [
+    "pending",
+    "applied",
+    "dismissed",
+    "stale"
+  ],
+  "review": {
+    "maxFindings": 6,
+    "maxProposalOps": 8,
+    "rationaleMax": 200,
+    "evidenceMaxBytes": 6144,
+    "evidenceMaxSteps": 30
   }
 }

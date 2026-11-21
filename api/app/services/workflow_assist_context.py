@@ -2,6 +2,7 @@
 
 `graph.json` · `validation.json` · `contract.md` · `example.json` · `history.json` · `request.json`
 (`schema.json` and the system prompt are copied byte-for-byte by `agent/assist_runner`, I-58).
+`evidence.json` is written **only when** the template has run data — see `write_evidence`.
 
 `contract.md` is **generated from `contracts/workflow.json`** (never hand-written, so it cannot
 drift from what the validator enforces). `graph.json` drops `position` / `viewport` (the model must
@@ -110,3 +111,16 @@ def write_context(
     (workspace / "example.json").write_text(example_json(), encoding="utf-8")
     (workspace / "history.json").write_text(_dump(history[-HISTORY_KEPT:]), encoding="utf-8")
     (workspace / "request.json").write_text(_dump(request), encoding="utf-8")
+
+
+def write_evidence(workspace: Path, evidence: dict[str, Any] | None) -> bool:
+    """`evidence.json` — observed run numbers (spec §10.3.6.1, D6). `None` ⇒ the file is **not** written
+    (and a stale one from an earlier round is removed), so the prompt can say "no file = no run data,
+    don't invent any". Built by `workflow_effect.evidence_payload` from ids, counts, error codes and the
+    titles of the admin's own draft nodes only — never a progress-marker note or any run-produced text."""
+    target = workspace / "evidence.json"
+    if evidence is None:
+        target.unlink(missing_ok=True)
+        return False
+    target.write_text(_dump(evidence), encoding="utf-8")
+    return True

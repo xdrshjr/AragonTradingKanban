@@ -4,6 +4,7 @@ import { Copy, Lock, Pencil, Star, Trash2 } from 'lucide-react';
 import Link from 'next/link';
 
 import { relativeTime } from '@/lib/format';
+import { copyRouting, MARKET_LABELS } from '@/lib/workflow/copy.routing';
 import { copyWorkflow, fillText } from '@/lib/workflow/copy.workflow';
 import type { TemplateSummary } from '@/lib/workflow/types';
 
@@ -11,6 +12,7 @@ import { Badge } from '../ui/Badge';
 import { Button } from '../ui/Button';
 
 const t = copyWorkflow.list;
+const r = copyRouting.list;
 
 export interface RowActions {
   onClone: (template: TemplateSummary) => void;
@@ -39,6 +41,21 @@ function StatusCell({ template }: { template: TemplateSummary }) {
   );
 }
 
+/** 「生效于」：该模板当前被哪些市场的路由指向（全站默认见「状态」列的「默认」徽标）。 */
+function EffectiveCell({ template }: { template: TemplateSummary }) {
+  const markets = template.routedMarkets ?? [];
+  if (markets.length === 0) return <span className="text-[12px] text-[var(--text-tertiary)]">{r.effectiveNone}</span>;
+  return (
+    <div className="flex flex-wrap items-center gap-1">
+      {markets.map((market) => (
+        <Badge key={market} tone="info">
+          {fillText(r.routedBadge, { market: MARKET_LABELS[market] })}
+        </Badge>
+      ))}
+    </div>
+  );
+}
+
 function Row({ template, actions }: { template: TemplateSummary; actions: RowActions }) {
   const busy = actions.busyId === template.id;
   const canSetDefault = !template.isDefault && template.latestVersion !== null;
@@ -58,6 +75,9 @@ function Row({ template, actions }: { template: TemplateSummary; actions: RowAct
       </td>
       <td className="px-3 py-2">
         <StatusCell template={template} />
+      </td>
+      <td className="px-3 py-2">
+        <EffectiveCell template={template} />
       </td>
       <td className="mono px-3 py-2 text-[12px] text-[var(--text-secondary)]">
         {template.latestVersion === null ? t.noVersion : fillText(t.versionLabel, { n: template.latestVersion })}
@@ -122,10 +142,10 @@ function Row({ template, actions }: { template: TemplateSummary; actions: RowAct
 
 /** IDE 风格的紧凑表格：列 = 名称 / 状态 / 最新版本 / 步骤数 / 最近编辑 / 近 30 天使用 / 行操作。 */
 export function WorkflowListTable({ items, actions }: { items: TemplateSummary[]; actions: RowActions }) {
-  const heads = [t.columns.name, t.columns.status, t.columns.version, t.columns.steps, t.columns.updated, t.columns.usage];
+  const heads = [t.columns.name, t.columns.status, r.effectiveColumn, t.columns.version, t.columns.steps, t.columns.updated, t.columns.usage];
   return (
     <div className="overflow-x-auto rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface-1)]">
-      <table className="w-full min-w-[760px] border-collapse text-left">
+      <table className="w-full min-w-[840px] border-collapse text-left">
         <thead>
           <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-surface-2)]">
             {heads.map((head) => (

@@ -33,9 +33,16 @@ import type {
   ChatMessage,
   CreateTemplateBody,
   DefaultSummary,
+  FindingApplyResponse,
   OpsResponse,
   PlanPreview,
   PublishBody,
+  RunKindFilter,
+  RunBrief,
+  RunTraceResponse,
+  StartTrialBody,
+  TrialDetail,
+  TrialSummary,
   TemplateDetail,
   TemplateList,
   TemplateSummary,
@@ -46,6 +53,7 @@ import type {
   WorkflowDoc,
   WorkflowOp,
 } from './workflow/types';
+import type { RoutingChanges, RoutingView, StarterSummary } from './workflow/types.routing';
 
 export function createAdminApi(ctx: ApiContext = {}) {
   const request = makeRequest(ctx);
@@ -250,6 +258,11 @@ export function createAdminApi(ctx: ApiContext = {}) {
       setEnabled: (enabled: boolean) =>
         request<{ enabled: boolean }>('/admin/workflows/enabled', { method: 'PUT', body: { enabled } }),
       defaultSummary: () => request<DefaultSummary>('/admin/workflows/default-summary'),
+      // ── 迭代 2 · 模板库与市场路由（§10.5.1）──
+      starters: () => request<{ items: StarterSummary[] }>('/admin/workflows/starters'),
+      routing: () => request<RoutingView>('/admin/workflows/routing'),
+      setRouting: (changes: RoutingChanges) =>
+        request<RoutingView>('/admin/workflows/routing', { method: 'PUT', body: changes }),
       assist: (id: string, body: AssistBody) =>
         request<{ assistId: string }>(`/admin/workflows/${encodeURIComponent(id)}/assist`, {
           method: 'POST',
@@ -274,6 +287,32 @@ export function createAdminApi(ctx: ApiContext = {}) {
         request<{ items: ChatMessage[] }>(`/admin/workflows/${encodeURIComponent(id)}/chat`),
       clearChat: (id: string) =>
         request<void>(`/admin/workflows/${encodeURIComponent(id)}/chat`, { method: 'DELETE' }),
+      // ── 迭代 2 · 试运行 / 运行记录 / 回放（§10.5.1）──
+      startTrial: (id: string, body: StartTrialBody) =>
+        request<{ trialId: string; runId: string }>(`/admin/workflows/${encodeURIComponent(id)}/trials`, {
+          method: 'POST',
+          body,
+        }),
+      trials: (id: string, limit = 20) =>
+        request<{ items: TrialSummary[] }>(`/admin/workflows/${encodeURIComponent(id)}/trials${queryString({ limit })}`),
+      trial: (trialId: string) => request<TrialDetail>(`/admin/workflows/trials/${encodeURIComponent(trialId)}`),
+      runs: (id: string, params: { kind?: RunKindFilter; limit?: number; cursor?: string } = {}) =>
+        request<{ items: RunBrief[]; next: string | null }>(
+          `/admin/workflows/${encodeURIComponent(id)}/runs${queryString({ kind: params.kind, limit: params.limit, cursor: params.cursor })}`,
+        ),
+      runTrace: (runId: string) =>
+        request<RunTraceResponse>(`/admin/workflows/runs/${encodeURIComponent(runId)}/trace`),
+      /** 评审建议的采纳：服务端对**当前**草稿重放；响应带盖章后的 `ops`（RW2-7）。 */
+      applyFinding: (id: string, messageId: number, findingId: string) =>
+        request<FindingApplyResponse>(
+          `/admin/workflows/${encodeURIComponent(id)}/findings/${messageId}/${encodeURIComponent(findingId)}/apply`,
+          { method: 'POST' },
+        ),
+      dismissFinding: (id: string, messageId: number, findingId: string) =>
+        request<{ state: 'dismissed' }>(
+          `/admin/workflows/${encodeURIComponent(id)}/findings/${messageId}/${encodeURIComponent(findingId)}/dismiss`,
+          { method: 'POST' },
+        ),
     },
   };
 }

@@ -70,7 +70,7 @@ def test_literal_paths_win_over_the_id_family(admin) -> None:  # noqa: ANN001
 def test_create_returns_the_detail_shape(admin) -> None:  # noqa: ANN001
     detail = _clone(admin)
     assert set(detail) == {"meta", "draft", "versions"}
-    assert set(detail["draft"]) == {"doc", "revision", "validation", "dirty"}
+    assert set(detail["draft"]) == {"doc", "revision", "validation", "dirty", "trial"}
     assert detail["draft"]["revision"] == 1 and detail["meta"]["isDefault"] is False
     assert admin.get(f"{BASE}/{detail['meta']['id']}").json()["meta"]["name"] == "副本"
 
@@ -132,7 +132,12 @@ def test_publish_set_default_versions_diff_and_usage(admin) -> None:  # noqa: AN
     assert admin.get(f"{BASE}/{template_id}/versions/9").status_code == 404
     usage = admin.get(f"{BASE}/{template_id}/usage").json()
     assert [row["version"] for row in usage["byVersion"]] == [1, 2]
-    assert set(usage["byVersion"][0]) == {"version", "runs", "succeeded", "failed", "adherence", "fallbacks"}
+    # 迭代 2（§10.3.4.1）只**追加**键；迭代 1 的六个键一个不少、含义不变。
+    assert {"version", "runs", "succeeded", "failed", "adherence", "fallbacks"} <= set(usage["byVersion"][0])
+    assert {"failRate", "tokens", "costUsd", "durationSec", "groundedRatio", "sample", "stepStats"} <= set(
+        usage["byVersion"][0]
+    )
+    assert set(usage) >= {"byVersion", "trials", "corruptTraces"}
 
 
 def test_publishing_an_invalid_graph_is_a_422_with_the_report(admin) -> None:  # noqa: ANN001

@@ -6,7 +6,7 @@
  * 绝不会把这些 op 再发一遍。
  */
 
-import type { AssistSummary, ChatMessage, ValidationReport, WorkflowOp } from './types';
+import type { AssistSummary, ChatMessage, Finding, ValidationReport, WorkflowOp } from './types';
 
 export type AssistEventType =
   | 'assist.start'
@@ -55,6 +55,19 @@ export interface AppliedChange {
   reason: string | null;
 }
 
+/** 评审建议卡片里的一条 finding + 仅前端有的撤销句柄（刷新页面后没有，卡片据此隐藏【撤销】）。 */
+export interface ReviewFinding extends Finding {
+  undoHandle?: string | null;
+  undone?: boolean;
+}
+
+/** 评审模式的回复：建议卡片列表；`messageId` 是落库的聊天消息 id（采纳 / 忽略的路径参数）。 */
+export interface ReviewCard {
+  messageId: number | null;
+  baseRevision: number | null;
+  findings: ReviewFinding[];
+}
+
 export interface AssistUiMessage {
   id: string;
   role: 'user' | 'assistant';
@@ -63,6 +76,8 @@ export interface AssistUiMessage {
   assistId: string | null;
   createdAt: string | null;
   applied: AppliedChange | null;
+  /** 仅评审模式的回复有；`applied` 与它互斥（review 消息从不应用任何东西，RW2-7）。 */
+  review: ReviewCard | null;
   openQuestions: string[];
   conflictIds: string[];
   /** 用户消息：用于【重试】/【基于最新画布重试】重发的原文。 */
@@ -103,6 +118,7 @@ export type AssistAction =
   | { type: 'failed'; error: string; unavailable?: boolean }
   | { type: 'cancelled' }
   | { type: 'undone'; messageId: string }
+  | { type: 'findingState'; reviewMessageId: number; findingId: string; patch: Partial<ReviewFinding> }
   | { type: 'cleared' };
 
 const MAX_MESSAGES = 100;
@@ -190,9 +206,30 @@ export function messageFromChat(row: ChatMessage): AssistUiMessage {
     assistId: row.assistId,
     createdAt: row.createdAt,
     applied,
+    review: reviewFromChat(row),
     openQuestions: asStringArray(raw?.openQuestions),
     conflictIds: [],
     retryText: row.role === 'user' ? row.content : null,
+  };
+}
+
+function reviewFromChat(row: ChatMessage): ReviewCard | null {
+  const stored = row.findings;
+  if (!stored || !Array.isArray(stored.findings)) return null;
+  return {
+    messageId: row.id,
+    baseRevision: typeof stored.baseRevision === 'number' ? stored.baseRevision : null,
+    findings: stored.findings,
+  };
+}
+
+/** `assist.end{mode:"review"}` 的载荷 → 评审卡片；非 review 或载荷不合法返回 `null`。 */
+export function reviewFromEnd(payload: Record<string, unknown>): ReviewCard | null {
+  if (payload.mode !== 'review' || !Array.isArray(payload.findings)) return null;
+  return {
+    messageId: typeof payload.messageId === 'number' ? payload.messageId : null,
+    baseRevision: typeof payload.baseRevision === 'number' ? payload.baseRevision : null,
+    findings: payload.findings as Finding[],
   };
 }
 
@@ -210,6 +247,7 @@ export function markInterrupted(messages: AssistUiMessage[]): AssistUiMessage[] 
     assistId: last.assistId,
     createdAt: null,
     applied: null,
+    review: null,
     openQuestions: [],
     conflictIds: [],
     retryText: last.content,
@@ -224,6 +262,7 @@ function makeMessage(partial: Partial<AssistUiMessage> & Pick<AssistUiMessage, '
     assistId: null,
     createdAt: null,
     applied: null,
+    review: null,
     openQuestions: [],
     conflictIds: [],
     retryText: null,
@@ -277,6 +316,8 @@ function reduceEvent(state: AssistState, event: AssistEvent, undoHandle: string 
 /** `assist.end`：失败且没有任何回复时补一条原因，否则面板会只剩一条悬空的用户消息。 */
 function reduceEnd(state: AssistState, payload: Record<string, unknown>): AssistState {
   const base: AssistState = { ...state, busy: false, thinking: '', assistId: null, pending: null };
+  const review = reviewFromEnd(payload);
+  if (review) return attachReview(base, review);
   const endState = asString(payload.state);
   const replied = state.messages.at(-1)?.role === 'assistant';
   if (replied || endState === 'cancelled') return base;
@@ -290,6 +331,30 @@ function reduceEnd(state: AssistState, payload: Record<string, unknown>): Assist
     applied: { ...changeFromOps({}, null), applied: false, reason },
   });
   return { ...base, messages: clip([...base.messages, note]) };
+}
+
+/** 把评审卡片挂到本轮的助手回复上；没有回复（例如只有 findings）就新建一条。 */
+function attachReview(state: AssistState, review: ReviewCard): AssistState {
+  const last = state.messages.at(-1);
+  if (last && last.role === 'assistant' && last.kind === 'text' && last.review === null) {
+    const merged = { ...last, review, applied: null };
+    return { ...state, messages: [...state.messages.slice(0, -1), merged] };
+  }
+  const card = makeMessage({ id: `r-${review.messageId ?? state.messages.length}`, role: 'assistant', review });
+  return { ...state, messages: clip([...state.messages, card]) };
+}
+
+function patchFinding(
+  messages: AssistUiMessage[],
+  reviewMessageId: number,
+  findingId: string,
+  patch: Partial<ReviewFinding>,
+): AssistUiMessage[] {
+  return messages.map((message) => {
+    if (!message.review || message.review.messageId !== reviewMessageId) return message;
+    const findings = message.review.findings.map((item) => (item.id === findingId ? { ...item, ...patch } : item));
+    return { ...message, review: { ...message.review, findings } };
+  });
 }
 
 export function assistReducer(state: AssistState, action: AssistAction): AssistState {
@@ -327,6 +392,8 @@ export function assistReducer(state: AssistState, action: AssistAction): AssistS
           m.id === action.messageId && m.applied ? { ...m, applied: { ...m.applied, undone: true } } : m,
         ),
       };
+    case 'findingState':
+      return { ...state, messages: patchFinding(state.messages, action.reviewMessageId, action.findingId, action.patch) };
     case 'cleared':
       return { ...initialAssistState, loaded: true, unavailable: state.unavailable };
     default:

@@ -116,7 +116,7 @@ def runs_block(db: Session, windows: list[tuple[str, str, str]]) -> tuple[dict[s
             func.coalesce(func.sum(case((in_today & (Run.status == "succeeded"), 1), else_=0)), 0),
             func.coalesce(func.sum(case((in_today & Run.status.in_(FAILED_STATUSES), 1), else_=0)), 0),
             *daily,
-        ).where(Run.started_at >= windows[0][1], Run.started_at < today_hi)
+        ).where(Run.is_production, Run.started_at >= windows[0][1], Run.started_at < today_hi)
     ).one()
     today, succeeded, failed = (int(value or 0) for value in row[:3])
     finished = succeeded + failed
@@ -147,7 +147,7 @@ def top_users_block(db: Session, now: datetime) -> list[dict[str, Any]]:
     rows = db.execute(
         select(Run.created_by, User.username, func.count().label("runs"))
         .join(User, User.id == Run.created_by, isouter=True)
-        .where(Run.created_by.is_not(None), Run.started_at >= week_ago)
+        .where(Run.is_production, Run.created_by.is_not(None), Run.started_at >= week_ago)
         .group_by(Run.created_by, User.username)
         .order_by(func.count().desc(), Run.created_by)
         .limit(TOP_USERS)

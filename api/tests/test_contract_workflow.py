@@ -120,3 +120,60 @@ def test_config_keys_per_kind_are_the_documented_ones() -> None:
     assert schema.CONFIG_KEYS["step"] == {"role", "prompt", "files", "sections", "successCriteria", "effort"}
     assert schema.CONFIG_KEYS["gate"] == {"checklist"} and schema.CONFIG_KEYS["note"] == {"body"}
     assert not schema.CONFIG_KEYS["start"] and not schema.CONFIG_KEYS["end"]
+
+
+# ── 迭代 2：模板库与市场路由（§10.3.7 / §10.3.8）──────────────────────────────
+
+
+def test_starter_ids_and_routing_markets_match_the_json_and_the_code() -> None:
+    from app.services import workflow_routing, workflow_starters
+
+    payload = json.loads(C.CONTRACT_PATH.read_text(encoding="utf-8"))
+    assert list(C.STARTER_IDS) == payload["starters"] == list(workflow_starters.starter_ids())
+    assert list(C.ROUTING_MARKETS) == payload["routing"]["markets"] == ["CN", "HK", "US"]
+    assert list(workflow_routing.MARKET_LABELS) == list(C.ROUTING_MARKETS)
+    assert list(C.ROUTING_SOURCES) == ["route", "default", "builtin-code"]
+
+
+def test_routing_markets_match_the_workflow_routes_check_and_the_schema() -> None:
+    from sqlalchemy import CheckConstraint
+
+    from app.models import WorkflowRoute
+    from app.schemas.workflow_routing import EffectiveRoute, RoutingView
+
+    check = next(c for c in WorkflowRoute.__table__.constraints if isinstance(c, CheckConstraint))
+    for market in C.ROUTING_MARKETS:
+        assert f"'{market}'" in str(check.sqltext)
+    assert tuple(typing.get_args(EffectiveRoute.model_fields["source"].annotation)) == C.ROUTING_SOURCES
+    assert set(RoutingView.model_fields) == {"enabled", "default", "routes", "effective"}
+
+
+# ── 迭代 2：`quality.workflow.source` 三处同落地（生产者 / 响应模型 / 前端类型） ───────────────────
+
+
+def test_quality_workflow_source_is_the_same_set_in_json_schema_and_web_types() -> None:
+    from app.schemas.report import WorkflowQuality
+
+    literal = set(typing.get_args(WorkflowQuality.model_fields["source"].annotation))
+    assert literal == set(C.COMPILED_SOURCES)
+    web = (Path(__file__).resolve().parents[2] / "web" / "lib" / "types.ts").read_text(encoding="utf-8")
+    block = web[web.index("interface QualityWorkflow") :]
+    block = block[: block.index("}")]
+    assert {name for name in C.COMPILED_SOURCES if f"'{name}'" in block} == set(C.COMPILED_SOURCES)
+
+
+def test_every_producer_source_is_a_registered_one() -> None:
+    """The producer side: every literal assigned as `PreparedWorkflow.source` is in the contract."""
+    runtime = Path(__file__).resolve().parents[1] / "app" / "services" / "workflow_runtime.py"
+    text = runtime.read_text(encoding="utf-8")
+    for name in ("published", "builtin-code", "trial-fallback"):
+        assert f'"{name}"' in text and name in C.COMPILED_SOURCES
+    assert 'f"trial-{row.source_kind}"' in text
+    assert {f"trial-{kind}" for kind in C.TRIAL_SOURCES} <= set(C.COMPILED_SOURCES)
+
+
+def test_trial_constants_are_the_documented_ones() -> None:
+    assert (C.TRIAL_DAILY_LIMIT, C.TRIAL_KEEP_PER_TEMPLATE, C.TRACE_MAX_BYTES, C.TRACE_NOTE_MAX) == (20, 50, 8192, 120)
+    assert C.TRIAL_REASON == "workflow_trial" and len(C.TRIAL_REASON) <= 16  # runs.reason is String(16)
+    assert C.TRIAL_COST_KIND == "workflow_trial" and len(C.TRIAL_COST_KIND) <= 24  # cost_ledger.kind is String(24)
+    assert C.TRACE_STATES == ("done", "skip", "start", "unseen")

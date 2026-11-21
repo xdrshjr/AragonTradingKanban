@@ -7,6 +7,7 @@ import type { AppliedChange, AssistUiMessage } from '@/lib/workflow/assistState'
 import { assistCopy, fillAssist } from '@/lib/workflow/copy.assist';
 
 import { Button } from '../ui/Button';
+import { ReviewFindings, type ReviewFindingsProps } from './ReviewFindings';
 
 export interface AssistMessageProps {
   message: AssistUiMessage;
@@ -16,6 +17,8 @@ export interface AssistMessageProps {
   /** 重发一条文本（追问 chips / 重试 / 基于最新画布重试）。 */
   onResend: (text: string) => void;
   disabled?: boolean;
+  /** 评审建议的操作（仅评审模式的回复用到；缺省则卡片只读）。 */
+  review?: Omit<ReviewFindingsProps, 'message' | 'disabled'>;
 }
 
 /** 变更卡片的一行摘要：`新增 2 步 · 1 检查点 · 3 条连线`（计数来自已展开的基本 op，服务端摘要兜底）。 */
@@ -158,6 +161,9 @@ export function AssistMessage(props: AssistMessageProps) {
           <>
             <p className="whitespace-pre-wrap break-words">{message.content}</p>
             {message.applied ? <ChangeCard {...props} change={message.applied} /> : null}
+            {message.review && props.review ? (
+              <ReviewFindings {...props.review} message={message} disabled={disabled} />
+            ) : null}
             {message.openQuestions.length > 0 ? (
               <div data-testid="assist-followups" className="mt-1.5">
                 <p className="mb-1 text-[10.5px] text-[var(--text-tertiary)]">{assistCopy.followUps}</p>

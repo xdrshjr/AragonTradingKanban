@@ -16,4 +16,6 @@ export const adminKeys = {
   budget: ['admin', 'budget'] as const,
   workflows: ['admin', 'workflows'] as const,
   workflowDefault: ['admin', 'workflows', 'default-summary'] as const,
+  workflowRouting: ['admin', 'workflows', 'routing'] as const,
+  workflowStarters: ['admin', 'workflows', 'starters'] as const,
 };

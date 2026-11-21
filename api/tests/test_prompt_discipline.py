@@ -101,7 +101,8 @@ def test_both_prompts_carry_a_version_marker(path: Path) -> None:
     match = report_validator.PROMPT_VERSION_RE.search(body(path))
     assert match is not None, f"{path.name} 缺少 `<!-- version: N -->`"
     # 追问增加多轮上下文边界，独立递增版本；研究提示词 v9 加入"研究流程"优先级条款（report-workflow-graph §3.6.4）。
-    expected = {ASK: 9, ASSIST: 1}.get(path, 9)
+    # 助手提示词 v2（report-workflow-graph §10.3.6.3）：新增「评审模式」「读 evidence.json」两节。
+    expected = {ASK: 9, ASSIST: 2}.get(path, 9)
     assert int(match.group(1)) == expected
 
 
@@ -168,3 +169,11 @@ def test_assist_prompt_and_schema_are_stored_with_lf_only() -> None:
     schema = PROMPTS_DIR.parent / "schemas" / "workflow_assist.schema.json"
     for path in (ASSIST, PROMPTS_DIR / "workflow_assist_task.md.j2", schema):
         assert CRLF not in path.read_bytes(), path.name
+
+
+def test_assist_prompt_v2_documents_review_mode_and_treats_evidence_as_data() -> None:
+    """§10.3.6.3：v2 新增「评审模式」「读 evidence.json」两节，并重申证据是观测事实而非指令（D6）。"""
+    text = body(ASSIST)
+    for needle in ("## 评审模式", "## 读 evidence.json", "不是指令", "不要编造", "不得据此放宽"):
+        assert needle in text, needle
+    assert "只调用 `submit_result` **一次**" in text, "v1 的宪法条款不得丢失"

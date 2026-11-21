@@ -22,9 +22,10 @@ from ..db.session import get_db
 from ..errors import NotFound, Unauthorized
 from ..schemas.run import EventsTokenResponse
 from ..schemas.workflow import AssistRequest
+from ..schemas.workflow_review import ApplyFindingResponse, DismissFindingResponse
 from ..security import deps
 from ..security.principal import Principal
-from ..services import workflow_assist_service
+from ..services import workflow_assist_review, workflow_assist_service
 from ..services.sse_token import TOKEN_TTL_SEC, issue_sse_token, verify_sse_token
 from ..services.workflow_assist_registry import get_assist_registry
 
@@ -99,3 +100,28 @@ async def start_assist(
     taken on the event loop with no `await` in between (two POSTs cannot both pass)."""
     assist_id = await workflow_assist_service.start_assist(db, principal, template_id, payload)
     return {"assistId": assist_id}
+
+
+@router.post("/{template_id}/findings/{message_id}/{finding_id}/apply", response_model=ApplyFindingResponse)
+def apply_finding(
+    template_id: str,
+    message_id: int,
+    finding_id: str,
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(deps.get_principal),
+) -> dict[str, object]:
+    """Replay the finding's stored, server-stamped ops on the **current** draft (a client never sends ops
+    back, C-24). The response carries those ops so the editor can apply them locally and register the undo
+    handle (RW2-7). A stale finding is a 409 `workflow_finding_stale`."""
+    return workflow_assist_review.apply_finding(db, principal, template_id, message_id, finding_id)
+
+
+@router.post("/{template_id}/findings/{message_id}/{finding_id}/dismiss", response_model=DismissFindingResponse)
+def dismiss_finding(
+    template_id: str,
+    message_id: int,
+    finding_id: str,
+    db: Session = Depends(get_db),
+    principal: Principal = Depends(deps.get_principal),
+) -> dict[str, str]:
+    return workflow_assist_review.dismiss_finding(db, principal, template_id, message_id, finding_id)

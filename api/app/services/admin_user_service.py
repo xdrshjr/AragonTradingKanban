@@ -280,7 +280,7 @@ def detail(db: Session, user: User, now: datetime | None = None) -> dict[str, An
     runs = db.execute(
         select(Run.id, Run.instrument_id, Instrument.symbol, Run.status, Run.started_at, Run.finished_at, Run.cost_usd)
         .join(Instrument, Instrument.id == Run.instrument_id, isouter=True)
-        .where(Run.created_by == user.id)
+        .where(Run.is_production, Run.created_by == user.id)
         .order_by(Run.started_at.desc())
         .limit(20)
     ).all()

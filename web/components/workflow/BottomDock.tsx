@@ -10,16 +10,21 @@ import type { DockTab } from '@/lib/workflow/types';
 
 import { PlanPreview } from './PlanPreview';
 import { ProblemsPanel } from './ProblemsPanel';
-import { UsagePanel } from './UsagePanel';
+import { EffectPanel } from './EffectPanel';
 
 // 版本页签带只读画布与确认对话框，按需加载。
+// 试运行 / 运行记录：点开页签才加载（R-W29）。
+const TrialPanel = dynamic(() => import('./TrialPanel').then((module) => module.TrialPanel), { ssr: false });
+const RunHistoryPanel = dynamic(() => import('./RunHistoryPanel').then((module) => module.RunHistoryPanel), { ssr: false });
 const VersionsPanel = dynamic(() => import('./VersionsPanel').then((module) => module.VersionsPanel), { ssr: false });
 
 const TABS: { id: DockTab; label: string }[] = [
   { id: 'problems', label: canvasCopy.dock.problems },
   { id: 'plan', label: canvasCopy.dock.plan },
   { id: 'versions', label: canvasCopy.dock.versions },
-  { id: 'usage', label: canvasCopy.dock.usage },
+  { id: 'trial', label: canvasCopy.dock.trial },
+  { id: 'runs', label: canvasCopy.dock.runs },
+  { id: 'effect', label: canvasCopy.dock.effect },
 ];
 
 function CountBadges({ errors, warnings }: { errors: number; warnings: number }) {
@@ -47,7 +52,9 @@ function TabBody({ tab }: { tab: DockTab }) {
   if (tab === 'problems') return <ProblemsPanel />;
   if (tab === 'plan') return <PlanPreview />;
   if (tab === 'versions') return <VersionsPanel />;
-  return <UsagePanel />;
+  if (tab === 'trial') return <TrialPanel />;
+  if (tab === 'runs') return <RunHistoryPanel />;
+  return <EffectPanel />;
 }
 
 /**

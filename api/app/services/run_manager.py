@@ -39,7 +39,15 @@ from ..logging import get_logger
 from ..models import Instrument, Run, RunEvent
 from ..schemas.run import ACTIVE, STAGE_BOUNDS, STAGE_ORDER, STAGE_START, stage_end_pct, stage_label
 from ..security.principal import SYSTEM, Principal
-from . import cost_service, quota_service, report_service, report_validator, run_diagnostics, workflow_runtime
+from . import (
+    cost_service,
+    quota_service,
+    report_service,
+    report_validator,
+    run_diagnostics,
+    workflow_runtime,
+    workflow_trial,
+)
 from . import snapshot as snapshot_service
 
 logger = get_logger("run_manager")
@@ -281,6 +289,7 @@ class RunManager:
         base_report_id: str | None = None,
         actor: Principal | None = None,
         created_by: str | None = None,
+        trial: workflow_trial.TrialBinding | None = None,
     ) -> Run:
         """Create the run row and schedule the orchestration task.
 
@@ -330,11 +339,8 @@ class RunManager:
                     "去掉 --reload 后重启 API，或直接用 npm run dev 的默认参数。"
                 )
 
-        active = report_service.active_run_for(session, instrument.id)
-        if active is not None:
-            from ..errors import RunConflict
-
-            raise RunConflict(detail={"activeRunId": active.id})
+        if report_service.active_run_for(session, instrument.id) is not None:
+            raise workflow_trial.conflict_for(session, instrument, trial is not None)  # RW2-8
         if report_service.count_active_runs(session) >= MAX_CONCURRENT_RUNS:
             from ..errors import TooManyRuns
 
@@ -368,7 +374,7 @@ class RunManager:
         run_id = uuid.uuid4().hex
         workspace = settings.runs_dir / run_id
         # report-workflow-graph §3.6.1（RW-8）：纯读，放在 reservation 之前；从不抛异常。
-        workflow = workflow_runtime.resolve_for_run(session)
+        workflow = workflow_runtime.resolve_for_run(session, market=instrument.market, trial=trial)
         owner_id = actor.user_id if actor is not None and actor.kind == "user" else created_by
 
         # ★v15（RV-9）：`with` 覆盖到 commit/rollback。锁内只允许：同一事务的 SQL + 这一次本地 mkdir。
@@ -391,18 +397,18 @@ class RunManager:
                 created_by=owner_id,
                 workflow_version_id=workflow.version_id if workflow else None,
                 workflow_label=workflow.label if workflow else None,
+                workflow_trial_id=trial.trial_id if trial else None,
             )
             session.add(run)
+            if trial:  # 试运行行与 run 行同一次 commit（RW2-4）
+                trial.attach(session, run_id)
             try:
                 session.commit()
             except IntegrityError as exc:
                 # 账本行与 run 同事务：回滚一并带走，不会"扣了额度没开成 run"。
                 session.rollback()
                 shutil.rmtree(workspace, ignore_errors=True)
-                from ..errors import RunConflict
-
-                active = report_service.active_run_for(session, instrument.id)
-                raise RunConflict(detail={"activeRunId": active.id if active else None}) from exc
+                raise workflow_trial.conflict_for(session, instrument, trial is not None) from exc
 
         self._record(session, run, "run.stage", {"stage": "resolve", "pct": 0, "label": stage_label("resolve")})
         logger.info("run queued id=%s instrument=%s reason=%s", run.id, instrument.id, reason)
@@ -742,6 +748,13 @@ class RunManager:
         # ── 6. persist ───────────────────────────────────────────────────
         self._advance(session, run, "persist")
         duration_ms = int((datetime.now(UTC) - started).total_seconds() * 1000)
+        if run.workflow_trial_id:  # 试运行：只替换"写 reports"；终态与 run.done 仍由 finish_trial 写（RW2-1）
+            workflow_trial.finish_trial(
+                session, run, outcome=outcome, result=result, resolution=resolution,
+                duration_ms=duration_ms, workspace=workspace, record=partial(self._record, session, run),
+            )  # fmt: skip
+            self._check_cost(session, run, result, resolution)
+            return
         # ★v14（U3）：`create_or_reuse_version()` —— 内容与最新非临时版完全相同时**不新增
         # 版本**，把这次 run 指向既有那一版，并**照记**这次的花费（硬约束 4 / E-127）。
         # 临时版那条路（`_finalize_failure`）仍用 `create_version()`：两份失败说明文本相同
@@ -1026,7 +1039,7 @@ class RunManager:
         run = session.get(Run, run.id) or run
         self._end_trace(session, run, result)  # 失败/取消的 run 也写 workflow_adherence（RW-12）
 
-        if code != "cancelled" and snapshot is not None:
+        if code != "cancelled" and snapshot is not None and not run.workflow_trial_id:  # 试运行不写临时报告
             try:
                 provisional = report_validator.build_provisional_doc(
                     snapshot, raw_text=(result.text if result else "") or "", error_code=code, error_message=message
@@ -1091,6 +1104,8 @@ class RunManager:
         resolution = resolve_cost(result) if result is not None else None
         run_diagnostics.record_failure(session, run, fingerprint=fingerprint, resolution=resolution)
         run = session.get(Run, run.id) or run
+        if run.workflow_trial_id:
+            workflow_trial.fail_trial(session, run, code=code, resolution=resolution)
         # ★v8 评审（H3.5 的数据通路）：前端要能说"这不是偶发失败：最近 N 次同一原因"，
         # 就必须有人把 `N` 算出来下发。算它在 `run_diagnostics`（聚合查询），
         # 判定阈值在 `REPEAT_ALERT_THRESHOLD`——前端只负责比较与措辞。

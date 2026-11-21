@@ -17,6 +17,7 @@ import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { notify } from '../ui/Toast';
 import { CreateWorkflowDialog } from './CreateWorkflowDialog';
 import { WorkflowListTable } from './WorkflowListTable';
+import { WorkflowRoutingCard } from './WorkflowRoutingCard';
 
 const t = copyWorkflow.list;
 
@@ -112,6 +113,8 @@ export function WorkflowListClient() {
           <span className="text-[11.5px] text-[var(--text-tertiary)]">{data.enabled ? t.enabledOn : t.enabledOff}</span>
         </label>
       ) : null}
+
+      {data ? <WorkflowRoutingCard templates={items} /> : null}
 
       {query.isError ? (
         <ErrorState error={query.error} title={t.loadFailed} onRetry={() => void query.refetch()} />

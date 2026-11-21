@@ -4,6 +4,9 @@ import { MarkerType, type Edge, type Node } from '@xyflow/react';
 
 import type { NodeIssueCount, PlanKeyInfo } from '@/lib/workflow/canvasModel';
 import { canvasCopy, KIND_LABELS } from '@/lib/workflow/copy.canvas';
+import type { GhostKind } from '@/lib/workflow/previewModel';
+import type { NodeDecoration } from '@/lib/workflow/replayModel';
+import type { HeatEntry } from '@/lib/workflow/store';
 import type { WorkflowDoc } from '@/lib/workflow/types';
 
 import type { FlowEdgeData } from './EdgeLine';
@@ -28,15 +31,24 @@ export interface FlowBuildInput {
   highlightIds: readonly string[];
   selectedNodes: readonly string[];
   readOnly: boolean;
+  /** 幽灵预览：节点 id → 新增 / 删除 / 修改。 */
+  ghosts?: Record<string, GhostKind> | null;
+  /** 步骤热力：节点 id → 档位与计数。 */
+  heat?: Record<string, HeatEntry> | null;
+  /** 回放：节点 id → 该 run 里的最终状态。 */
+  replay?: Record<string, NodeDecoration> | null;
 }
 
 export function buildFlowNodes(input: FlowBuildInput): WfFlowNode[] {
-  const { doc, keys, issues, highlightIds, selectedNodes, readOnly } = input;
+  const { doc, keys, issues, highlightIds, selectedNodes, readOnly, ghosts, heat, replay } = input;
   const highlighted = new Set(highlightIds);
   const selected = new Set(selectedNodes);
   return doc.nodes.map((node) => {
     const info = keys[node.id];
     const count = issues[node.id];
+    const heatEntry = heat?.[node.id];
+    const ghost = ghosts?.[node.id];
+    const replayEntry = replay?.[node.id];
     const title = node.title.trim() === '' ? canvasCopy.node.untitled : node.title;
     return {
       id: node.id,
@@ -53,6 +65,9 @@ export function buildFlowNodes(input: FlowBuildInput): WfFlowNode[] {
         warnings: count?.warnings ?? 0,
         highlighted: highlighted.has(node.id),
         readOnly,
+        ...(heatEntry ? { heat: heatEntry } : {}),
+        ...(ghost ? { ghost } : {}),
+        ...(replayEntry ? { replay: replayEntry } : {}),
       },
     };
   });

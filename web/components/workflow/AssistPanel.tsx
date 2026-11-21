@@ -6,9 +6,11 @@ import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 
 import { api } from '@/lib/api';
+import { adminApi } from '@/lib/api.admin';
 import { cn } from '@/lib/cn';
 import { assistCopy } from '@/lib/workflow/copy.assist';
 import { useWorkflowStore } from '@/lib/workflow/store';
+import type { AssistMode } from '@/lib/workflow/types';
 import { useAssistStream } from '@/lib/workflow/useAssistStream';
 
 import { Badge } from '../ui/Badge';
@@ -16,9 +18,31 @@ import { Button } from '../ui/Button';
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../ui/DropdownMenu';
 import { AssistComposer } from './AssistComposer';
 import { AssistMessage } from './AssistMessage';
+import { AssistQuickActions } from './AssistQuickActions';
 
 type ChipId = keyof typeof assistCopy.chips;
-const CHIP_IDS: ChipId[] = ['layout', 'criteria', 'coverage', 'restructure'];
+// `coverage` 已并入上方的快捷操作条（补全章节覆盖），这里不再重复。
+const CHIP_IDS: ChipId[] = ['layout', 'criteria', 'restructure'];
+
+/**
+ * 是否已有运行证据（近 30 天任一版本有生产 run，或有试运行）：没有则助手工作区没有 evidence.json，
+ * 【根据近期运行优化】应禁用并解释。查询失败按"没有"处理（宁可禁用也不让助手编造）。
+ */
+function useHasEvidence(templateId: string): boolean {
+  const [has, setHas] = useState(false);
+  useEffect(() => {
+    if (!templateId) return;
+    let alive = true;
+    Promise.resolve()
+      .then(() => adminApi.workflows.usage(templateId, 30))
+      .then((usage) => alive && setHas(usage.byVersion.some((row) => row.runs > 0) || (usage.trials?.count ?? 0) > 0))
+      .catch(() => alive && setHas(false));
+    return () => {
+      alive = false;
+    };
+  }, [templateId]);
+  return has;
+}
 
 /**
  * 右 30% 的 AI 流程设计助手（spec §3.10.7）。无 props，状态读 `useWorkflowStore`。
@@ -26,7 +50,9 @@ const CHIP_IDS: ChipId[] = ['layout', 'criteria', 'coverage', 'restructure'];
  * 助手**只写草稿**：它没有发布 / 设默认的入口（后端也没有对应 op）。
  */
 export default function AssistPanel() {
-  const { state, send, cancel, clear, undo, locate } = useAssistStream();
+  const { state, send, cancel, clear, undo, locate, preview, applyFinding, dismissFinding, undoFinding } = useAssistStream();
+  const templateId = useWorkflowStore((store) => store.templateId);
+  const hasEvidence = useHasEvidence(templateId);
   const readOnly = useWorkflowStore((store) => store.readOnly);
   const loaded = useWorkflowStore((store) => store.loaded);
   const focusIds = useWorkflowStore((store) => store.selection.nodes);
@@ -46,11 +72,12 @@ export default function AssistPanel() {
     if (list) list.scrollTop = list.scrollHeight;
   }, [state.messages.length, state.thinking]);
 
-  const submit = (text: string) => {
+  const submit = (text: string, mode: AssistMode = 'edit') => {
     if (locked || state.busy) return;
     setDraft('');
-    void send(text, focusIds);
+    void send(text, focusIds, mode);
   };
+  const reviewAgain = () => submit(assistCopy.quickPrompts.review, 'review');
 
   return (
     <aside
@@ -119,7 +146,8 @@ export default function AssistPanel() {
             disabled={locked || state.busy}
             onLocate={locate}
             onUndo={undo}
-            onResend={submit}
+            onResend={(text) => submit(text)}
+            review={{ onPreview: preview, onApply: applyFinding, onDismiss: dismissFinding, onUndo: undoFinding, onReviewAgain: reviewAgain }}
           />
         ))}
         {state.busy ? (
@@ -137,6 +165,7 @@ export default function AssistPanel() {
         ) : null}
       </ul>
 
+      <AssistQuickActions disabled={locked || state.busy} hasEvidence={hasEvidence} onRun={submit} />
       <div className="flex shrink-0 flex-wrap gap-1 border-t border-[var(--border-subtle)] px-2 py-1.5">
         {CHIP_IDS.map((id) => (
           <Button

@@ -1,12 +1,11 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "title": "Aragon Workflow Assist Result v1",
-  "description": "AI 流程设计助手的一次性产出：说明 + 一批对草稿的修改操作。没有发布/设默认的能力。",
+  "title": "Aragon Workflow Assist Result v2",
+  "description": "AI 流程设计助手的一次性产出：说明 + 一批对草稿的修改操作。没有发布/设默认的能力。；评审模式（mode=review）只给 findings，不给 ops。",
   "type": "object",
   "additionalProperties": false,
   "required": [
-    "reply",
-    "ops"
+    "reply"
   ],
   "properties": {
     "reply": {
@@ -26,29 +25,14 @@
       "type": "array",
       "maxItems": 40,
       "items": {
-        "oneOf": [
-          {
-            "$ref": "#/$defs/addNode"
-          },
-          {
-            "$ref": "#/$defs/updateNode"
-          },
-          {
-            "$ref": "#/$defs/deleteNode"
-          },
-          {
-            "$ref": "#/$defs/addEdge"
-          },
-          {
-            "$ref": "#/$defs/deleteEdge"
-          },
-          {
-            "$ref": "#/$defs/setPolicy"
-          },
-          {
-            "$ref": "#/$defs/autoLayout"
-          }
-        ]
+        "$ref": "#/$defs/op"
+      }
+    },
+    "findings": {
+      "type": "array",
+      "maxItems": 6,
+      "items": {
+        "$ref": "#/$defs/finding"
       }
     }
   },
@@ -401,6 +385,90 @@
       "properties": {
         "op": {
           "const": "auto_layout"
+        }
+      }
+    },
+    "op": {
+      "oneOf": [
+        {
+          "$ref": "#/$defs/addNode"
+        },
+        {
+          "$ref": "#/$defs/updateNode"
+        },
+        {
+          "$ref": "#/$defs/deleteNode"
+        },
+        {
+          "$ref": "#/$defs/addEdge"
+        },
+        {
+          "$ref": "#/$defs/deleteEdge"
+        },
+        {
+          "$ref": "#/$defs/setPolicy"
+        },
+        {
+          "$ref": "#/$defs/autoLayout"
+        }
+      ]
+    },
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "severity",
+        "title",
+        "rationale"
+      ],
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "severity": {
+          "enum": [
+            "high",
+            "medium",
+            "low"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "rationale": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "evidenceRefs": {
+          "type": "array",
+          "maxItems": 4,
+          "items": {
+            "type": "string",
+            "maxLength": 64
+          }
+        },
+        "proposal": {
+          "$ref": "#/$defs/proposal"
+        }
+      }
+    },
+    "proposal": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "ops"
+      ],
+      "properties": {
+        "ops": {
+          "type": "array",
+          "maxItems": 8,
+          "items": {
+            "$ref": "#/$defs/op"
+          }
         }
       }
     }

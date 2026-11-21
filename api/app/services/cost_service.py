@@ -452,7 +452,7 @@ def estimate(session: Session, symbol: str, kind: str = "run") -> dict[str, Any]
         rows = (
             session.execute(
                 select(Run.tokens_in, Run.tokens_out)
-                .where(Run.instrument_id == instrument.id, Run.status == "succeeded")
+                .where(Run.is_production, Run.instrument_id == instrument.id, Run.status == "succeeded")
                 .order_by(Run.started_at.desc())
                 .limit(ESTIMATE_SAMPLES)
             )
@@ -468,6 +468,7 @@ def estimate(session: Session, symbol: str, kind: str = "run") -> dict[str, Any]
             session.execute(
                 select(Run.agent_model)
                 .where(
+                    Run.is_production,
                     Run.instrument_id == instrument.id,
                     Run.status == "succeeded",
                     Run.agent_model.is_not(None),

@@ -12,12 +12,16 @@ import { create } from 'zustand';
 
 import { adminApi } from '../api.admin';
 import { copyWorkflow, describeOps, fillText } from './copy.workflow';
+import { trialCopy as copyTrial } from './copy.trial';
+import type { HeatEntry } from './effectModel';
 import { applyOps, diffOps, nodeById } from './ops';
 import { SyncEngine, type SaveState } from './syncEngine';
 import { loadPanePrefs, savePanePrefs, type PanePrefs } from './layout';
 import type {
+  CanvasViewMode,
   DockTab,
   OpsResponse,
+  ReplayTarget,
   RevisionConflictDetail,
   TemplateDetail,
   TemplateSummary,
@@ -26,6 +30,8 @@ import type {
   WorkflowDoc,
   WorkflowOp,
 } from './types';
+
+export type { HeatEntry };
 
 export interface Selection {
   nodes: string[];
@@ -84,6 +90,14 @@ export interface WorkflowState {
   canRedo: boolean;
   aiBusy: boolean;
   highlightIds: string[];
+  /** 评审建议的幽灵预览（只在客户端内存，不写库）；`null` = 不在预览。 */
+  previewOps: WorkflowOp[] | null;
+  /** 效果看板的步骤热力：节点 id → 档位与计数；`null` = 未开启。 */
+  heat: Record<string, HeatEntry> | null;
+  /** 画布形态（§10.3.3.3）：编辑 / 版本查看 / 回放 / 热力。回放期间画布只读。 */
+  mode: CanvasViewMode;
+  /** 正在回放的 run；`mode !== 'replay'` 时恒为 `null`。 */
+  replay: ReplayTarget | null;
   panes: PanesState;
   /** 用户亲手切换过的面板偏好（`undefined` = 跟随默认）；`computeInner` 的输入。 */
   panePrefs: PanePrefs;
@@ -106,6 +120,14 @@ export interface WorkflowActions {
   applyAssistResult: (payload: AssistResultPayload) => string;
   undoAssist: (handle: string) => void;
   setHighlight: (ids: string[], ms?: number) => void;
+  setPreviewOps: (ops: WorkflowOp[] | null) => void;
+  setHeat: (heat: Record<string, HeatEntry> | null) => void;
+  setMode: (mode: CanvasViewMode) => void;
+  /** 进入回放：不写草稿；退出即还原（编辑画布始终挂载，视口与选中原样保留）。 */
+  enterReplay: (target: ReplayTarget) => void;
+  /** 进行中的试运行结束后，把回放从实时切到静态轨迹。 */
+  endReplayLive: () => void;
+  exitReplay: () => void;
   togglePane: (name: PaneName) => void;
   setDockTab: (tab: DockTab) => void;
   /** 409 之后（或外部变更）用权威文档整体对齐；清空撤销栈与发送队列。 */
@@ -153,6 +175,10 @@ function initialState(): WorkflowState {
     canRedo: false,
     aiBusy: false,
     highlightIds: [],
+    previewOps: null,
+    heat: null,
+    mode: 'edit',
+    replay: null,
     ...initialPanes(),
     announce: '',
     notice: null,
@@ -233,6 +259,7 @@ export const useWorkflowStore = create<WorkflowStore>()((set, get) => {
       selection: keepPanes ? pruneSelection(state.selection, detail.draft.doc) : EMPTY_SELECTION,
       canUndo: false,
       canRedo: false,
+      previewOps: null,
       saveState: 'saved',
       loaded: true,
     }));
@@ -254,7 +281,7 @@ export const useWorkflowStore = create<WorkflowStore>()((set, get) => {
       const { doc, readOnly } = get();
       if (!doc || ops.length === 0) return false;
       const viewportOnly = ops.every((op) => op.op === 'set_viewport');
-      if (readOnly && !viewportOnly) {
+      if ((readOnly || get().mode === 'replay') && !viewportOnly) {
         set({ announce: copyWorkflow.toasts.readonly });
         return false;
       }
@@ -335,6 +362,14 @@ export const useWorkflowStore = create<WorkflowStore>()((set, get) => {
       if (ids.length > 0) highlightTimer = setTimeout(() => set({ highlightIds: [] }), ms);
     },
 
+    setPreviewOps: (previewOps) => set({ previewOps }),
+    setHeat: (heat) => set({ heat }),
+    setMode: (mode) => set((state) => ({ mode, replay: mode === 'replay' ? state.replay : null })),
+    enterReplay: (replay) =>
+      set({ mode: 'replay', replay, previewOps: null, heat: null, announce: copyTrial.replay.ariaLabel }),
+    endReplayLive: () => set((state) => (state.replay ? { replay: { ...state.replay, live: false } } : {})),
+    exitReplay: () => set({ mode: 'edit', replay: null, announce: copyTrial.replay.exit }),
+
     togglePane: (name) =>
       set((state) => {
         const next = !state.panes[name];
@@ -357,6 +392,7 @@ export const useWorkflowStore = create<WorkflowStore>()((set, get) => {
         selection: pruneSelection(state.selection, doc),
         canUndo: false,
         canRedo: false,
+        previewOps: null,
       }));
     },
 

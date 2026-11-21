@@ -422,8 +422,11 @@ export interface QualityWorkflow {
   version?: number | null;
   versionId?: string | null;
   hash?: string | null;
-  /** `published | builtin-code` */
-  source: 'published' | 'builtin-code';
+  /**
+   * `published | builtin-code`；迭代 2 追加 4 个试运行来源（§10.3.2.3）——生产者
+   * `workflow_runtime.quality_payload` / 响应模型 `WorkflowQuality.source` / 本类型三处同提交。
+   */
+  source: 'published' | 'builtin-code' | 'trial-draft' | 'trial-version' | 'trial-builtin' | 'trial-fallback';
   fallbackReason?: string | null;
   steps?: { total: number; started: number; done: number; skipped: number } | null;
   gates?: { total: number; done: number } | null;

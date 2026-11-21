@@ -8,7 +8,7 @@ database enforces "at most one default" too — otherwise the uniqueness tests w
 
 from __future__ import annotations
 
-from sqlalchemy import ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
+from sqlalchemy import CheckConstraint, Float, ForeignKey, Index, Integer, String, Text, UniqueConstraint, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from ..db.base import Base
@@ -80,7 +80,72 @@ class WorkflowChatMessage(Base):
     content: Mapped[str] = mapped_column(Text, nullable=False)
     #: assistant only: `{ops, summary, baseRevision, revision, applied}`
     applied_json: Mapped[str | None] = mapped_column(Text)
+    #: ★v17（0011）：评审模式（review）的建议卡片 `{baseRevision, findings:[…]}`。**不复用** `applied_json`
+    #: （RW2-7）：后者是"已应用的编辑"，review 消息从不应用任何东西，其 `applied_json` 恒为 `NULL`。
+    findings_json: Mapped[str | None] = mapped_column(Text)
     assist_id: Mapped[str | None] = mapped_column(String(32))
     created_at: Mapped[str] = mapped_column(Text, nullable=False)
 
     __table_args__ = (Index("ix_workflow_chat", "template_id", "user_id", "id"),)
+
+
+class WorkflowTrial(Base):
+    """One admin-initiated, *never persisted as a report* real generation (spec §10.3.2 / §10.7.1).
+
+    The row is added by `RunManager.start()` in the **same commit** as its `Run` (RW2-4): `run_id` has no
+    FK (run sweeping must not take trial rows with it) and is unique.
+    """
+
+    __tablename__ = "workflow_trials"
+
+    id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    template_id: Mapped[str] = mapped_column(
+        String(32), ForeignKey("workflow_templates.id", ondelete="CASCADE"), nullable=False
+    )
+    #: `draft | version | builtin`
+    source_kind: Mapped[str] = mapped_column(String(10), nullable=False)
+    version_id: Mapped[str | None] = mapped_column(String(32))
+    #: draft only: the frozen draft, already stripped of `viewport`.
+    doc_json: Mapped[str | None] = mapped_column(Text)
+    doc_sha1: Mapped[str | None] = mapped_column(String(12))
+    draft_revision: Mapped[int | None] = mapped_column(Integer)
+    instrument_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    symbol: Mapped[str] = mapped_column(String(24), nullable=False)
+    run_id: Mapped[str] = mapped_column(String(32), nullable=False)
+    #: `queued | running | succeeded | failed | cancelled` — the **run row is authoritative** (RW2-10/11).
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="queued", server_default="queued")
+    error_code: Mapped[str | None] = mapped_column(String(48))
+    error_message: Mapped[str | None] = mapped_column(Text)
+    result_doc_json: Mapped[str | None] = mapped_column(Text)
+    #: `ready | degraded`
+    result_status: Mapped[str | None] = mapped_column(String(16))
+    quality_json: Mapped[str | None] = mapped_column(Text)
+    grounded_ratio: Mapped[float | None] = mapped_column(Float)
+    tokens_in: Mapped[int | None] = mapped_column(Integer)
+    tokens_out: Mapped[int | None] = mapped_column(Integer)
+    cost_usd: Mapped[float | None] = mapped_column(Float)
+    cost_known: Mapped[bool] = mapped_column(Integer, nullable=False, default=0, server_default="0")
+    cost_source: Mapped[str | None] = mapped_column(String(12))
+    duration_ms: Mapped[int | None] = mapped_column(Integer)
+    created_by: Mapped[str | None] = mapped_column(String(32))
+    created_at: Mapped[str] = mapped_column(Text, nullable=False)
+    finished_at: Mapped[str | None] = mapped_column(Text)
+
+    __table_args__ = (
+        Index("ix_workflow_trials_tpl", "template_id", "created_at"),
+        Index("ux_workflow_trials_run", "run_id", unique=True),
+    )
+
+
+class WorkflowRoute(Base):
+    """`market -> template` override layered on the site-wide default (spec §10.3.8, C-17)."""
+
+    __tablename__ = "workflow_routes"
+
+    market: Mapped[str] = mapped_column(String(8), primary_key=True)
+    #: No CASCADE: a routed template must never be physically deleted.
+    template_id: Mapped[str] = mapped_column(String(32), ForeignKey("workflow_templates.id"), nullable=False)
+    updated_by: Mapped[str | None] = mapped_column(String(32))
+    updated_at: Mapped[str] = mapped_column(Text, nullable=False)
+
+    __table_args__ = (CheckConstraint("market IN ('CN','HK','US')", name="ck_workflow_routes_market"),)

@@ -320,7 +320,7 @@ def _request_rows(db: Session, rows: list[QuotaRequest], now: datetime) -> list[
     counts = dict(
         db.execute(
             select(Run.created_by, func.count())
-            .where(Run.created_by.in_(ids), Run.started_at >= week_ago)
+            .where(Run.is_production, Run.created_by.in_(ids), Run.started_at >= week_ago)
             .group_by(Run.created_by)
         ).all()
     )

@@ -121,12 +121,18 @@ describe('BottomDock', () => {
     expect(screen.getByText(/sha1 abc123/)).toBeInTheDocument();
   });
 
-  it('renders_usage_rows_from_the_usage_endpoint', async () => {
+  it('renders_effect_rows_from_the_usage_endpoint', async () => {
     workflowsApi.usage.mockResolvedValue({
-      byVersion: [{ version: 2, runs: 7, succeeded: 6, failed: 1, adherence: { full: 4, partial: 2, none: 1 }, fallbacks: 1 }],
+      byVersion: [
+        {
+          version: 2, runs: 7, succeeded: 6, failed: 1, adherence: { full: 4, partial: 2, none: 1 }, fallbacks: 1,
+          failRate: 0.14, tokens: { mean: 1000, p50: 900, n: 6 }, costUsd: { mean: 0.01, knownRuns: 6, n: 6 },
+          durationSec: { p50: 100, p90: 150, n: 6 }, groundedRatio: { mean: 0.8, n: 6 }, sample: 'ok', stepStats: [],
+        },
+      ],
     });
     render(<BottomDock />);
-    await userEvent.click(screen.getByTestId('wf-dock-tab-usage'));
+    await userEvent.click(screen.getByTestId('wf-dock-tab-effect'));
     expect(await screen.findByText('v2')).toBeInTheDocument();
     expect(screen.getByText(/完整 4 · 部分 2 · 无 1/)).toBeInTheDocument();
   });

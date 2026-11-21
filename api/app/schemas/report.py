@@ -391,7 +391,10 @@ class WorkflowQuality(BaseModel):
     version: int | None = None
     versionId: str | None = None
     hash: str
-    source: Literal["published", "builtin-code"] = "published"
+    #: `trial-*` only appear on a trial's result (§10.3.2.3); `trial-fallback` = the draft did not compile.
+    source: Literal[
+        "published", "builtin-code", "trial-draft", "trial-version", "trial-builtin", "trial-fallback"
+    ] = "published"
     fallbackReason: str | None = None
     steps: WorkflowStepCounts = Field(default_factory=WorkflowStepCounts)
     gates: WorkflowGateCounts = Field(default_factory=WorkflowGateCounts)

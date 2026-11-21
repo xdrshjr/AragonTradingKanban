@@ -84,3 +84,24 @@ SAMPLE_CONTEXT: dict[str, str] = dict(_C["sampleContext"])
 BUILTIN_TEMPLATE_ID: str = _C["builtin"]["templateId"]
 BUILTIN_NAME: str = _C["builtin"]["name"]
 BUILTIN_VERSION_NOTE: str = _C["builtin"]["versionNote"]
+
+
+# ── 迭代 2（试运行 / 轨迹 / 效果 / 路由）：同一份 JSON，同样只读 ──────────────────────────
+_T = _C["trial"]
+TRIAL_DAILY_LIMIT: int = _T["dailyLimit"]
+TRIAL_KEEP_PER_TEMPLATE: int = _T["keepPerTemplate"]
+TRACE_MAX_BYTES: int = _T["traceMaxBytes"]
+TRACE_NOTE_MAX: int = _T["noteMax"]
+TRACE_NOTE_TRIMMED: int = _T["traceNoteTrimmed"]
+TRIAL_REASON: str = _T["reason"]
+TRIAL_COST_KIND: str = _T["costKind"]
+TRIAL_RETRY_AFTER_SEC: int = _T["retryAfterSec"]
+TRIAL_SOURCES: tuple[str, ...] = tuple(_T["sources"])
+TRACE_STATES: tuple[str, ...] = tuple(_C["traceStates"])
+COMPILED_SOURCES: tuple[str, ...] = tuple(_C["compiledSources"])
+ROUTING_MARKETS: tuple[str, ...] = tuple(_C["routing"]["markets"])
+
+# ── 迭代 2：模板库与市场路由（spec §10.3.7 / §10.3.8）────────────────────────────
+STARTER_IDS: tuple[str, ...] = tuple(_C["starters"])
+ROUTING_MARKETS: tuple[str, ...] = tuple(_C["routing"]["markets"])
+ROUTING_SOURCES: tuple[str, ...] = tuple(_C["routing"]["sources"])

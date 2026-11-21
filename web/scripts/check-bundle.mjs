@@ -106,6 +106,8 @@ const XYFLOW_ROUTES = [
   { label: '/', keys: ['/page'] },
   { label: '/[symbol]', keys: ['/[symbol]/page'] },
   { label: '/reports', keys: ['/reports/page'] },
+  // 迭代 2（AC-W68）：列表页的创建对话框含「模板库」，缩略图是纯 SVG，列表路由同样不得带进 xyflow。
+  { label: '/admin/workflows', keys: ['/admin/workflows/page'] },
 ];
 const XYFLOW_MARKERS = [/react-flow__/, /@xyflow\//, /xyflow/];
 const EDITOR_ROUTE_KEYS = ['/admin/workflows/[id]/page'];

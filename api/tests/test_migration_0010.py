@@ -104,8 +104,9 @@ def test_upgrade_downgrade_upgrade_leaves_no_trace(migrated) -> None:  # noqa: A
 
 def test_the_revision_chain_has_one_head_with_the_real_id() -> None:
     script = ScriptDirectory.from_config(_config_for("sqlite://"))
-    assert script.get_heads() == ["0010_workflow_graph"]
+    assert script.get_heads() == ["0011_workflow_trials_routes"]  # 迭代 2 的 0011 接在 0010 之后
     assert script.get_revision("0010_workflow_graph").down_revision == "0009_ask_context"
+    assert script.get_revision("0011_workflow_trials_routes").down_revision == "0010_workflow_graph"
 
 
 def test_orm_models_and_the_migration_agree_column_by_column(migrated) -> None:  # noqa: ANN001

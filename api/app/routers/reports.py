@@ -487,7 +487,9 @@ def list_instrument_runs(
     from ..models import Run
 
     instrument = _instrument(db, instrument_id)
-    rows = db.execute(
-        select(Run).where(Run.instrument_id == instrument.id).order_by(Run.started_at.desc()).limit(limit)
-    ).scalars()
+    query = select(Run).where(Run.instrument_id == instrument.id)
+    if not principal.can("admin.workflow.manage"):
+        # 公开路由：试运行（含其 id / 状态 / 标签）只对流程管理员可见，否则前端会自动"附着"到试运行的事件流（RW2-5）。
+        query = query.where(Run.is_production)
+    rows = db.execute(query.order_by(Run.started_at.desc()).limit(limit)).scalars()
     return [to_run_out(row, principal) for row in rows]

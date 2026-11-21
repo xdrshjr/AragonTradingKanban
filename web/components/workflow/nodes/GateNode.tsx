@@ -9,6 +9,8 @@ import { canvasCopy } from '@/lib/workflow/copy.canvas';
 
 import { IssueBadge } from './IssueBadge';
 import type { FlowNodeData } from './nodeData';
+import { decorClass, NodeDecor } from './NodeDecor';
+import { ReplayBadge, replayClass } from './ReplayBadge';
 
 type GateFlowNode = Node<FlowNodeData, 'gate'>;
 
@@ -24,6 +26,8 @@ function GateNodeView({ data, selected }: NodeProps<GateFlowNode>) {
         selected ? 'border-[var(--accent)] ring-2 ring-[var(--accent-ring)]/50' : 'border-[var(--border-strong)]',
         highlighted && 'wf-pulse',
         errors > 0 && 'border-[var(--danger)]/70',
+        decorClass(data),
+        replayClass(data),
       )}
     >
       <ShieldCheck aria-hidden="true" className="size-3.5 shrink-0 text-[var(--warn)]" />
@@ -35,6 +39,8 @@ function GateNodeView({ data, selected }: NodeProps<GateFlowNode>) {
         <div className="truncate text-[12px] font-medium text-[var(--text-primary)]">
           {node.title.trim() === '' ? canvasCopy.node.untitled : node.title}
         </div>
+        <NodeDecor data={data} />
+        <ReplayBadge data={data} />
       </div>
       <IssueBadge errors={errors} warnings={warnings} />
       <Handle type="target" position={Position.Left} isConnectable={!readOnly} className="wf-handle" />

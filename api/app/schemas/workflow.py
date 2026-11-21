@@ -293,6 +293,8 @@ class TemplateSummary(BaseModel):
     updatedAt: str
     updatedByName: str | None = None
     runs30d: int = 0
+    #: Markets whose route points at this template (§10.3.8) — the list's "生效于" badges.
+    routedMarkets: list[str] = Field(default_factory=list)
 
 
 class VersionSummary(BaseModel):
@@ -306,11 +308,25 @@ class VersionSummary(BaseModel):
     publishedByName: str | None = None
 
 
+class DraftTrialHint(BaseModel):
+    """The latest finished *draft* trial and whether it still matches the draft (§10.3.2.7).
+    A hint for `PublishDialog`, never a gate (C-23)."""
+
+    lastTrialId: str
+    status: Literal["succeeded", "failed", "cancelled"]
+    hashMatches: bool
+    adherence: Adherence | None = None
+    groundedRatio: float | None = None
+    finishedAt: str | None = None
+
+
 class DraftState(BaseModel):
     doc: WorkflowDoc
     revision: int
     validation: ValidationReport
     dirty: bool
+    #: Iteration 2: `null` = this draft has never been trialled.
+    trial: DraftTrialHint | None = None
 
 
 class TemplateDetail(BaseModel):
@@ -325,20 +341,35 @@ class FromTemplate(BaseModel):
     templateId: str = Field(min_length=1, max_length=32)
 
 
+class FromStarter(BaseModel):
+    """`{"starter": "<id>"}` — clone one of the code-owned starter templates (§10.3.7)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    starter: str = Field(min_length=1, max_length=40)
+
+
 class CreateTemplateRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", populate_by_name=True)
 
-    name: str = Field(min_length=1, max_length=C.NAME_MAX)
+    #: Optional only for a starter clone (defaults to "<starter name>（副本）").
+    name: str = Field(default="", max_length=C.NAME_MAX)
     description: str = Field(default="", max_length=C.DESCRIPTION_MAX)
-    #: `"blank" | "builtin" | {"templateId": …}`
-    from_: str | FromTemplate = Field(default="blank", alias="from")
+    #: `"blank" | "builtin" | {"templateId": …} | {"starter": …}`
+    from_: str | FromTemplate | FromStarter = Field(default="blank", alias="from")
 
     @field_validator("from_")
     @classmethod
-    def _from(cls, value: str | FromTemplate) -> str | FromTemplate:
+    def _from(cls, value: str | FromTemplate | FromStarter) -> str | FromTemplate | FromStarter:
         if isinstance(value, str) and value not in ("blank", "builtin"):
-            raise ValueError('from 须为 "blank"、"builtin" 或 {templateId}')
+            raise ValueError('from 须为 "blank"、"builtin"、{templateId} 或 {starter}')
         return value
+
+    @model_validator(mode="after")
+    def _name(self) -> CreateTemplateRequest:
+        if not self.name.strip() and not isinstance(self.from_, FromStarter):
+            raise ValueError("name 不能为空")
+        return self
 
 
 class PatchTemplateRequest(BaseModel):
@@ -387,6 +418,8 @@ class AssistRequest(BaseModel):
     message: str = Field(min_length=1, max_length=C.ASSIST_MESSAGE_MAX)
     baseRevision: int = Field(ge=1)
     focusNodeIds: list[str] = Field(default_factory=list, max_length=C.MAX_FOCUS_NODES)
+    #: `edit` (default, iteration-1 behaviour) writes the draft; `review` only proposes findings (§10.3.6.2).
+    mode: Literal["edit", "review"] = "edit"
 
 
 class ChatMessageOut(BaseModel):
@@ -394,6 +427,8 @@ class ChatMessageOut(BaseModel):
     role: Literal["user", "assistant"]
     content: str
     applied: dict[str, Any] | None = None
+    #: review-mode messages only: `{baseRevision, findings:[…]}` (never in `applied`, RW2-7).
+    findings: dict[str, Any] | None = None
     assistId: str | None = None
     createdAt: str
 

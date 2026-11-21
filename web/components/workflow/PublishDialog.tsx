@@ -13,7 +13,8 @@ import { LIMITS } from '@/lib/workflow/contract';
 import { canvasCopy } from '@/lib/workflow/copy.canvas';
 import { describeIssue } from '@/lib/workflow/copy.workflow';
 import { useWorkflowStore } from '@/lib/workflow/store';
-import type { VersionDiffSummary, WorkflowDoc } from '@/lib/workflow/types';
+import { ADHERENCE_LABELS, trialCopy } from '@/lib/workflow/copy.trial';
+import type { DraftTrialHint, VersionDiffSummary, WorkflowDoc } from '@/lib/workflow/types';
 
 import { VersionDiff } from './VersionDiff';
 
@@ -51,6 +52,42 @@ function useDiffAgainstLatest(open: boolean, doc: WorkflowDoc | null): { diff: V
   return { diff, first: latest === null, loading };
 }
 
+/** 草稿最近一次试运行的三态提示（§10.3.2.7）：纯提示，不阻断发布（C-23）。 */
+function useDraftTrialHint(open: boolean): { hint: DraftTrialHint | null; known: boolean } {
+  const templateId = useWorkflowStore((state) => state.templateId);
+  const [state, setState] = useState<{ hint: DraftTrialHint | null; known: boolean }>({ hint: null, known: false });
+  useEffect(() => {
+    if (!open || !templateId) return undefined;
+    let alive = true;
+    // 先把未落库的编辑冲刷掉，哈希比较才反映"当前草稿"。
+    useWorkflowStore
+      .getState()
+      .flush()
+      .catch(() => undefined)
+      .then(() => adminApi.workflows.get(templateId))
+      .then((detail) => alive && setState({ hint: detail.draft.trial ?? null, known: true }))
+      .catch(() => alive && setState({ hint: null, known: false }));
+    return () => {
+      alive = false;
+    };
+  }, [open, templateId]);
+  return state;
+}
+
+function TrialHintLine({ hint, known }: { hint: DraftTrialHint | null; known: boolean }) {
+  if (!known) return null;
+  const p = trialCopy.publish;
+  const adherence = hint?.adherence ? ADHERENCE_LABELS[hint.adherence] : '—';
+  const grounded = hint?.groundedRatio != null ? hint.groundedRatio.toFixed(2) : '—';
+  const text = !hint ? p.none : hint.hashMatches ? p.tried(adherence, grounded) : p.stale;
+  const tone = !hint ? 'text-[var(--text-tertiary)]' : hint.hashMatches ? 'text-[var(--accent)]' : 'text-[var(--warn)]';
+  return (
+    <p data-testid="wf-publish-trial-hint" data-state={!hint ? 'none' : hint.hashMatches ? 'tried' : 'stale'} className={`text-[12px] ${tone}`}>
+      {text} <span className="text-[var(--text-tertiary)]">{p.hint}</span>
+    </p>
+  );
+}
+
 export function PublishDialog({ open, onOpenChange }: PublishDialogProps) {
   const doc = useWorkflowStore((state) => state.doc);
   const meta = useWorkflowStore((state) => state.meta);
@@ -62,6 +99,7 @@ export function PublishDialog({ open, onOpenChange }: PublishDialogProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { diff, first, loading } = useDiffAgainstLatest(open, doc);
+  const trialHint = useDraftTrialHint(open);
   const p = canvasCopy.publish;
 
   useEffect(() => {
@@ -118,6 +156,8 @@ export function PublishDialog({ open, onOpenChange }: PublishDialogProps) {
               </label>
               <Textarea id="wf-publish-note" rows={2} value={note} maxLength={LIMITS.CHANGE_NOTE_MAX} placeholder={p.notePlaceholder} onChange={(event) => setNote(event.target.value)} />
             </div>
+
+            <TrialHintLine hint={trialHint.hint} known={trialHint.known} />
 
             <label className="flex cursor-pointer items-center gap-2 text-[12.5px]">
               <input type="checkbox" className="size-3.5 accent-[var(--accent)]" checked={setDefault && !alreadyDefault} disabled={alreadyDefault} onChange={(event) => setSetDefault(event.target.checked)} />

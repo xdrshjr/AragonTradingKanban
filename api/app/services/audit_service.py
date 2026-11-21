@@ -80,6 +80,9 @@ ACTIONS: tuple[str, ...] = (
     "workflow.rollback",
     "workflow.default.set",
     "workflow.archive",
+    # 研究流程图迭代 2（41 → 43）：发起试运行（花钱）、保存市场路由（改变全站行为）入审计。
+    "workflow.trial",
+    "workflow.route",
 )
 
 FAILURE_MERGE_WINDOW = timedelta(seconds=60)

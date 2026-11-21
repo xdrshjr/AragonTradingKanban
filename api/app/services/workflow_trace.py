@@ -10,7 +10,10 @@ Soft by design: markers may be repeated (idempotent), out of order, missing, or 
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import json
+import re
+from collections.abc import Iterable
+from dataclasses import dataclass, field
 
 from . import workflow_contract as C
 
@@ -41,6 +44,10 @@ class TraceSummary:
     skipped_keys: tuple[str, ...]
     markers_seen: int
     unknown_markers: int
+    #: ★迭代 2（§10.3.3.1）：每个 key 最后一条非空 note（admin UI 的纯文本展示用，**绝不进入助手证据**，D6）。
+    notes: dict[str, str] = field(default_factory=dict)
+    #: key → 该 key **首次**出现的全局序号（从 1 起）。
+    first_seen: dict[str, int] = field(default_factory=dict)
 
     @property
     def started(self) -> int:
@@ -94,6 +101,8 @@ class TraceParser:
         self._skipped: dict[str, None] = {}
         self._markers_seen = 0
         self._unknown = 0
+        self._notes: dict[str, str] = {}
+        self._first_seen: dict[str, int] = {}
 
     # ── public ───────────────────────────────────────────────────────────
 
@@ -110,6 +119,8 @@ class TraceParser:
             skipped_keys=tuple(self._skipped),
             markers_seen=self._markers_seen,
             unknown_markers=self._unknown,
+            notes=dict(self._notes),
+            first_seen=dict(self._first_seen),
         )
 
     # ── internals ────────────────────────────────────────────────────────
@@ -158,6 +169,9 @@ class TraceParser:
         self._seen.add((key, state))
         target = {"start": self._started, "done": self._done, "skip": self._skipped}[state]
         target[key] = None
+        self._first_seen.setdefault(key, len(self._first_seen) + 1)
+        if note:
+            self._notes[key] = note
         events.append(StepEvent(key, state, note, self._key_to_node.get(key)))
 
 
@@ -166,3 +180,64 @@ def strip_markers(text: str) -> str:
     streaming parser (unknown keys are removed too)."""
     parser = TraceParser({})
     return parser.feed(text).text + parser.finish().text
+
+
+# ── 迭代 2（§10.3.3.1）：run 的逐步骤最终状态，落在 `runs.workflow_trace_json` ───────────────
+
+_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+
+
+def _clean_note(note: str, limit: int) -> str:
+    return _CONTROL.sub(" ", note).strip()[:limit]
+
+
+def _step_state(summary: TraceSummary, key: str) -> str:
+    if key in summary.skipped_keys:
+        return "skip"
+    if key in summary.done_keys:
+        return "done"
+    return "start" if key in summary.started_keys else "unseen"
+
+
+def build_trace(
+    items: Iterable[tuple[str, str, str]],
+    template: dict[str, object],
+    summary: TraceSummary,
+) -> str:
+    """`runs.workflow_trace_json` — `items` are `(key, node_id, kind)` for steps and gates, in plan order.
+
+    Hard cap `TRACE_MAX_BYTES`: first trim every note to `TRACE_NOTE_TRIMMED` chars, then drop all notes
+    (`notesDropped: true`). Step states themselves (≤30 × ~90 B) always fit. `unseen` ≠ failure (C-2).
+    """
+    steps: list[dict[str, object]] = []
+    for key, node_id, kind in items:
+        state = _step_state(summary, key)
+        entry: dict[str, object] = {
+            "key": key,
+            "nodeId": node_id,
+            "kind": kind,
+            "state": state,
+            "seq": summary.first_seen.get(key),
+        }
+        note = summary.notes.get(key)
+        if note and state in ("skip", "done"):
+            entry["note"] = _clean_note(note, C.TRACE_NOTE_MAX)
+        steps.append(entry)
+    doc: dict[str, object] = {"v": 1, "template": template, "steps": steps}
+
+    def encode() -> str:
+        return json.dumps(doc, ensure_ascii=False, separators=(",", ":"))
+
+    text = encode()
+    if len(text.encode("utf-8")) <= C.TRACE_MAX_BYTES:
+        return text
+    for entry in steps:
+        if "note" in entry:
+            entry["note"] = _clean_note(str(entry["note"]), C.TRACE_NOTE_TRIMMED)
+    text = encode()
+    if len(text.encode("utf-8")) <= C.TRACE_MAX_BYTES:
+        return text
+    for entry in steps:
+        entry.pop("note", None)
+    doc["notesDropped"] = True
+    return encode()

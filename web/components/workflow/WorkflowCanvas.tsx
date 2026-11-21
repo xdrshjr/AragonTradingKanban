@@ -8,12 +8,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { cn } from '@/lib/cn';
 import { issuesByEntity, planKeys } from '@/lib/workflow/canvasModel';
+import { buildGhostView } from '@/lib/workflow/previewModel';
 import { canvasCopy } from '@/lib/workflow/copy.canvas';
 import { useWorkflowStore } from '@/lib/workflow/store';
 import type { Viewport } from '@/lib/workflow/types';
 
 import { CanvasSearch, NodeContextMenu, RenameInput, type ContextMenuState } from './CanvasOverlays';
 import { EdgeLine } from './EdgeLine';
+import { HeatLegend } from './HeatLegend';
 import { buildFlowEdges, buildFlowNodes, type WfFlowNode } from './flowGraph';
 import { AnchorNode } from './nodes/AnchorNode';
 import { GateNode } from './nodes/GateNode';
@@ -34,8 +36,10 @@ function isAddableKind(value: string): value is AddableKind {
 }
 
 function CanvasInner() {
-  const doc = useWorkflowStore((state) => state.doc);
-  const readOnly = useWorkflowStore((state) => state.readOnly);
+  const storeDoc = useWorkflowStore((state) => state.doc);
+  const storeReadOnly = useWorkflowStore((state) => state.readOnly);
+  const previewOps = useWorkflowStore((state) => state.previewOps);
+  const heat = useWorkflowStore((state) => state.heat);
   const selection = useWorkflowStore((state) => state.selection);
   const validation = useWorkflowStore((state) => state.validation);
   const highlightIds = useWorkflowStore((state) => state.highlightIds);
@@ -53,6 +57,16 @@ function CanvasInner() {
   const [menu, setMenu] = useState<ContextMenuState | null>(null);
   const [hint, setHint] = useState<string | null>(null);
 
+  // 评审建议预览：在内存里把 proposal 应用到草稿副本，画布只读展示（不写库、不进撤销栈）。
+  const ghostView = useMemo(
+    () => (storeDoc && previewOps ? buildGhostView(storeDoc, previewOps) : null),
+    [storeDoc, previewOps],
+  );
+  const doc = ghostView?.doc ?? storeDoc;
+  // 回放期间编辑画布仍挂载（视口与选中原样保留）但整体只读；回放视图叠在它上面（§10.3.3.3）。
+  const replaying = useWorkflowStore((state) => state.mode === 'replay');
+  const readOnly = storeReadOnly || ghostView !== null || replaying;
+  const ghosts = ghostView?.ghosts ?? null;
   const keys = useMemo(() => (doc ? planKeys(doc) : {}), [doc]);
   const issues = useMemo(() => issuesByEntity(validation), [validation]);
   const [nodes, setNodes] = useState<WfFlowNode[]>([]);
@@ -60,8 +74,8 @@ function CanvasInner() {
   // 文档/选择/问题/高亮变化 → 重新派生节点；拖动中的本地位置由 xyflow 持有，落手后写回文档。
   useEffect(() => {
     if (!doc) return;
-    setNodes(buildFlowNodes({ doc, keys, issues, highlightIds, selectedNodes: selection.nodes, readOnly }));
-  }, [doc, keys, issues, highlightIds, selection.nodes, readOnly]);
+    setNodes(buildFlowNodes({ doc, keys, issues, highlightIds, selectedNodes: selection.nodes, readOnly, ghosts, heat }));
+  }, [doc, keys, issues, highlightIds, selection.nodes, readOnly, ghosts, heat]);
   const edges = useMemo(() => (doc ? buildFlowEdges(doc, selection.edges) : []), [doc, selection.edges]);
 
   const showHint = useCallback((text: string) => {
@@ -197,6 +211,24 @@ function CanvasInner() {
             {canvasCopy.aiBusy}
           </div>
         ) : null}
+        {previewOps ? (
+          <div
+            role="status"
+            data-testid="wf-preview-banner"
+            className="absolute left-3 top-3 z-10 flex items-center gap-2 rounded-[var(--radius-sm)] border border-[var(--accent)]/40 bg-[var(--accent-weak)] px-2.5 py-1 text-[11.5px] text-[var(--accent)]"
+          >
+            <span className="font-medium">{canvasCopy.ghost.bannerTitle}</span>
+            <span>{ghostView ? canvasCopy.ghost.banner : canvasCopy.ghost.stale}</span>
+            <button
+              type="button"
+              className="underline decoration-dotted"
+              onClick={() => useWorkflowStore.getState().setPreviewOps(null)}
+            >
+              {canvasCopy.ghost.exit}
+            </button>
+          </div>
+        ) : null}
+        {heat ? <HeatLegend /> : null}
         {hint ? (
           <div role="alert" className="absolute bottom-3 left-1/2 z-10 -translate-x-1/2 rounded-[var(--radius-sm)] border border-[var(--danger)]/40 bg-[var(--danger-weak)] px-3 py-1 text-[12px] text-[var(--danger)]">
             {hint}

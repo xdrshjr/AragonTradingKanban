@@ -367,7 +367,7 @@ def active_runs(session: Session, limit: int = MAX_ACTIVE) -> list[ActiveRunItem
     rows = session.execute(
         select(Run, Instrument)
         .join(Instrument, Instrument.id == Run.instrument_id)
-        .where(Run.status.in_(ACTIVE_STATUSES))
+        .where(Run.is_production, Run.status.in_(ACTIVE_STATUSES))
         .order_by(Run.started_at.desc())
         .limit(max(1, min(limit, MAX_ACTIVE)))
     ).all()

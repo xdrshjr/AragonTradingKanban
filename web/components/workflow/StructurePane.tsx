@@ -1,12 +1,12 @@
 'use client';
 
-import { ChevronRight, ListTree, StickyNote } from 'lucide-react';
+import { ChevronRight, Flame, ListTree, StickyNote } from 'lucide-react';
 import { useMemo } from 'react';
 
 import { cn } from '@/lib/cn';
 import { issuesByEntity, planKeys } from '@/lib/workflow/canvasModel';
 import { canvasCopy, ROLE_LABELS } from '@/lib/workflow/copy.canvas';
-import { useWorkflowStore } from '@/lib/workflow/store';
+import { useWorkflowStore, type HeatEntry } from '@/lib/workflow/store';
 import type { WorkflowDoc, WorkflowNode } from '@/lib/workflow/types';
 
 import { ToolWindow, ToolWindowButton } from './ToolWindow';
@@ -53,10 +53,11 @@ interface RowProps {
   planKey: string | null;
   selected: boolean;
   errors: number;
+  heat?: HeatEntry;
   onPick: (id: string) => void;
 }
 
-function Row({ node, planKey, selected, errors, onPick }: RowProps) {
+function Row({ node, planKey, selected, errors, heat, onPick }: RowProps) {
   return (
     <li>
       <button
@@ -85,12 +86,23 @@ function Row({ node, planKey, selected, errors, onPick }: RowProps) {
             ⛔{errors}
           </span>
         ) : null}
+        {heat ? (
+          <span
+            data-testid={`wf-structure-heat-${node.id}`}
+            data-level={heat.level}
+            title={canvasCopy.effect.heat.tooltip(heat.done, heat.skipped, heat.unseen, heat.observed)}
+            className={cn('shrink-0 text-[10px]', heat.level >= 3 ? 'text-[var(--danger)]' : heat.level === 2 ? 'text-[var(--warn)]' : 'text-[var(--text-tertiary)]')}
+          >
+            <Flame aria-hidden="true" className="mr-0.5 inline size-2.5" />
+            {heat.skipped}/{heat.observed}
+          </span>
+        ) : null}
       </button>
     </li>
   );
 }
 
-function PhaseGroup({ phase, selected, issues, onPick }: { phase: Phase; selected: Set<string>; issues: Record<string, { errors: number }>; onPick: (id: string) => void }) {
+function PhaseGroup({ phase, selected, issues, heat, onPick }: { phase: Phase; selected: Set<string>; issues: Record<string, { errors: number }>; heat: Record<string, HeatEntry> | null; onPick: (id: string) => void }) {
   return (
     <li>
       <details open>
@@ -99,7 +111,7 @@ function PhaseGroup({ phase, selected, issues, onPick }: { phase: Phase; selecte
         </summary>
         <ul>
           {phase.nodes.map((entry) => (
-            <Row key={entry.node.id} node={entry.node} planKey={entry.key} selected={selected.has(entry.node.id)} errors={issues[entry.node.id]?.errors ?? 0} onPick={onPick} />
+            <Row key={entry.node.id} node={entry.node} planKey={entry.key} selected={selected.has(entry.node.id)} errors={issues[entry.node.id]?.errors ?? 0} heat={heat?.[entry.node.id]} onPick={onPick} />
           ))}
         </ul>
       </details>
@@ -113,6 +125,7 @@ export function StructurePane({ mode = 'docked', onOpen }: { mode?: 'docked' | '
   const validation = useWorkflowStore((state) => state.validation);
   const selection = useWorkflowStore((state) => state.selection);
   const setSelection = useWorkflowStore((state) => state.setSelection);
+  const heat = useWorkflowStore((state) => state.heat);
   const issues = useMemo(() => issuesByEntity(validation), [validation]);
   const groups = useMemo(() => (doc ? groupPhases(doc) : null), [doc]);
   if (!doc || !groups) return null;
@@ -135,7 +148,7 @@ export function StructurePane({ mode = 'docked', onOpen }: { mode?: 'docked' | '
       {empty ? <p className="px-3 py-3 text-[12px] text-[var(--text-tertiary)]">{canvasCopy.structure.empty}</p> : null}
       <ul className="py-1">
         {groups.phases.map((phase) => (
-          <PhaseGroup key={phase.level} phase={phase} selected={selected} issues={issues} onPick={pick} />
+          <PhaseGroup key={phase.level} phase={phase} selected={selected} issues={issues} heat={heat} onPick={pick} />
         ))}
         {groups.stray.length > 0 ? (
           <li>

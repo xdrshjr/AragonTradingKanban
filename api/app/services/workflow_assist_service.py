@@ -42,11 +42,11 @@ from ..errors import (
     WorkflowRevisionConflict,
 )
 from ..logging import get_logger
-from ..models import WorkflowTemplate
+from ..models import WorkflowTemplate, WorkflowVersion
 from ..schemas.workflow import AssistRequest, ValidationReport, WorkflowDoc, doc_from_json, doc_to_json
 from ..security import ratelimit
 from ..security.principal import Principal
-from . import cost_service, workflow_assist_context, workflow_service
+from . import cost_service, workflow_assist_context, workflow_assist_review, workflow_effect, workflow_service
 from . import workflow_contract as C
 from .workflow_assist_expand import Expansion, expand, summarize
 from .workflow_assist_registry import get_assist_registry
@@ -82,6 +82,10 @@ class Job:
     history: list[dict[str, str]] = field(default_factory=list)
     runner: Any = None
     results: list[AgentResult] = field(default_factory=list)
+    #: `edit` writes the draft; `review` only produces findings (§10.3.6.2).
+    mode: str = "edit"
+    #: `evidence.json` content (numbers and ids only, D6) or `None` = no run data yet.
+    evidence: dict[str, Any] | None = None
 
 
 @dataclass
@@ -108,6 +112,8 @@ class Outcome:
     revision: int | None = None
     report: ValidationReport | None = None
     conflict_ids: list[str] = field(default_factory=list)
+    #: review mode only: the cleaned, dry-run finding cards (stored in `findings_json`).
+    findings: list[dict[str, Any]] | None = None
 
 
 # ── helpers ──────────────────────────────────────────────────────────────────
@@ -201,11 +207,25 @@ async def start_assist(db: Session, principal: Principal, template_id: str, payl
         snapshot,
         workspace,
         history,
+        mode=payload.mode,
+        evidence=_evidence_for(db, template_id, snapshot),
     )
     registry = get_assist_registry()
     registry.create(assist_id, template_id, principal.user_id)
     registry.attach(assist_id, task=asyncio.create_task(_drive(job), name=f"assist-{assist_id}"))
     return assist_id
+
+
+def _evidence_for(db: Session, template_id: str, snapshot: Snapshot) -> dict[str, Any] | None:
+    """Run numbers for the assistant; a failing aggregation must never block the assistant itself."""
+    try:
+        row = workflow_service.get_row(db, template_id)
+        version = db.get(WorkflowVersion, row.current_version_id) if row.current_version_id else None
+        return workflow_effect.evidence_payload(db, template_id, snapshot.doc, version.version if version else None)
+    except Exception:  # noqa: BLE001 - evidence is an aid, not a gate
+        logger.exception("assist evidence failed template=%s", template_id)
+        db.rollback()
+        return None
 
 
 # ── the pipeline ─────────────────────────────────────────────────────────────
@@ -250,6 +270,8 @@ async def _close(job: Job, session: Session, outcome: Outcome) -> None:
             )
         usage = _book_cost(job, session)
         end: dict[str, Any] = {"state": outcome.state, "applied": outcome.applied}
+        if job.mode == "review":
+            end.update({"mode": "review", "messageId": message_id, "findings": outcome.findings or []})
         if outcome.reason:
             end["reason"] = outcome.reason
         if usage:
@@ -260,7 +282,29 @@ async def _close(job: Job, session: Session, outcome: Outcome) -> None:
         get_assist_registry().finish(job.assist_id)
 
 
+async def _review(job: Job) -> Outcome:
+    """One round, no repair, **no draft write**: clean + dry-run the cards, hand them to `_persist`."""
+    result = await _run_round(job, 1, None)
+    if get_assist_registry().get(job.assist_id).cancel_requested:  # type: ignore[union-attr]
+        return Outcome(state="cancelled", reason="cancelled", reply="已取消，流程保持不变。")
+    if not result.ok or not isinstance(result.doc, dict):
+        return _failure_outcome(result)
+    verdict = workflow_assist_review.assess_review(job.snapshot.doc, result.doc)
+    if verdict.ignored_ops:
+        logger.warning("assist review ignored ops id=%s", job.assist_id)
+    reply = verdict.reply or ("评审完成。" if verdict.findings else "没有发现需要调整的地方。")
+    return Outcome(
+        state="done",
+        reason=None if verdict.findings else "no_findings",
+        reply=reply,
+        questions=verdict.questions,
+        findings=verdict.findings,
+    )
+
+
 async def _converge(job: Job, session: Session) -> Outcome:
+    if job.mode == "review":
+        return await _review(job)
     repair: dict[str, Any] | None = None
     for round_no in range(1, MAX_ROUNDS + 1):
         result = await _run_round(job, round_no, repair)
@@ -285,8 +329,9 @@ async def _run_round(job: Job, round_no: int, repair: dict[str, Any] | None) -> 
         doc=doc,
         report=report,
         history=job.history,
-        request={"message": job.message, "focusNodeIds": job.focus_ids, "repair": bool(repair)},
+        request={"message": job.message, "focusNodeIds": job.focus_ids, "repair": bool(repair), "mode": job.mode},
     )
+    workflow_assist_context.write_evidence(job.workspace, job.evidence)
     focus = [{"id": n.id, "kind": n.kind, "title": n.title} for n in doc.nodes if n.id in job.focus_ids]
     prompt_path = assist_runner.render_assist_prompt(
         job.workspace / f"assist-r{round_no}.md",
@@ -295,6 +340,7 @@ async def _run_round(job: Job, round_no: int, repair: dict[str, Any] | None) -> 
         focus=focus,
         stats=_stats(doc, report),
         repair=repair,
+        mode=job.mode,
     )
     request = assist_runner.build_assist_request(
         workspace=job.workspace, prompt_path=prompt_path, assist_id=job.assist_id, round_no=round_no
@@ -337,7 +383,7 @@ def _assess(job: Job, doc: dict[str, Any]) -> Verdict:
         reply=_clean_text(doc.get("reply"), 1200),
         questions=[q[:200] for q in doc.get("openQuestions") or [] if isinstance(q, str)][:4],
     )
-    ops = doc.get("ops")
+    ops = doc.get("ops", [])  # `ops` is optional in the schema since v2 (review mode has none)
     if not isinstance(ops, list) or not all(isinstance(op, dict) for op in ops):
         return _problem(verdict, "invalid_ops", ["ops 必须是对象数组"], ["bad_patch"])
     expansion = expand(job.snapshot.doc, ops)
@@ -487,8 +533,11 @@ def _write_draft(
 # ── chat + ledger ────────────────────────────────────────────────────────────
 
 
-def _persist(job: Job, session: Session, outcome: Outcome) -> int | None:
-    applied = {
+def _applied_payload(job: Job, outcome: Outcome) -> dict[str, Any] | None:
+    """The edit-mode `applied_json`; review messages have none (their cards go to `findings_json`, RW2-7)."""
+    if job.mode == "review":
+        return None
+    return {
         "applied": outcome.applied,
         "reason": outcome.reason,
         "baseRevision": job.snapshot.revision,
@@ -498,6 +547,9 @@ def _persist(job: Job, session: Session, outcome: Outcome) -> int | None:
         "openQuestions": outcome.questions,
         "conflictEntityIds": outcome.conflict_ids,
     }
+
+
+def _persist(job: Job, session: Session, outcome: Outcome) -> int | None:
     try:
         row = workflow_service.add_chat_message(
             session,
@@ -505,9 +557,11 @@ def _persist(job: Job, session: Session, outcome: Outcome) -> int | None:
             job.user_id,
             "assistant",
             outcome.reply or "（没有回复）",
-            applied=applied,
+            applied=_applied_payload(job, outcome),
             assist_id=job.assist_id,
         )
+        if job.mode == "review" and outcome.findings is not None:
+            workflow_assist_review.attach_findings(row, job.snapshot.revision, outcome.findings)
         session.commit()
         return int(row.id)
     except Exception:  # pragma: no cover - a chat write failure must not hide `assist.end`

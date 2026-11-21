@@ -13,7 +13,7 @@ from .run import ACTIVE_STATUSES, TERMINAL_STATUSES, Run, RunEvent
 from .schedule import Schedule
 from .user import AuditLog, InviteCode, User, UserSession, UserWatchlistItem
 from .watchlist import Setting, WatchlistItem
-from .workflow import WorkflowChatMessage, WorkflowTemplate, WorkflowVersion
+from .workflow import WorkflowChatMessage, WorkflowRoute, WorkflowTemplate, WorkflowTrial, WorkflowVersion
 
 __all__ = [
     "ACTIVE_STATUSES",
@@ -46,6 +46,8 @@ __all__ = [
     "UserWatchlistItem",
     "WatchlistItem",
     "WorkflowChatMessage",
+    "WorkflowRoute",
     "WorkflowTemplate",
+    "WorkflowTrial",
     "WorkflowVersion",
 ]
