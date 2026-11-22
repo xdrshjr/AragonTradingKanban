@@ -101,6 +101,28 @@ def test_a_changed_builtin_document_appends_a_version_and_keeps_the_pointer(db, 
     assert db.get(WorkflowTemplate, C.BUILTIN_TEMPLATE_ID).is_default
 
 
+def test_upgrade_preserves_the_historical_template_and_user_copy(maker, monkeypatch):
+    old = builtin_doc()
+    technical = next(n for n in old.nodes if n.id == "n_builtin_s2")
+    technical.config.update(files=["bars.csv"], prompt="读取最后 60 行。")
+    with maker() as db:
+        with monkeypatch.context() as patch:
+            patch.setattr(svc, "builtin_doc", lambda: old)
+            svc.ensure_builtin(db)
+            clone = db.get(WorkflowTemplate, _clone(db))
+            old_copy = clone.draft_doc_json
+        row = db.get(WorkflowTemplate, C.BUILTIN_TEMPLATE_ID)
+        original = db.get(WorkflowVersion, row.current_version_id)
+        original_doc = original.doc_json
+        svc.ensure_builtin(db)
+        newest = row.current_version_id
+        svc.ensure_builtin(db)
+        assert row.current_version_id == newest != original.id
+        assert original.doc_json == original_doc
+        assert clone.draft_doc_json == old_copy
+        assert db.get(WorkflowVersion, newest).version == 2 and row.is_default
+
+
 def test_the_builtin_template_is_read_only(db) -> None:  # noqa: ANN001
     with pytest.raises(WorkflowBuiltinReadonly):
         svc.apply_ops(db, ADMIN, C.BUILTIN_TEMPLATE_ID, 1, [])

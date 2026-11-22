@@ -57,14 +57,14 @@ _STEPS: tuple[dict[str, Any], ...] = (
         "config": {
             "role": "data",
             "effort": "light",
-            "files": ["bars.csv"],
+            "files": ["bars.csv", "snapshot.json"],
             "sections": [],
             "prompt": (
-                "bars.csv 的表头是 date,open,high,low,close,volume，共约 248 行。技术面结论只需要最后 60 个"
-                "交易日：只读末尾 60 行，不要把整份行情读进来复述。产出：近 60 日的趋势、区间高低点、量价关系"
-                "与关键价位，写成可被论点与估值引用的一小段内部结论。"
+                "只读 bars.csv 最后 60 行，观察收盘趋势、区间高低和关键价位。"
+                "从 snapshot.json 的 marketSignals 读取当期与上一期，说明可用指标与价格的"
+                "印证或分歧，标明缺值和观察条件，供论点与估值引用。"
             ),
-            "successCriteria": "只读取了 bars.csv 的最后 60 行；已给出趋势、关键价位与量价判断。",
+            "successCriteria": "只读最后 60 行，已核对两期冻结读数并给出有行情来源的量价观察。",
         },
     },
     {
@@ -78,9 +78,10 @@ _STEPS: tuple[dict[str, Any], ...] = (
             "prompt": (
                 "基于 S1 的数据结论，形成核心论点（thesis）与基本面（fundamentals）两个章节的要点："
                 "给出明确的方向、幅度与时间窗；营收、利润、现金流写清币种、单位与口径（TTM / 单季 / 同比）；"
-                "指出偏离共识的地方。不要复述资料，要解释这些数字意味着什么。产出：两个章节的要点与引用的来源 id。"
+                "指出偏离共识的地方。结合技术面的量价观察，在 thesis 写出「量价与风险」"
+                "解读及后续观察条件，引用 [S2]。产出两个章节的要点与来源。"
             ),
-            "successCriteria": "论点方向明确；每个结论都有来源 id 或以“推断”开头；数字带币种、单位与口径。",
+            "successCriteria": "论点方向明确，数字带单位与口径。量价与风险 callout 使用 [S2]，其余结论注明来源或推断。",
         },
     },
     {

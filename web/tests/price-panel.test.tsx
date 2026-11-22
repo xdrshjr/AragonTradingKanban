@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import {
-  act, fireEvent, render, screen, within,
+  act, fireEvent, render, screen, waitFor, within,
 } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -17,6 +17,8 @@ import {
   INDICATOR_KEYS, buildChartDataset, type ChartSelection,
 } from '@/lib/chartDataset';
 import { DEFAULT_CHART_PREFERENCES } from '@/lib/chartPreferences';
+import { MARKET_SIGNAL_KEYS } from '@/lib/marketSignals';
+import type { MarketSignals } from '@/lib/types';
 import { copy } from '@/lib/copy';
 import { deltaArrow, epochToDate, num } from '@/lib/format';
 import type { Bar, BarsResponse } from '@/lib/types';
@@ -135,6 +137,69 @@ afterEach(() => {
 });
 
 describe('PricePanel 头部一对数字同源', () => {
+  it('旧服务允许将正在显示的 MACD 明确存为首选副图', async () => {
+    localStorage.setItem('aragon.chart.v2', JSON.stringify({
+      ...DEFAULT_CHART_PREFERENCES, oscillator: 'drawdown60',
+    }));
+    mocks.bars.mockResolvedValue(latestResponse());
+    renderPanel(<PricePanel {...baseProps} />);
+    await screen.findByTestId('candle-chart');
+    fireEvent.click(screen.getByRole('button', { name: '指标' }));
+    const macd = await screen.findByRole('radio', { name: /MACD/ });
+    expect(macd).toBeChecked();
+    fireEvent.click(macd);
+    expect(JSON.parse(localStorage.getItem('aragon.chart.v2')!).oscillator).toBe('macd');
+  });
+
+  it('旧服务保留已存副图，其他设置可更改，新包恢复选中项', async () => {
+    const prefs = { ...DEFAULT_CHART_PREFERENCES, oscillator: 'relativeVolume20' };
+    localStorage.setItem('aragon.chart.v2', JSON.stringify(prefs));
+    mocks.bars.mockResolvedValue(latestResponse());
+    const { client } = renderPanel(<PricePanel {...baseProps} />);
+    await screen.findByTestId('candle-chart');
+    fireEvent.click(screen.getByRole('button', { name: '指标' }));
+    expect(await screen.findByText('当前行情服务未提供扩展指标')).toBeVisible();
+    expect(screen.getByRole('radio', { name: /MACD/ })).toBeChecked();
+    const signal = screen.getByRole('radio', { name: /相对成交量/ });
+    expect(signal).toBeDisabled();
+    fireEvent.click(screen.getByRole('checkbox', { name: /MA10/ }));
+    expect(JSON.parse(localStorage.getItem('aragon.chart.v2')!).oscillator)
+      .toBe('relativeVolume20');
+    const next = latestResponse();
+    next.chart!.marketSignals = { version: 'market-signals/v1',
+      series: Object.fromEntries(MARKET_SIGNAL_KEYS.map(key =>
+        [key, [null, 1.125]])) as MarketSignals['series'] };
+    next.chart!.marketSignals.series.drawdown60 = [null, 0];
+    next.chart!.marketSignals.series.cmf20 = [null, 0];
+    next.chart!.marketSignals.series.efficiency10 = [null, 0];
+    mocks.bars.mockResolvedValue(next);
+    await act(async () => { await client.invalidateQueries(); });
+    await waitFor(() => expect(signal).toBeChecked());
+    expect(signal).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: '关闭设置' }));
+    expect(await screen.findByText('1.13倍')).toBeVisible();
+  });
+
+  it('首残桶、预热不足和已预热缺口在图例与表格同步', () => {
+    const dataset = buildChartDataset(latestResponse(), 1);
+    dataset.chart.marketSignals = { version: 'market-signals/v1',
+      series: Object.fromEntries(MARKET_SIGNAL_KEYS.map(key =>
+        [key, [null, null]])) as MarketSignals['series'] };
+    dataset.stats[0]!.leadingPartial = true;
+    const preferences = { ...DEFAULT_CHART_PREFERENCES, oscillator: 'cmf20' as const };
+    const view = (index: number) => {
+      const selection = { index, origin: 'keyboard' as const };
+      return <><ChartReadout {...{ dataset, preferences, selection }} />
+        <ChartDataTable {...{ dataset, preferences, selection }} onSelect={vi.fn()} /></>;
+    };
+    const { rerender } = render(view(0));
+    expect(screen.getAllByText('— 首周期不完整')).toHaveLength(2);
+    rerender(view(1));
+    expect(screen.getAllByText('— 需要 20 根，当前 1 根')).toHaveLength(2);
+    dataset.chart.warmupBarsCount = 20;
+    rerender(view(1));
+    expect(screen.getAllByText('— 该周期无法计算')).toHaveLength(2);
+  });
   it('价格、涨幅及日期跟随 bars，quote 给出相反结论也不混源', async () => {
     mocks.bars.mockResolvedValue(latestResponse());
     renderPanel(<PricePanel {...baseProps}

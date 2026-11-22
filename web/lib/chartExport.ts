@@ -1,4 +1,5 @@
 import { INDICATOR_KEYS, type ChartDataset } from './chartDataset';
+import { MARKET_SIGNAL_KEYS } from './marketSignals';
 import { chartCopy } from './copy.chart';
 import { triggerDownload } from './download';
 import type { BarsMeta } from './types';
@@ -52,7 +53,9 @@ function exportMetadata(dataset: ChartDataset): Record<string, unknown> {
 
 /** Freeze the complete loaded window as RFC4180 CSV, independent of zoom. */
 export function encodeChartCsv(dataset: ChartDataset): string {
-  const columns = [...STAT_COLUMNS, ...INDICATOR_KEYS, ...METADATA_COLUMNS];
+  const signals = dataset.chart.marketSignals;
+  const columns = [...STAT_COLUMNS, ...INDICATOR_KEYS, ...METADATA_COLUMNS,
+    ...(signals ? [...MARKET_SIGNAL_KEYS, 'marketSignalsVersion'] : [])];
   const metadata = exportMetadata(dataset);
   const rows = dataset.bars.map((bar, index) => {
     const values: Record<string, unknown> = {
@@ -60,6 +63,10 @@ export function encodeChartCsv(dataset: ChartDataset): string {
     };
     for (const key of INDICATOR_KEYS) {
       values[key] = dataset.indicators[key][index];
+    }
+    if (signals) {
+      for (const key of MARKET_SIGNAL_KEYS) values[key] = signals.series[key][index];
+      values.marketSignalsVersion = signals.version;
     }
     return columns.map(key => encodeCell(values[key])).join(',');
   });
@@ -103,6 +110,7 @@ export function downloadChartCsv(
 
 export interface ChartPaneCapture {
   canvas: HTMLCanvasElement;
+  guideX?: number | null;
   width: number;
   height: number;
   label: string;
@@ -149,6 +157,16 @@ export function composeChartPng(options: ChartPngOptions): HTMLCanvasElement {
   for (const pane of options.panes) {
     context.fillText(pane.label, 12, top + 14, width - 24);
     context.drawImage(pane.canvas, 0, top + 24, pane.width, pane.height);
+    if (pane.guideX != null) {
+      context.save();
+      context.strokeStyle = options.textColor ?? '#89919d';
+      context.setLineDash([3, 3]);
+      context.beginPath();
+      context.moveTo(pane.guideX, top + 24);
+      context.lineTo(pane.guideX, top + 24 + pane.height);
+      context.stroke();
+      context.restore();
+    }
     top += pane.height + 24;
   }
   const watermark = options.watermark

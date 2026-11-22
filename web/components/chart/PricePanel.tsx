@@ -9,6 +9,7 @@ import { cn } from '@/lib/cn';
 import { copy } from '@/lib/copy';
 import { deltaArrow, epochToDate } from '@/lib/format';
 import { chartBarsQuery } from '@/lib/chartQuery';
+import { isMarketSignal } from '@/lib/marketSignals';
 import {
   buildChartDataset, findDateIndex, calculateMeasurement, getLatestChartChange,
   type ChartDataset, type ChartSelection, type ChartTool, type Measurement,
@@ -72,6 +73,7 @@ function usePanelState(props: PricePanelProps) {
     .join('/');
   const chart = useRef<CandleChartHandle>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const settingsTrigger = useRef<HTMLElement | null>(null);
   const [tableOpen, setTableOpen] = useState(false);
   const [selected, setSelected] = useState({ key, value: LATEST });
   const selection = selected.key === key ? selected.value : LATEST;
@@ -87,7 +89,7 @@ function usePanelState(props: PricePanelProps) {
       && current.value.index === value.index
       && current.value.origin === value.origin ? current : { key, value });
   }, [key]);
-  return { props, view, key, chart, settingsOpen, setSettingsOpen,
+  return { props, view, key, chart, settingsOpen, setSettingsOpen, settingsTrigger,
     tableOpen, setTableOpen, selection, tool, setTool, measurement,
     setMeasurement, message, setMessage, ready, setReady,
     measureFrom, setMeasureFrom, measureTo, setMeasureTo,
@@ -150,9 +152,14 @@ function usePanelPreferences(state: PanelState, data: DatasetState) {
       changePreferences({ ...preferences, scale: 'linear' }); invalidLog();
     }
   }, [canUseLog, changePreferences, invalidLog, preferences]);
-  const effectivePreferences = !canUseLog && preferences.scale === 'log'
-    ? { ...preferences, scale: 'linear' as const } : preferences;
-  return { preferences, effectivePreferences, canUseLog,
+  const hasMarketSignals = Boolean(data.dataset?.chart.marketSignals);
+  const effectivePreferences = useMemo<ChartPreferences>(() => ({
+    ...preferences,
+    oscillator: !hasMarketSignals && isMarketSignal(preferences.oscillator)
+      ? 'macd' : preferences.oscillator,
+    scale: canUseLog ? preferences.scale : 'linear',
+  }), [preferences, canUseLog, hasMarketSignals]);
+  return { preferences, effectivePreferences, canUseLog, hasMarketSignals,
     changePreferences, invalidLog };
 }
 type PreferenceState = ReturnType<typeof usePanelPreferences>;
@@ -257,6 +264,7 @@ function usePanelExports(state: PanelState, data: DatasetState,
           && state.chart.current === handle && Boolean(handle?.controller)
           && JSON.stringify(state.chart.current?.getRuntime()?.viewport)
             === viewport
+          && state.chart.current?.getRuntime()?.selectionTs === runtime?.selectionTs
           && identity.current.preferences === frozenIdentity.preferences
           && identity.current.theme === frozenIdentity.theme,
         capture: () => pngCapture(state, dataset, handle!, runtime),
@@ -333,7 +341,10 @@ function PanelToolbar({ state: s }: { state: Workbench }) {
     onFit={() => s.chart.current?.controller?.fit()}
     onLatest={() => s.chart.current?.controller?.latest()}
     onLocate={date => locateDate(s, date)}
-    onSettings={() => s.setSettingsOpen(true)}
+    onSettings={() => {
+      s.settingsTrigger.current = document.activeElement as HTMLElement;
+      s.setSettingsOpen(true);
+    }}
     onExpand={() => s.props.onExpandedChange?.(!s.props.expanded)}
     onToggleTable={() => s.setTableOpen(open => !open)}
     tableOpen={s.tableOpen} expanded={s.props.expanded}
@@ -462,7 +473,12 @@ export function PricePanel(props: PricePanelProps) {
     </div> : null}
     <PanelFooter state={state} />
     {state.settingsOpen ? <ChartSettings open={state.settingsOpen}
-      onOpenChange={state.setSettingsOpen} preferences={state.preferences}
+      onOpenChange={open => {
+        state.setSettingsOpen(open);
+        if (!open) requestAnimationFrame(() => state.settingsTrigger.current?.focus());
+      }} preferences={state.preferences}
+      effectiveOscillator={state.effectivePreferences.oscillator}
+      hasMarketSignals={state.hasMarketSignals}
       onChange={state.changePreferences} canUseLog={state.canUseLog}
       onInvalidLog={state.invalidLog} /> : null}
   </section>;

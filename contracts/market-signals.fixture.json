@@ -1,0 +1,276 @@
+{
+  "version": "market-signals/v1",
+  "keys": [
+    "downside20",
+    "psy12",
+    "drawdown60",
+    "cmf20",
+    "relativeVolume20",
+    "efficiency10"
+  ],
+  "format": [
+    {
+      "key": "psy12",
+      "value": 1.125,
+      "text": "1.13%"
+    },
+    {
+      "key": "drawdown60",
+      "value": -1.125,
+      "text": "-1.13%"
+    },
+    {
+      "key": "cmf20",
+      "value": -0.0125,
+      "text": "-0.013"
+    },
+    {
+      "key": "cmf20",
+      "value": 0.0125,
+      "text": "0.013"
+    },
+    {
+      "key": "cmf20",
+      "value": -1e-05,
+      "text": "0.000"
+    },
+    {
+      "key": "drawdown60",
+      "value": -0.0,
+      "text": "0.00%"
+    },
+    {
+      "key": "relativeVolume20",
+      "value": 0,
+      "text": "0.00倍"
+    },
+    {
+      "key": "relativeVolume20",
+      "value": 1.125,
+      "text": "1.13倍"
+    },
+    {
+      "key": "efficiency10",
+      "value": null,
+      "text": null
+    }
+  ],
+  "cases": [
+    {
+      "name": "六十根平价正量",
+      "segments": [
+        {
+          "count": 60,
+          "open": 100,
+          "high": 100,
+          "low": 100,
+          "close": 100,
+          "volume": 100
+        }
+      ],
+      "index": 59,
+      "expected": {
+        "downside20": 0,
+        "psy12": 0,
+        "drawdown60": 0,
+        "cmf20": 0,
+        "relativeVolume20": 1,
+        "efficiency10": 0
+      }
+    },
+    {
+      "name": "末根下跌并放量",
+      "segments": [
+        {
+          "count": 59,
+          "open": 100,
+          "high": 100,
+          "low": 100,
+          "close": 100,
+          "volume": 100
+        },
+        {
+          "count": 1,
+          "open": 90,
+          "high": 90,
+          "low": 90,
+          "close": 90,
+          "volume": 200
+        }
+      ],
+      "index": 59,
+      "expected": {
+        "downside20": 2.23606797749979,
+        "psy12": 0,
+        "drawdown60": -10,
+        "cmf20": 0,
+        "relativeVolume20": 2,
+        "efficiency10": 1
+      }
+    },
+    {
+      "name": "区间上沿收盘",
+      "segments": [
+        {
+          "count": 20,
+          "open": 100,
+          "high": 100,
+          "low": 90,
+          "close": 100,
+          "volume": 100
+        }
+      ],
+      "index": 19,
+      "expected": {
+        "downside20": null,
+        "psy12": 0,
+        "drawdown60": null,
+        "cmf20": 1,
+        "relativeVolume20": null,
+        "efficiency10": 0
+      }
+    },
+    {
+      "name": "区间下沿收盘",
+      "segments": [
+        {
+          "count": 20,
+          "open": 100,
+          "high": 110,
+          "low": 100,
+          "close": 100,
+          "volume": 100
+        }
+      ],
+      "index": 19,
+      "expected": {
+        "downside20": null,
+        "psy12": 0,
+        "drawdown60": null,
+        "cmf20": -1,
+        "relativeVolume20": null,
+        "efficiency10": 0
+      }
+    },
+    {
+      "name": "全零成交量",
+      "segments": [
+        {
+          "count": 60,
+          "open": 100,
+          "high": 100,
+          "low": 100,
+          "close": 100,
+          "volume": 0
+        }
+      ],
+      "index": 59,
+      "expected": {
+        "downside20": 0,
+        "psy12": 0,
+        "drawdown60": 0,
+        "cmf20": null,
+        "relativeVolume20": null,
+        "efficiency10": 0
+      }
+    },
+    {
+      "name": "历史零量与当期有量",
+      "segments": [
+        {
+          "count": 59,
+          "open": 100,
+          "high": 100,
+          "low": 100,
+          "close": 100,
+          "volume": 0
+        },
+        {
+          "count": 1,
+          "open": 100,
+          "high": 100,
+          "low": 100,
+          "close": 100,
+          "volume": 100
+        }
+      ],
+      "index": 59,
+      "expected": {
+        "downside20": 0,
+        "psy12": 0,
+        "drawdown60": 0,
+        "cmf20": 0,
+        "relativeVolume20": null,
+        "efficiency10": 0
+      }
+    },
+    {
+      "name": "前值为正且本期零量",
+      "segments": [
+        {
+          "count": 59,
+          "open": 100,
+          "high": 100,
+          "low": 100,
+          "close": 100,
+          "volume": 100
+        },
+        {
+          "count": 1,
+          "open": 100,
+          "high": 100,
+          "low": 100,
+          "close": 100,
+          "volume": 0
+        }
+      ],
+      "index": 59,
+      "expected": {
+        "downside20": 0,
+        "psy12": 0,
+        "drawdown60": 0,
+        "cmf20": 0,
+        "relativeVolume20": 0,
+        "efficiency10": 0
+      }
+    },
+    {
+      "name": "折返起点",
+      "segments": [
+        {
+          "count": 58,
+          "open": 100,
+          "high": 100,
+          "low": 100,
+          "close": 100,
+          "volume": 100
+        },
+        {
+          "count": 1,
+          "open": 110,
+          "high": 110,
+          "low": 110,
+          "close": 110,
+          "volume": 100
+        },
+        {
+          "count": 1,
+          "open": 100,
+          "high": 100,
+          "low": 100,
+          "close": 100,
+          "volume": 100
+        }
+      ],
+      "index": 59,
+      "expected": {
+        "downside20": 2.032789070454355,
+        "psy12": 8.333333333333334,
+        "drawdown60": -9.090909090909092,
+        "cmf20": 0,
+        "relativeVolume20": 1,
+        "efficiency10": 0
+      }
+    }
+  ]
+}

@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1"/>
+<title>日线投研示例 · 正常解读</title>
+<style>
+:root{--bg:#0b0c0e;--s1:#121316;--s2:#17181c;--bd:rgba(255,255,255,.09);--tx:#edeef0;--tx2:#a0a5ad;--tx3:#6c7178;--ac:#3ecf8e;--warn:#f5a623;--danger:#f4574d;--info:#4c9aff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--tx);font:15px/1.8 "Inter","SF Pro Text",-apple-system,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
+.wrap{max-width:860px;margin:0 auto;padding:48px 24px 96px}
+.doc-head{border-bottom:1px solid var(--bd);padding-bottom:24px;margin-bottom:32px}
+.doc-head .sym{font:600 12px/1.4 "JetBrains Mono",Consolas,monospace;letter-spacing:.08em;color:var(--ac);text-transform:uppercase}
+.doc-head h1{font-size:30px;line-height:1.25;margin:8px 0 6px;letter-spacing:-.01em}
+.headline{color:var(--tx2);font-size:16px;margin:0 0 16px}
+.tags{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.stance{font-size:12px;font-weight:600;padding:3px 10px;border-radius:999px;border:1px solid var(--bd)}
+.stance.buy{color:var(--ac);border-color:rgba(62,207,142,.4);background:rgba(62,207,142,.12)}
+.stance.sell{color:var(--danger);border-color:rgba(244,87,77,.4);background:rgba(244,87,77,.12)}
+.stance.hold,.stance.watch{color:var(--tx2)}
+.tag{font-size:12px;color:var(--tx2);padding:3px 9px;border:1px solid var(--bd);border-radius:6px;font-variant-numeric:tabular-nums}
+.asof{font-size:12px;color:var(--tx3);margin:12px 0 0}
+section{margin:0 0 40px;scroll-margin-top:24px}
+h2{font-size:20px;margin:0 0 16px;padding-bottom:8px;border-bottom:1px solid var(--bd)}
+h3{font-size:16px;margin:24px 0 8px;color:var(--tx)}
+h4{font-size:14px;margin:20px 0 8px;color:var(--tx2)}
+p{margin:0 0 14px;color:#dcdee1}
+sup.cite{color:var(--ac);font-size:11px;font-weight:600;cursor:help}
+ul,ol{margin:0 0 16px;padding-left:22px}
+li{margin:0 0 6px;color:#dcdee1}
+.callout{border-left:3px solid var(--info);background:var(--s1);padding:14px 16px;border-radius:0 8px 8px 0;margin:0 0 18px}
+.callout.warn{border-color:var(--warn);background:rgba(245,166,35,.08)}
+.callout.insight{border-color:var(--ac);background:rgba(62,207,142,.08)}
+.callout strong{display:block;font-size:13px;margin-bottom:4px;letter-spacing:.01em}
+.callout p{margin:0;font-size:14px;color:var(--tx2)}
+.metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:1px;background:var(--bd);border:1px solid var(--bd);border-radius:10px;overflow:hidden;margin:0 0 20px}
+.metric{background:var(--s1);padding:14px 16px;display:flex;flex-direction:column;gap:4px}
+.metric .label{font-size:12px;color:var(--tx2)}
+.metric .value{font-size:19px;font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+.metric .delta{font-size:11px;color:var(--tx3);font-variant-numeric:tabular-nums}
+table.data{width:100%;border-collapse:collapse;margin:0 0 20px;font-size:13px;border:1px solid var(--bd);border-radius:10px;overflow:hidden}
+table.data caption{caption-side:top;text-align:left;color:var(--tx3);font-size:12px;padding:0 0 8px}
+table.data th,table.data td{padding:9px 12px;border-bottom:1px solid var(--bd);text-align:left;vertical-align:top}
+table.data thead th{background:var(--s2);font-size:12px;color:var(--tx2);font-weight:500}
+table.data tbody tr:last-child th,table.data tbody tr:last-child td{border-bottom:none}
+table.data .num{text-align:right;font-variant-numeric:tabular-nums}
+table.data .center{text-align:center}
+table.data .sym{display:block;color:var(--tx3);font:400 11px "JetBrains Mono",Consolas,monospace}
+td.sev.high{color:var(--danger)} td.sev.medium{color:var(--warn)} td.sev.low{color:var(--tx2)}
+blockquote{margin:0 0 20px;padding:14px 18px;background:var(--s1);border-left:3px solid var(--ac);border-radius:0 8px 8px 0}
+blockquote p{margin:0 0 8px;font-style:italic;color:var(--tx)}
+blockquote footer{font-size:12px;color:var(--tx3)}
+ol.timeline{list-style:none;padding-left:0;border-left:1px solid var(--bd);margin-left:6px}
+ol.timeline li{position:relative;padding-left:20px;margin-bottom:16px}
+ol.timeline li:before{content:"";position:absolute;left:-4px;top:8px;width:7px;height:7px;border-radius:50%;background:var(--ac)}
+ol.timeline time{display:block;font:600 11px "JetBrains Mono",Consolas,monospace;color:var(--ac);letter-spacing:.04em}
+.chart-figure{margin:0 0 20px;background:var(--s1);border:1px solid var(--bd);border-radius:10px;padding:12px}
+.chart{width:100%;height:auto;display:block}
+figcaption{font-size:12px;color:var(--tx3);padding-top:8px}
+.chart-empty,.note{font-size:12px;color:var(--tx3)}
+hr.divider{border:none;border-top:1px solid var(--bd);margin:28px 0}
+ol.sources{font-size:13px;color:var(--tx2)}
+ol.sources a{color:var(--info);text-decoration:none}
+ol.sources a:hover{text-decoration:underline}
+.banner{background:rgba(245,166,35,.12);border:1px solid rgba(245,166,35,.4);color:var(--warn);padding:12px 16px;border-radius:8px;font-size:13px}
+footer.doc-foot{margin-top:48px;padding-top:20px;border-top:1px solid var(--bd);font-size:12px;color:var(--tx3)}
+@media print{:root{--bg:#fff;--s1:#fafafa;--s2:#f4f5f6;--tx:#17181c;--tx2:#5a6068;--tx3:#6c7178;--bd:rgba(0,0,0,.12)}body{background:#fff}p,li{color:#17181c}}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="doc-head"><div class="sym">600519.SH · CN</div><h1>贵州茅台</h1><p class="headline">贵州茅台：示例模式报告</p><div class="tags"><span class="stance buy">看多</span><span class="tag">信心 3/5</span><span class="tag">持有期 6-12m</span><span class="tag">目标价 2,033.31</span><span class="tag">空间 +18.0%</span></div><p class="asof">数据时点 2026-11-22T12:31:27Z</p></header>
+<p class="summary">现价 1,723.14 位于 MA20（1,687.34）与 MA60（1,521.58）上方，中期趋势偏强。PE(TTM) n/a×，位于近三年 n/a% 分位，估值处于中性区间。营收同比 +13.5%、净利同比 +12.7%。本段为示例模式自动生成，用于演示阅读体验。</p>
+<div class="metrics key"><div class="metric"><span class="label">最新价</span><span class="value">1,723.14</span></div><div class="metric"><span class="label">PE(TTM)</span><span class="value">n/a×</span></div><div class="metric"><span class="label">PB</span><span class="value">n/a×</span></div><div class="metric"><span class="label">近 1 年收益</span><span class="value">+24.3%</span></div><div class="metric"><span class="label">最大回撤</span><span class="value">-34.4%</span></div><div class="metric"><span class="label">营收同比</span><span class="value">+13.5%</span></div></div>
+<section id="sec-thesis"><h2>核心逻辑</h2><aside class="callout warn"><strong>示例模式：本报告由本地规则生成，未调用 AI</strong><p>当前未连接生成引擎（或无模型 Key），以下内容由快照数据 + 固定规则拼装，用于演示产品全流程。数字来自真实/合成行情快照，但结论不是 AI 撰写的投资观点。</p></aside><aside class="callout insight"><strong>量价与风险</strong><p>示例：从近期日线看，下行压力较上一期下降，上涨占比较上一期下降。观察下期收盘走势能否延续，并与这些读数相互印证。<sup class="cite" title="S2 贵州茅台 日线数据（近 3 年）">[S2]</sup></p></aside><table class="data"><caption>量价读数｜当期 2026-11-20，上一期 2026-11-19，日线，实际复权 synthetic，来源 synthetic（合成行情，仅供演示） [S2]</caption><thead><tr><th class="left">指标</th><th class="left">当期</th><th class="left">上一期</th></tr></thead><tbody><tr><td class="left">下行压力（恐慌代理）</td><td class="left">0.95%</td><td class="left">0.99%</td></tr><tr><td class="left">上涨占比（情绪代理）</td><td class="left">58.33%</td><td class="left">66.67%</td></tr><tr><td class="left">距近期高点</td><td class="left">-1.71%</td><td class="left">-0.91%</td></tr><tr><td class="left">量价压力（CMF）</td><td class="left">0.039</td><td class="left">0.033</td></tr><tr><td class="left">相对成交量</td><td class="left">0.97倍</td><td class="left">0.21倍</td></tr><tr><td class="left">趋势效率</td><td class="left">0.069</td><td class="left">0.337</td></tr></tbody></table><p>贵州茅台（600519.SH）当前报价 1,723.14（-0.8%）。现价 1,723.14 位于 MA20（1,687.34）与 MA60（1,521.58）上方，中期趋势偏强。PE(TTM) n/a×，位于近三年 n/a% 分位，估值处于中性区间。综合趋势与估值，本报告给出的立场是偏多，目标价 2,033.31。</p><ul><li>现价 1,723.14 位于 MA20（1,687.34）与 MA60（1,521.58）上方，中期趋势偏强。</li><li>PE(TTM) n/a×，位于近三年 n/a% 分位，估值处于中性区间。</li><li>最近一期（2025Q4）营收同比 +13.5%，归母净利同比 +12.7%。</li><li>RSI(14) 为 62.0，短线处于中性区间。</li></ul></section><section id="sec-fundamentals"><h2>基本面</h2><div class="metrics"><div class="metric"><span class="label">营业收入</span><span class="value">208.5 亿</span><span class="delta">+13.5% ▲</span><sup class="cite">[S3]</sup></div><div class="metric"><span class="label">归母净利</span><span class="value">64.8 亿</span><span class="delta">+12.7% ▲</span><sup class="cite">[S3]</sup></div><div class="metric"><span class="label">经营现金流</span><span class="value">186.2 亿</span><sup class="cite">[S3]</sup></div><div class="metric"><span class="label">毛利率</span><span class="value">46.0%</span><sup class="cite">[S3]</sup></div></div><table class="data"><caption>近几期营收与利润（原始单位）</caption><thead><tr><th class="left">期间</th><th class="right">营业收入</th><th class="right">营收同比</th><th class="right">归母净利</th><th class="right">净利同比</th></tr></thead><tbody><tr><td class="left">2025Q4</td><td class="right">208.5 亿</td><td class="right">+13.5%</td><td class="right">64.8 亿</td><td class="right">+12.7%</td></tr><tr><td class="left">2025Q3</td><td class="right">214.7 亿</td><td class="right">+11.9%</td><td class="right">90.0 亿</td><td class="right">+10.9%</td></tr><tr><td class="left">2025Q2</td><td class="right">223.6 亿</td><td class="right">+16.4%</td><td class="right">97.6 亿</td><td class="right">+17.2%</td></tr><tr><td class="left">2025Q1</td><td class="right">227.5 亿</td><td class="right">+7.1%</td><td class="right">105.5 亿</td><td class="right">+6.8%</td></tr><tr><td class="left">2024Q4</td><td class="right">230.0 亿</td><td class="right">+4.4%</td><td class="right">77.8 亿</td><td class="right">+6.2%</td></tr><tr><td class="left">2024Q3</td><td class="right">242.5 亿</td><td class="right">+21.7%</td><td class="right">45.2 亿</td><td class="right">+23.6%</td></tr></tbody></table></section><section id="sec-valuation"><h2>估值</h2><h3 id="h-29535">估值位置</h3><p>PE(TTM) n/a×，位于近三年 n/a% 分位，估值处于中性区间。</p><table class="data"><caption>三情景估值</caption><thead><tr><th>情景</th><th class="num">目标价</th><th class="num">概率</th><th>核心假设</th></tr></thead><tbody><tr><th>悲观</th><td class="num">1,585.98</td><td class="num">25%</td><td>趋势转弱且估值分位回落，给予折价。</td></tr><tr><th>中性</th><td class="num">2,033.31</td><td class="num">50%</td><td>趋势与估值维持当前状态。</td></tr><tr><th>乐观</th><td class="num">2,399.31</td><td class="num">25%</td><td>盈利超预期并带动估值上修。</td></tr></tbody></table><figure class="chart-figure"><svg class="chart" viewBox="0 0 640 260" role="img" aria-label="近 60 个交易日收盘价" xmlns="http://www.w3.org/2000/svg"><line x1="52" y1="226.0" x2="624" y2="226.0" stroke="rgba(255,255,255,0.08)" stroke-width="1"/><text x="44" y="230.0" text-anchor="end" fill="#8a9099" font-size="10">1,158</text><line x1="52" y1="176.5" x2="624" y2="176.5" stroke="rgba(255,255,255,0.08)" stroke-width="1"/><text x="44" y="180.5" text-anchor="end" fill="#8a9099" font-size="10">1,317</text><line x1="52" y1="127.0" x2="624" y2="127.0" stroke="rgba(255,255,255,0.08)" stroke-width="1"/><text x="44" y="131.0" text-anchor="end" fill="#8a9099" font-size="10">1,477</text><line x1="52" y1="77.5" x2="624" y2="77.5" stroke="rgba(255,255,255,0.08)" stroke-width="1"/><text x="44" y="81.5" text-anchor="end" fill="#8a9099" font-size="10">1,637</text><line x1="52" y1="28.0" x2="624" y2="28.0" stroke="rgba(255,255,255,0.08)" stroke-width="1"/><text x="44" y="32.0" text-anchor="end" fill="#8a9099" font-size="10">1,797</text><text x="52.0" y="248" text-anchor="middle" fill="#8a9099" font-size="10">2026-08-</text><text x="148.9" y="248" text-anchor="middle" fill="#8a9099" font-size="10">2026-09-</text><text x="245.9" y="248" text-anchor="middle" fill="#8a9099" font-size="10">2026-09-</text><text x="342.8" y="248" text-anchor="middle" fill="#8a9099" font-size="10">2026-10-</text><text x="439.8" y="248" text-anchor="middle" fill="#8a9099" font-size="10">2026-10-</text><text x="536.7" y="248" text-anchor="middle" fill="#8a9099" font-size="10">2026-11-</text><path d="M52.0,210.1 L61.7,212.3 L71.4,203.1 L81.1,196.3 L90.8,186.4 L100.5,178.7 L110.2,184.9 L119.9,174.6 L129.6,167.9 L139.3,155.7 L148.9,146.4 L158.6,143.0 L168.3,147.7 L178.0,148.4 L187.7,146.0 L197.4,148.5 L207.1,140.4 L216.8,139.5 L226.5,140.7 L236.2,129.3 L245.9,126.2 L255.6,148.7 L265.3,139.5 L275.0,144.7 L284.7,149.6 L294.4,150.9 L304.1,127.1 L313.8,121.7 L323.5,118.9 L333.2,113.2 L342.8,118.4 L352.5,111.8 L362.2,114.1 L371.9,112.6 L381.6,99.9 L391.3,93.7 L401.0,77.2 L410.7,58.1 L420.4,62.5 L430.1,70.2 L439.8,68.7 L449.5,69.9 L459.2,66.6 L468.9,69.1 L478.6,82.3 L488.3,81.4 L498.0,89.0 L507.7,70.7 L517.4,69.1 L527.1,54.8 L536.7,55.9 L546.4,52.5 L556.1,46.6 L565.8,60.3 L575.5,60.4 L585.2,54.5 L594.9,41.7 L604.6,48.8 L614.3,46.6 L624.0,50.9" fill="none" stroke="#3ecf8e" stroke-width="2" stroke-linejoin="round"/><rect x="52" y="8" width="10" height="10" rx="2" fill="#3ecf8e"/><text x="67" y="17" fill="#c9ced6" font-size="11">收盘价（CNY）</text></svg><figcaption>近 60 个交易日收盘价（单位：CNY）</figcaption></figure></section><section id="sec-risks"><h2>风险</h2><aside class="callout warn"><strong>首要风险</strong><p>趋势反转：收盘跌破 MA60（1,521.58）。以 MA60 为止损参考，跌破后减仓观察。</p></aside><ul><li>趋势反转（high）：收盘跌破 MA60（1,521.58） → 以 MA60 为止损参考，跌破后减仓观察</li><li>估值回归（low）：PE 分位升破 80%（当前 n/a%） → 以盈利增速对冲估值压力</li></ul></section><section id="sec-catalysts"><h2>催化剂与跟踪项</h2><ul><li>下一期财报：验证营收与利润增速是否延续。</li><li>技术面：观察能否守住 MA20（1,687.34）。</li><li>估值面：关注 PE 分位能否维持在 n/a% 附近。</li></ul><ol class="timeline"><li><time>2025-12-31</time><strong>2025Q4 营收 208.5 亿</strong><p>营收同比 +13.5%，净利同比 +12.7%。</p></li><li><time>2025-09-30</time><strong>2025Q3 营收 214.7 亿</strong><p>营收同比 +11.9%，净利同比 +10.9%。</p></li><li><time>2025-06-30</time><strong>2025Q2 营收 223.6 亿</strong><p>营收同比 +16.4%，净利同比 +17.2%。</p></li><li><time>2025-03-31</time><strong>2025Q1 营收 227.5 亿</strong><p>营收同比 +7.1%，净利同比 +6.8%。</p></li><li><time>2024-12-31</time><strong>2024Q4 营收 230.0 亿</strong><p>营收同比 +4.4%，净利同比 +6.2%。</p></li><li><time>2024-09-30</time><strong>2024Q3 营收 242.5 亿</strong><p>营收同比 +21.7%，净利同比 +23.6%。</p></li></ol><hr class="divider"/><p>以上跟踪项任一恶化即触发结论复核；本报告为示例模式产物，仅用于展示报告结构与交互，请勿据此决策。</p></section>
+<section id="sec-risk-list"><h2>风险清单</h2><table class="data"><thead><tr><th>风险</th><th>等级</th><th>触发条件</th><th>应对</th></tr></thead><tbody><tr><th>趋势反转</th><td class="sev high">高</td><td>收盘跌破 MA60（1,521.58）</td><td>以 MA60 为止损参考，跌破后减仓观察</td></tr><tr><th>估值回归</th><td class="sev low">低</td><td>PE 分位升破 80%（当前 n/a%）</td><td>以盈利增速对冲估值压力</td></tr></tbody></table></section>
+<section id="sec-sources"><h2>来源</h2><ol class="sources"><li id="src-S1"><strong>S1</strong> 贵州茅台 行情与估值快照 · synthetic · 2026-11-22</li><li id="src-S2"><strong>S2</strong> 贵州茅台 日线数据（近 3 年） · synthetic · 2026-11-22</li><li id="src-S3"><strong>S3</strong> 贵州茅台 财务摘要（近 8 期） · synthetic 财报 · 2026-11-22</li></ol></section>
+<footer class="doc-foot"><p>本报告由 AI 生成，仅供研究参考，不构成投资建议。</p><p>导出于 2026-11-22T12:31:27Z · Aragon Research Terminal</p></footer>
+</div>
+</body>
+</html>

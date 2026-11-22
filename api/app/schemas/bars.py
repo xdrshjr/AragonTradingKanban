@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
-from typing import Literal
+from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .instrument import InstrumentOut
 
@@ -99,7 +99,37 @@ class BarStatsOut(BaseModel):
     amplitudePct: float | None = None
 
 
+_TOLERANCE = 1e-12
+FiniteNumber = Annotated[float, Field(strict=True, allow_inf_nan=False)]
+Nonnegative = Annotated[FiniteNumber, Field(ge=-_TOLERANCE)]
+Percentage = Annotated[Nonnegative, Field(le=100 + _TOLERANCE)]
+Drawdown = Annotated[
+    FiniteNumber, Field(ge=-100 - _TOLERANCE, le=_TOLERANCE),
+]
+SignedRatio = Annotated[
+    FiniteNumber, Field(ge=-1 - _TOLERANCE, le=1 + _TOLERANCE),
+]
+UnitRatio = Annotated[Nonnegative, Field(le=1 + _TOLERANCE)]
+
+
+class MarketSignalSeriesOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    downside20: list[Nonnegative | None]
+    psy12: list[Percentage | None]
+    drawdown60: list[Drawdown | None]
+    cmf20: list[SignedRatio | None]
+    relativeVolume20: list[Nonnegative | None]
+    efficiency10: list[UnitRatio | None]
+
+
+class MarketSignalsOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: Literal["market-signals/v1"] = "market-signals/v1"
+    series: MarketSignalSeriesOut
+
+
 class ChartDetailsOut(BaseModel):
+    marketSignals: MarketSignalsOut | None = None
     version: Literal["chart/v1"] = "chart/v1"
     stats: list[BarStatsOut]
     calculationBarsCount: int
@@ -111,6 +141,20 @@ class ChartDetailsOut(BaseModel):
     effectiveAdjust: Literal["none", "qfq", "hfq", "auto", "synthetic"]
     returnBasis: Literal["adjacent_close"] = "adjacent_close"
     indicatorConvention: Literal["aragon-chart-v1"] = "aragon-chart-v1"
+
+    @model_validator(mode="after")
+    def check_signal_alignment(self) -> Self:
+        """拒绝未对齐的序列和残桶读数，以免错误窗口写入行情缓存。"""
+        if self.marketSignals is None:
+            return self
+        partial = [i for i, stat in enumerate(self.stats) if stat.leadingPartial]
+        for name in MarketSignalSeriesOut.model_fields:
+            values = getattr(self.marketSignals.series, name)
+            if len(values) != len(self.stats):
+                raise ValueError(f"{name} 与行情统计行数不一致")
+            if any(values[i] is not None for i in partial):
+                raise ValueError(f"{name} 首个不完整周期应为空值")
+        return self
 
 
 class BarsMeta(BaseModel):

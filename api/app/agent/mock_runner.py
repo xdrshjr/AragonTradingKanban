@@ -247,6 +247,36 @@ def _price_chart_block(price_series: dict[str, Any], currency: str) -> dict[str,
     }
 
 
+def _market_analysis(snapshot: dict[str, Any]) -> list[dict[str, str]]:
+    packet = snapshot.get("marketSignals") or {}
+    if packet.get("version") != "market-signals/v1":
+        return []
+    descriptions = []
+    for fact in packet["observations"].values():
+        current, previous = fact["current"], fact["previous"]
+        if current is None:
+            continue
+        name = fact["label"].split("（")[0]
+        if previous is None:
+            change = "已有当期观察，暂无前值可比"
+        elif previous == current:
+            change = "与上一期持平"
+        else:
+            change = "较上一期上升" if current > previous else "较上一期下降"
+        descriptions.append(name + change)
+        if len(descriptions) == 2:
+            break
+    if not descriptions:
+        return []
+    condition = "观察下期收盘走势能否延续，并与这些读数相互印证。"
+    if len(descriptions) == 1:
+        condition = "单项观察难以确认价格趋势，需待更多指标可用后复核。"
+    return [{
+        "type": "callout", "title": "量价与风险", "tone": "insight",
+        "text": "示例：从近期日线看，" + "，".join(descriptions) + "。" + condition + "[S2]",
+    }]
+
+
 def build_mock_document(snapshot: dict[str, Any]) -> dict[str, Any]:
     """Turn a snapshot into a schema-valid `aragon.research.report/v1` document."""
     instrument = snapshot.get("instrument") or {}
@@ -362,7 +392,7 @@ def build_mock_document(snapshot: dict[str, Any]) -> dict[str, Any]:
 
     sections: list[dict[str, Any]] = []
 
-    thesis_blocks: list[dict[str, Any]] = [MOCK_CALLOUT]
+    thesis_blocks: list[dict[str, Any]] = [MOCK_CALLOUT, *_market_analysis(snapshot)]
     if warnings:
         thesis_blocks.append(
             {

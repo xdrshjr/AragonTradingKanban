@@ -42,6 +42,12 @@ as-of: {{ as_of_local }}（{{ instrument.tz }}）
 - 至少使用 **3 种不同的块类型**。建议：一个 `chart`（营收 / 估值 / 价格走势任选）、一个 `metrics`、一个 `table` 或 `comparables`、一个 `scenario` 三情景估值。
 - `risks` 数组（结构化风险）给 2–5 条，每条写明可观测的 `trigger`；`severity` 用 high / medium / low。
 - 图表数据必须来自资料，最多 6 条序列，每条序列最多 200 个点。
+{% if has_market_signals %}
+
+thesis 加 insight callout「量价与风险」。结合 bars.csv 末60行及 snapshot.json 的 marketSignals.observations 两期读数，
+用中文短名解释至少两项与价格的印证或背离，给出确认或反证条件。恐慌、情绪仅为标的量价代理。
+仅一项则说明局限，全缺则略。正文≤400字，禁用阿拉伯数字，结尾 [S2]。表由系统填写。
+{% endif %}
 
 # 交付
 

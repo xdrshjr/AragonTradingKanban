@@ -25,9 +25,11 @@ from ..logging import get_logger
 from ..models import Instrument
 from ..schemas.bars import range_to_epoch
 from . import indicators
-from .market_data import cache
-from .market_data.base import BarRow, FundamentalPeriod, ProviderError, QuoteRow, SourceRef
+from .market_data import cache, series_validation
+from .market_data.base import BarRow, FundamentalPeriod, ProviderError, QuoteRow, SourceRef, _session_date
 from .market_data.registry import get_registry
+from .market_signals import VERSION as MARKET_SIGNALS_VERSION
+from .market_signals import build_market_snapshot
 
 logger = get_logger("snapshot")
 
@@ -61,17 +63,18 @@ def _iso(moment: datetime | None = None) -> str:
 
 
 def _build_sources(
-    instrument: Instrument, quote_source: str, as_of: str, fundamentals: list[FundamentalPeriod]
+    instrument: Instrument, bars_source: str, quote_source: str,
+    fund_source: str, fundamentals: list[FundamentalPeriod],
 ) -> list[SourceRef]:
     sources = [
         SourceRef("S1", f"{instrument.name} 行情与估值快照", quote_source or "market_data", datetime.now(UTC).date()),
         SourceRef(
-            "S2", f"{instrument.name} 日线数据（近 3 年）", quote_source or "market_data", datetime.now(UTC).date()
+            "S2", f"{instrument.name} 日线数据（近 3 年）", bars_source, datetime.now(UTC).date()
         ),
         SourceRef(
             "S3",
             f"{instrument.name} 财务摘要（近 {len(fundamentals)} 期）",
-            f"{quote_source or 'market_data'} 财报",
+            f"{fund_source} 财报",
             datetime.now(UTC).date(),
         ),
     ]
@@ -98,6 +101,34 @@ def _json_safe(value: Any) -> Any:
     return value
 
 
+async def _load_daily_history(
+    session: Session, instrument: Instrument, force: bool, bounds: tuple[int, datetime],
+) -> series_validation.DailyHistory:
+    start, now = bounds
+    candidate = series_validation.read_cache_candidate(session, instrument, "qfq", bounds)
+    key = (instrument.id, "1d", "qfq")
+    if (
+        candidate.rows and not force and cache.bars_cover(candidate.rows, start)
+        and cache.is_bars_cache_fresh(candidate.rows, instrument.market, now, key=key)
+    ):
+        return candidate
+    try:
+        result = await get_registry().bars(
+            instrument.symbol, timeframe="1d", start_ts=start, adjust="qfq",
+        )
+    except ProviderError as exc:
+        if not candidate.rows:
+            raise
+        candidate.warnings.append(f"行情获取失败，沿用 {candidate.source} 缓存：{exc}")
+        return candidate
+    except (TypeError, ValueError, OverflowError) as exc:
+        raise series_validation.invalid_series() from exc
+    rows = series_validation.normalize_daily(result.value.bars, start, now, instrument.market)
+    return series_validation.DailyHistory(
+        rows, result.value.source, list(result.warnings), cache.REASON_OK, False,
+    )
+
+
 async def build_snapshot(
     session: Session,
     instrument: Instrument,
@@ -106,33 +137,11 @@ async def build_snapshot(
 ) -> SnapshotBundle:
     """Fetch (cache-first) bars, quote and fundamentals, then compute metrics."""
     registry = get_registry()
-    warnings: list[str] = []
-
-    start_ts = range_to_epoch("3y")
-    bars, cached_source = cache.read_bars(session, instrument.id, timeframe="1d", adjust="qfq", start_ts=start_ts)
-    # ★R-2(a): same rule as `/bars` — freshness alone would let a narrow cache
-    # answer the 3y window the report is built on. Same key too, so the snapshot and
-    # the chart share one refill stamp instead of each paying its own fetch.
-    used_cache = (
-        bool(bars)
-        and not force
-        and cache.bars_cover(bars, start_ts)
-        and cache.is_bars_cache_fresh(bars, instrument.market, key=(instrument.id, "1d", "qfq"))
-    )
-    source = cached_source or "synthetic"
-
-    if not used_cache:
-        try:
-            chain = await registry.bars(instrument.symbol, timeframe="1d", start_ts=start_ts, adjust="qfq")
-            bars = chain.value.bars
-            source = chain.value.source
-            warnings.extend(chain.warnings)
-            cache.write_bars(session, instrument.id, timeframe="1d", adjust="qfq", bars=bars, source=source)
-            session.commit()
-        except ProviderError as exc:
-            warnings.append(f"行情获取失败：{exc}")
-            if not bars:
-                raise
+    now = datetime.now(UTC)
+    bounds = (range_to_epoch("3y", now=now), now)
+    history = await _load_daily_history(session, instrument, force, bounds)
+    bars, source, used_cache = history.rows, history.source, history.cached
+    warnings = history.warnings
 
     quote_row: QuoteRow | None = cache.read_quote(session, instrument.id)
     if quote_row is None or not cache.quote_is_fresh(quote_row) or force:
@@ -156,8 +165,10 @@ async def build_snapshot(
         # separately instead of collapsing them into one `source`.
         warnings.append(f"报价来源为 {quote_row.source}，与行情来源 {source} 不同，请注意口径。")
 
+    fund_source = "market_data"
     try:
         chain_fund = await registry.fundamentals(instrument.symbol, 8)
+        fund_source = chain_fund.source
         fundamentals = chain_fund.value
         if chain_fund.source != source:
             warnings.append(f"财务数据来源为 {chain_fund.source}，与行情来源 {source} 不同，请注意口径。")
@@ -182,10 +193,10 @@ async def build_snapshot(
     }
 
     valuation = _derive_valuation(instrument, closes, fundamentals, quote_row)
-    price_series = _derive_price_series(bars)
+    price_series = _derive_price_series(bars, instrument.market)
     peers = _derive_peers(instrument)
-    as_of = _iso()
-    sources = _build_sources(instrument, source, as_of, fundamentals)
+    as_of = _iso(now)
+    sources = _build_sources(instrument, source, quote_row.source or source, fund_source, fundamentals)
 
     data_quality = {
         "source": source,
@@ -239,6 +250,7 @@ async def build_snapshot(
             for item in fundamentals
         ],
         "technicals": technicals,
+        "marketSignals": build_market_snapshot(bars, source, instrument.market),
         # §8.4 does not define a series, but a chart block needs plottable data
         # and `bars.csv` (3 years, ~750 rows) is not something a model can chart
         # reliably. The last 60 closes are a fact like any other, so they belong
@@ -248,6 +260,10 @@ async def build_snapshot(
         "sources": [source_ref.as_payload() for source_ref in sources],
         "dataQuality": data_quality,
     }
+
+    if bars and not history.cached:
+        # 旧技术指标的计算亦可能失败；完整事实底座就绪后才替换日线缓存。
+        series_validation.write_history(session, instrument, "qfq", history, bounds)
 
     logger.info(
         "snapshot built instrument=%s source=%s bars=%s cached=%s warnings=%s",
@@ -267,12 +283,12 @@ async def build_snapshot(
     )
 
 
-def _derive_price_series(bars: list[BarRow], points: int = 60) -> dict[str, Any]:
+def _derive_price_series(bars: list[BarRow], market: str, points: int = 60) -> dict[str, Any]:
     """Recent daily closes, labelled and ready to plot."""
     tail = bars[-points:] if len(bars) > points else bars
     return {
         "label": f"近 {len(tail)} 个交易日收盘价",
-        "dates": [datetime.fromtimestamp(bar.ts, tz=UTC).strftime("%Y-%m-%d") for bar in tail],
+        "dates": [_session_date(bar.ts, market).isoformat() for bar in tail],
         "close": [round(bar.close, 2) for bar in tail],
         "volume": [round(bar.volume, 0) for bar in tail],
     }
@@ -346,11 +362,17 @@ def _derive_peers(instrument: Instrument) -> list[dict[str, Any]]:
 # ── file writers ──────────────────────────────────────────────────────────
 
 
-def write_bars_csv(path: Path, bars: list[BarRow]) -> None:
+def write_bars_csv(path: Path, bars: list[BarRow], *, market: str | None = None) -> None:
     buffer = io.StringIO()
     writer = csv.writer(buffer, lineterminator="\n")
     writer.writerow(["date", "open", "high", "low", "close", "volume"])
     for bar in bars:
+        if market is not None:
+            writer.writerow([
+                _session_date(bar.ts, market).isoformat(), bar.open, bar.high,
+                bar.low, bar.close, bar.volume,
+            ])
+            continue
         writer.writerow(
             [
                 datetime.fromtimestamp(bar.ts, tz=UTC).strftime("%Y-%m-%d"),
@@ -448,6 +470,7 @@ def render_prompt(
         as_of=as_of,
         as_of_local=as_of,
         timeframe_label=timeframe_label,
+        has_market_signals=_has_market_signals(snapshot),
         data_warnings=(snapshot.get("dataQuality") or {}).get("warnings") or [],
         # ★v14（U3 / §23.3.4b）：空串 ⇒ 模板里的 `{% if base_digest %}` 整段不渲染，
         # **不留占位符痕迹**（`prompt.md` 与没有 base 的版本逐字节相同）。
@@ -487,6 +510,10 @@ def write_schema_copy(path: Path) -> str:
     return assert_schema_identity(path, source)
 
 
+def _has_market_signals(snapshot: dict[str, Any]) -> bool:
+    return (snapshot.get("marketSignals") or {}).get("version") == MARKET_SIGNALS_VERSION
+
+
 def write_snapshot_files(
     bundle: SnapshotBundle,
     workspace: Path,
@@ -507,8 +534,9 @@ def write_snapshot_files(
     (workspace / "snapshot.json").write_text(
         json.dumps(bundle.snapshot, ensure_ascii=False, indent=2, default=_json_safe), encoding="utf-8"
     )
-    write_bars_csv(workspace / "bars.csv", bundle.bars)
     instrument = bundle.snapshot["instrument"]
+    market = instrument["market"] if _has_market_signals(bundle.snapshot) else None
+    write_bars_csv(workspace / "bars.csv", bundle.bars, market=market)
     write_fundamentals_md(
         workspace / "fundamentals.md",
         instrument["name"],

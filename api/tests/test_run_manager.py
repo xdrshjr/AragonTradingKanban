@@ -7,6 +7,7 @@ AC-23 (single worker + interrupted-run recovery).
 from __future__ import annotations
 
 import asyncio
+import json
 from pathlib import Path
 
 import pytest
@@ -15,8 +16,13 @@ from sqlalchemy import select
 from app.agent.runner_base import AgentEvent, AgentEventType, AgentResult
 from app.errors import RunConflict, RunNotActive, TooManyRuns
 from app.models import Instrument, Report, Run, RunEvent
+from app.security.principal import SYSTEM
 from app.services import run_manager as run_manager_module
+from app.services import snapshot as snapshot_service
+from app.services import workflow_service
+from app.services.exporter import render_html, render_markdown
 from app.services.run_manager import RunManager
+from app.services.workflow_builtin import NODE_S2, builtin_doc
 
 FAKE = Path(__file__).parent / "fixtures" / "fake_aragon.py"
 
@@ -84,11 +90,74 @@ def test_start_creates_a_queued_run_with_a_stage_event(session, instrument, mana
     assert events[0].type == "run.stage"
 
 
+def test_report_and_exports_keep_the_frozen_daily_observations(session, instrument, manager, tmp_path):
+    run = _make_run(session, instrument)
+    run.workspace_path = str(tmp_path)
+    asyncio.run(manager._pipeline(session, run, instrument, force=True))
+    assert run.report_id, run.error_message
+    report = session.get(Report, run.report_id)
+    doc = json.loads(report.doc_json)
+    frozen = json.loads((tmp_path / "snapshot.json").read_text(encoding="utf-8"))
+    facts = frozen["marketSignals"]["observations"]
+    blocks = next(s["blocks"] for s in doc["sections"] if s["id"] == "thesis")
+    assert len(doc["sections"]) == 5
+    callout, = [b for b in blocks if b.get("title") == "量价与风险"]
+    assert callout["tone"] == "insight" and callout["text"].endswith("[S2]")
+    table, = [b for b in blocks if b.get("caption", "").startswith("量价读数｜")]
+    assert [(r["current"], r["previous"]) for r in table["rows"]] == [
+        (fact["currentText"], fact["previousText"]) for fact in facts.values()
+    ]
+    for render in (render_html, render_markdown):
+        exported = render(doc, title="冻结报告", generated_at=frozen["asOf"])
+        assert all(r["current"] in exported and r["label"] in exported for r in table["rows"])
+
+
 def test_second_run_for_the_same_instrument_conflicts(session, instrument, manager) -> None:
     manager.start(session, instrument)
     with pytest.raises(RunConflict) as excinfo:
         manager.start(session, instrument)
     assert "activeRunId" in excinfo.value.detail
+
+
+def test_pinned_current_custom_and_scheduled_runs_share_frozen_signals(
+    session, instrument, manager, monkeypatch,
+):
+    bundle = asyncio.run(snapshot_service.build_snapshot(session, instrument))
+
+    async def frozen(*args, **kwargs):
+        return bundle
+
+    monkeypatch.setattr(snapshot_service, "build_snapshot", frozen)
+    historical = builtin_doc()
+    technical = next(n for n in historical.nodes if n.id == NODE_S2)
+    technical.config.update(files=["bars.csv"], prompt="仅阅读最近的价格与成交量。")
+    with monkeypatch.context() as patch:
+        patch.setattr(workflow_service, "builtin_doc", lambda: historical)
+        workflow_service.ensure_builtin(session)
+        pinned = manager.start(session, instrument)
+    workflow_service.ensure_builtin(session)
+
+    def finish(run, base=None):
+        asyncio.run(manager._pipeline(session, run, instrument, force=False, base_report_id=base))
+        assert run.status == "succeeded", run.error_message
+        workspace = Path(run.workspace_path)
+        assert "量价与风险" in (workspace / "prompt.md").read_text("utf-8")
+        doc = session.get(Report, run.report_id).doc
+        tables = [b for b in doc["sections"][0]["blocks"] if b.get("caption", "").startswith("量价读数｜")]
+        assert len(tables) == 1 and len(tables[0]["rows"]) == 6
+        return run.report_id
+
+    report_id = finish(pinned)
+    current = manager.start(session, instrument)
+    assert current.workflow_version_id != pinned.workflow_version_id
+    assert finish(current) == report_id
+    clone = workflow_service.create(session, SYSTEM, "量价研究副本", "", "builtin")
+    workflow_service.publish(session, SYSTEM, clone.meta.id, 1, "测试发布", True)
+    scheduled = manager.start(session, instrument, reason="scheduled")
+    assert scheduled.workflow_version_id not in (pinned.workflow_version_id, current.workflow_version_id)
+    assert finish(scheduled) == report_id
+    incremental = manager.start(session, instrument, base_report_id=report_id)
+    finish(incremental, base=report_id)
 
 
 def test_conflict_includes_the_active_run_id(session, instrument, manager) -> None:

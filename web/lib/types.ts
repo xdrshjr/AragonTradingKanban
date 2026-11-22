@@ -114,7 +114,16 @@ export interface BarStats {
   amplitudePct: number | null;
 }
 
+export type MarketSignalKey = 'downside20' | 'psy12' | 'drawdown60'
+  | 'cmf20' | 'relativeVolume20' | 'efficiency10';
+
+export interface MarketSignals {
+  version: 'market-signals/v1';
+  series: Record<MarketSignalKey, (number | null)[]>;
+}
+
 export interface ChartDetails {
+  marketSignals?: MarketSignals | null;
   version: 'chart/v1';
   stats: BarStats[];
   calculationBarsCount: number;

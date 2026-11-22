@@ -6,6 +6,7 @@ import {
 } from '@/lib/chartPreferences';
 
 import { Button } from '../ui/Button';
+import { MARKET_SIGNALS, MARKET_SIGNAL_KEYS } from '@/lib/marketSignals';
 import { Dialog, DialogContent } from '../ui/Dialog';
 
 export interface ChartSettingsProps {
@@ -14,6 +15,8 @@ export interface ChartSettingsProps {
   preferences: ChartPreferences;
   onChange: (next: ChartPreferences) => void;
   canUseLog?: boolean;
+  hasMarketSignals?: boolean;
+  effectiveOscillator?: ChartPreferences['oscillator'];
   onInvalidLog?: () => void;
 }
 
@@ -55,7 +58,10 @@ function MainSettings({ preferences, onChange }: ChartSettingsProps) {
   );
 }
 
-function OscillatorSettings({ preferences, onChange }: ChartSettingsProps) {
+function OscillatorSettings({
+  preferences, onChange, hasMarketSignals, effectiveOscillator,
+}: ChartSettingsProps) {
+  const selected = effectiveOscillator ?? preferences.oscillator;
   return (
     <fieldset className="chart-settings-group">
       <legend>振荡副图（单选）</legend>
@@ -64,12 +70,30 @@ function OscillatorSettings({ preferences, onChange }: ChartSettingsProps) {
           <input
             type="radio"
             name="chart-oscillator"
-            checked={preferences.oscillator === key}
+            checked={selected === key}
+            onClick={selected === key && preferences.oscillator !== key
+              ? () => onChange({ ...preferences, oscillator: key }) : undefined}
             onChange={() => onChange({ ...preferences, oscillator: key })}
           />
           <span><strong>{title}</strong><small>{description}</small></span>
         </label>
       ))}
+      {(['风险与情绪', '量价与趋势'] as const).map(group => (
+        <div key={group}>
+          <h3 className="mt-3 text-xs font-semibold">{group}</h3>
+          {MARKET_SIGNAL_KEYS.filter(key => MARKET_SIGNALS[key].group === group)
+            .map(key => (
+              <label className="chart-settings-option" key={key}>
+                <input type="radio" name="chart-oscillator"
+                  disabled={!hasMarketSignals} checked={selected === key}
+                  onChange={() => onChange({ ...preferences, oscillator: key })} />
+                <span><strong>{MARKET_SIGNALS[key].label}</strong>
+                  <small>{MARKET_SIGNALS[key].description}</small></span>
+              </label>
+            ))}
+        </div>
+      ))}
+      {!hasMarketSignals && <small>当前行情服务未提供扩展指标</small>}
     </fieldset>
   );
 }

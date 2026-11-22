@@ -10,6 +10,7 @@ import type {
   ChartDataset, ChartSelection, ChartTool, Measurement,
 } from '@/lib/chartDataset';
 import type { ChartPreferences } from '@/lib/chartPreferences';
+import { isMarketSignal, MARKET_SIGNALS } from '@/lib/marketSignals';
 import { formatVolume } from '@/lib/chartFormat';
 import { useUiStore } from '@/lib/store';
 import type { Bar, Indicators } from '@/lib/types';
@@ -19,7 +20,7 @@ import {
 import { ChartInteraction } from './ChartInteraction';
 import { ChartPane } from './ChartPane';
 import {
-  formatIndicatorValue, getIndicatorLabel, getVisibleIndicatorKeys,
+  formatIndicatorValue, getIndicatorLabel, getVisibleIndicatorKeys, type ReadoutIndicatorKey,
 } from './ChartReadout';
 
 export interface CandleChartHandle {
@@ -128,11 +129,13 @@ function ChartPanes({ props, native }: {
 }) {
   const index = props.selection.index ?? props.dataset.bars.length - 1;
   const keys = getVisibleIndicatorKeys(props.preferences);
-  const legend = (names: string[]) => names.map((name) => {
-    const key = name as keyof ChartDataset['indicators'];
-    return <span key={name} title={getIndicatorLabel(key)}>
-      {getIndicatorLabel(key)} {formatIndicatorValue(props.dataset, key, index)}
-      {props.dataset.indicators[key]?.[index] == null
+  const oscillator = props.preferences.oscillator;
+  const label = isMarketSignal(oscillator) ? MARKET_SIGNALS[oscillator].label : '技术指标';
+  const legend = (names: ReadoutIndicatorKey[]) => names.map((key) => {
+    return <span key={key} title={getIndicatorLabel(key)}>
+      {getIndicatorLabel(key)} <span className="whitespace-nowrap">
+        {formatIndicatorValue(props.dataset, key, index)}</span>
+      {!isMarketSignal(key) && props.dataset.indicators[key]?.[index] == null
         ? props.dataset.stats[index]?.leadingPartial
           ? '（计算边界周期不完整）' : '（历史不足）' : ''}
     </span>;
@@ -151,8 +154,21 @@ function ChartPanes({ props, native }: {
           </ChartPane>
         </div>
         <div hidden={props.preferences.oscillator === 'none'}>
-          <ChartPane name="oscillator" label="技术指标" ref={native.oscillator}>
-            {legend(keys.filter(key => /^(macd|rsi|kdj|atr)/.test(key)))}
+          <ChartPane name="oscillator" label={label} ref={native.oscillator}>
+            <span tabIndex={isMarketSignal(oscillator) ? 0 : undefined}
+              aria-label={`${label}副图`} onKeyDown={event => {
+                const last = props.dataset.bars.length - 1;
+                const positions: Record<string, number> = {
+                  ArrowLeft: Math.max(0, index - 1), ArrowRight: Math.min(last, index + 1),
+                  Home: 0, End: last,
+                };
+                const next = positions[event.key];
+                if (next === undefined || event.altKey || event.ctrlKey || event.metaKey) return;
+                event.preventDefault();
+                native.controller?.setSelection(next, 'keyboard');
+              }}>
+              {legend(keys.filter(key => isMarketSignal(key) || /^(macd|rsi|kdj|atr)/.test(key)))}
+            </span>
           </ChartPane>
         </div>
       </div>

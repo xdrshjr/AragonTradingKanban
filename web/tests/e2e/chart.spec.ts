@@ -2,6 +2,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { cpus, platform, arch } from 'node:os';
 import { resolve } from 'node:path';
 import { expect, test, type Page } from '@playwright/test';
+import { MARKET_SIGNALS, MARKET_SIGNAL_KEYS } from '../../lib/marketSignals';
 
 import {
   SKIP_REASON, browserAvailable, failIfBrowserRequired,
@@ -13,8 +14,8 @@ test.skip(!browserAvailable, SKIP_REASON);
 const SYMBOL = '/CN:600519.SH';
 const API = 'http://127.0.0.1:8010/api/v1';
 const BAR_ROUTE = '**/api/v1/instruments/*/bars?*';
-const ACCEPTANCE = resolve(process.cwd(),
-  '../docs/plans/professional-kline-workbench');
+const ACCEPTANCE = resolve(process.cwd(), process.env.CHART_EVIDENCE_DIR
+  ?? '../docs/plans/professional-kline-workbench');
 const SHOTS = resolve(ACCEPTANCE, 'screenshots');
 test.beforeAll(async () => { await mkdir(SHOTS, { recursive: true }); });
 
@@ -246,6 +247,62 @@ test('真实canvas、副图、指标设置、键盘及跨窗竖线对齐', async
   await expect(page.locator('.chart-pane-oscillator')).toContainText('K ');
   await expect(page.locator('.chart-pane-main')).toContainText('EMA26');
   await page.screenshot({ path: resolve(SHOTS, 'chart-desktop.png') });
+  expect(errors).toEqual([]);
+});
+
+test('六项副图共享请求和选中日期，断点、展开和窄屏可回看', async ({ page }, testInfo) => {
+  let requests = 0;
+  const errors: string[] = [];
+  page.on('pageerror', error => errors.push(error.message));
+  await page.route(BAR_ROUTE, async route => {
+    requests++;
+    const response = await route.fetch();
+    const body = await response.json();
+    const series = Object.fromEntries(MARKET_SIGNAL_KEYS.map((key, field) => [
+      key, body.bars.map((_: unknown, index: number) =>
+        index % 7 === 0 ? null : [1.25, 50, -8, .25, 3, .75][field]),
+    ]));
+    body.chart.marketSignals = { version: 'market-signals/v1', series };
+    await route.fulfill({ response, json: body });
+  });
+  await openChart(page);
+  await page.locator('button[title="在 K 线中定位 2026-02-10"]').first().click();
+  const selected = panel(page).locator('.chart-readout-heading .num');
+  await expect(selected).toHaveText('2026-02-10');
+  const date = await selected.textContent();
+  const trigger = panel(page).getByRole('button', { name: '指标', exact: true });
+  await trigger.click();
+  const dialog = page.getByRole('dialog', { name: '图表指标设置' });
+  const first = dialog.getByRole('radio', { name: /下行压力/ });
+  await first.check();
+  for (const key of MARKET_SIGNAL_KEYS.slice(1)) {
+    await page.keyboard.press('ArrowDown');
+    await expect(dialog.getByRole('radio', { name: MARKET_SIGNALS[key].label,
+      exact: false })).toBeChecked();
+  }
+  await page.keyboard.press('Escape');
+  await expect(trigger).toBeFocused();
+  await expect(selected).toHaveText(date!);
+  const pane = page.getByRole('region', { name: '趋势效率', exact: true });
+  await expect(pane).toBeVisible();
+  await more(page);
+  await panel(page).getByRole('button', { name: '扩展', exact: true }).click();
+  await expect(pane).toBeVisible();
+  await expect(selected).toHaveText(date!);
+  await pane.scrollIntoViewIfNeeded();
+  const canvas = pane.locator('.chart-pane-canvas');
+  await canvas.hover({ position: { x: 120, y: 50 } });
+  await expect(panel(page).getByText('历史检视', { exact: true })).toBeVisible();
+  await expect(page.locator('.chart-shared-crosshair:visible')).toHaveCount(3);
+  await page.screenshot({ path: testInfo.outputPath('量价读数-桌面.png') });
+  await panel(page).getByRole('button', { name: '收起扩展' }).click();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await expect(panel(page).getByRole('button', { name: '收起 K 线', exact: true })).toBeVisible();
+  await expect(pane).toBeVisible();
+  await pane.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: testInfo.outputPath('量价读数-窄屏.png') });
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+  expect(requests).toBe(1);
   expect(errors).toEqual([]);
 });
 

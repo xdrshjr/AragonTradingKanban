@@ -6,6 +6,7 @@ import {
   findDateIndex, type ChartDataset, type ChartSelection,
 } from '@/lib/chartDataset';
 import type { ChartPreferences } from '@/lib/chartPreferences';
+import { indicatorValue } from '@/lib/marketSignals';
 import {
   formatAmount, formatPercent, formatPrice, formatSigned,
   formatVolume,
@@ -88,7 +89,7 @@ function TableRow({
       ))}
       {indicatorKeys.map((key) => (
         <td key={key} className="num"
-          title={dataset.indicators[key][index]?.toString()}>
+          title={indicatorValue(dataset, key, index)?.toString()}>
           {formatIndicatorValue(dataset, key, index)}
         </td>
       ))}
@@ -108,7 +109,7 @@ export function ChartDataTable({
   useEffect(() => setEnd(count), [dataset, count]);
   useEffect(() => {
     const index = selection.index;
-    if (index === null || selection.origin !== 'keyboard') return;
+    if (index === null) return;
     setEnd((current) => index < current - PAGE_SIZE || index >= current
       ? Math.min(count, index + PAGE_SIZE) : current);
   }, [dataset, selection.index, selection.origin, count]);

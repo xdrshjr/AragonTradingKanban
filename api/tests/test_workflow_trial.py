@@ -83,6 +83,11 @@ def test_a_draft_trial_runs_to_the_end_without_touching_reports(admin, maker) ->
         assert run.status == "succeeded" and run.finished_at and run.report_id is None
         assert run.workflow_trial_id == trial_id and run.workflow_trace_json
         assert trial.status == "succeeded" and trial.result_doc_json and trial.source_kind == "draft"
+        doc = json.loads(trial.result_doc_json)
+        thesis = next(s for s in doc["sections"] if s["id"] == "thesis")
+        assert sum(b.get("title") == "量价与风险" for b in thesis["blocks"]) == 1
+        table, = [b for b in thesis["blocks"] if b.get("caption", "").startswith("量价读数｜")]
+        assert len(table["rows"]) == 6 and "[S2]" in table["caption"]
         events = db.execute(select(RunEvent).where(RunEvent.run_id == run_id)).scalars().all()
         done = [e for e in events if e.type == "run.done"]
         assert len(done) == 1 and not [e for e in events if e.type == "run.error"]

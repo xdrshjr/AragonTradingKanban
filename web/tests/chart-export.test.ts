@@ -13,6 +13,8 @@ import {
 } from '@/lib/chartFormat';
 import type { BarsResponse } from '@/lib/types';
 import { INDICATOR_KEYS } from '@/lib/chartDataset';
+import { MARKET_SIGNAL_KEYS } from '@/lib/marketSignals';
+import type { MarketSignals } from '@/lib/types';
 
 function chartResponse(): BarsResponse {
   const bars = [100, 105, 103].map((close, index) => ({
@@ -54,6 +56,17 @@ function chartResponse(): BarsResponse {
 
 
 describe('图表CSV及数值精度', () => {
+  it('按目录在旧列末端追加原始精度、空值及版本', () => {
+    const response = chartResponse();
+    const old = encodeChartCsv(buildChartDataset(response, 1)).split('\r\n');
+    const series = Object.fromEntries(MARKET_SIGNAL_KEYS.map(key =>
+      [key, [null, .123456789, 0]])) as MarketSignals['series'];
+    response.chart!.marketSignals = { version: 'market-signals/v1', series };
+    const rows = encodeChartCsv(buildChartDataset(response, 2)).split('\r\n');
+    expect(rows[0]).toBe([old[0], ...MARKET_SIGNAL_KEYS, 'marketSignalsVersion'].join(','));
+    expect(rows[1]).toBe(old[1] + ',,,,,,,market-signals/v1');
+    expect(rows[2]).toBe(old[2] + ',0.123456789'.repeat(6) + ',market-signals/v1');
+  });
   it('导出全指标、元数据、原精度、空值及注入转义', () => {
     const response = chartResponse();
     response.instrument.symbol = '=HYPERLINK("bad")';
@@ -84,6 +97,8 @@ describe('PNG像素与失败出口', () => {
     const context = {
       scale: vi.fn(), fillRect: vi.fn(), fillText: vi.fn(),
       drawImage: vi.fn(), font: '', fillStyle: '',
+      save: vi.fn(), restore: vi.fn(), setLineDash: vi.fn(),
+      beginPath: vi.fn(), moveTo: vi.fn(), lineTo: vi.fn(), stroke: vi.fn(),
     };
     const getter = vi.spyOn(HTMLCanvasElement.prototype, 'getContext')
       .mockReturnValue(context as unknown as CanvasRenderingContext2D);
@@ -92,13 +107,15 @@ describe('PNG像素与失败出口', () => {
     source.height = 600;
     const result = composeChartPng({
       title: 'TEST', subtitle: '日线', source: 'synthetic',
-      panes: [{ canvas: source, width: 600, height: 300, label: '价格' }],
+      panes: [{ canvas: source, width: 600, height: 300, label: '价格', guideX: 120 }],
       pixelRatio: 3,
     });
     expect(result.width).toBe(1200);
     expect(result.height).toBeGreaterThan(600);
     expect(context.scale).toHaveBeenCalledWith(2, 2);
     expect(context.drawImage.mock.calls[0]!.slice(-2)).toEqual([600, 300]);
+    expect(context.moveTo).toHaveBeenCalledWith(120, 88);
+    expect(context.lineTo).toHaveBeenCalledWith(120, 388);
     getter.mockRestore();
   });
 

@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { MARKET_SIGNAL_KEYS } from '@/lib/marketSignals';
 
 import {
   DEFAULT_CHART_PREFERENCES,
@@ -9,6 +10,16 @@ import {
 beforeEach(() => localStorage.clear());
 
 describe('图表偏好迁移', () => {
+  it('六个新副图可逐项恢复，未知值回落 MACD', () => {
+    for (const oscillator of MARKET_SIGNAL_KEYS) {
+      saveChartPreferences({ ...DEFAULT_CHART_PREFERENCES, oscillator });
+      expect(loadChartPreferences().oscillator).toBe(oscillator);
+    }
+    localStorage.setItem('aragon.chart.v2', '{"version":2,"oscillator":"unlisted"}');
+    expect(loadChartPreferences().oscillator).toBe('macd');
+    localStorage.setItem('aragon.chart.v2', '{"version":2,"oscillator":["cmf20"]}');
+    expect(loadChartPreferences().oscillator).toBe('macd');
+  });
   it('默认开启MA5/20/60、成交量和MACD', () => {
     expect(loadChartPreferences()).toEqual(DEFAULT_CHART_PREFERENCES);
     expect(DEFAULT_CHART_PREFERENCES.main.ma60).toBe(true);

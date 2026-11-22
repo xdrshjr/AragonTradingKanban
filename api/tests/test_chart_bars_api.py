@@ -93,6 +93,11 @@ def test_chart_profile_returns_complete_contract(client, stub, instrument) -> No
     payload = response.json()
     assert payload.get("chart") is not None
     assert payload["chart"]["version"] == "chart/v1"
+    extension = payload["chart"]["marketSignals"]
+    assert extension["version"] == "market-signals/v1"
+    assert len(extension["series"]) == 6
+    assert all(len(v) == len(payload["bars"]) for v in extension["series"].values())
+    assert len(stub.calls) == 1
     assert len(payload["indicators"]) == 19
     assert all(len(v) == len(payload["bars"])
                for v in payload["indicators"].values())
@@ -136,9 +141,13 @@ def test_prewarm_and_previous_close_are_independent_of_range(
     by_ts = {bar.ts: i for i, bar in enumerate(year.bars)}
     assert month.chart.stats[0].previousClose is not None
     assert month.chart.warmupBarsCount > 300
+    month_signals = month.chart.marketSignals.series.model_dump()
+    year_signals = year.chart.marketSignals.series.model_dump()
     for index, bar in enumerate(month.bars):
         other = by_ts[bar.ts]
         assert month.chart.stats[index] == year.chart.stats[other]
+        assert all(values[index] == year_signals[key][other]
+                   for key, values in month_signals.items())
         for name, values in month.indicators.model_dump().items():
             assert values[index] == year.indicators.model_dump()[name][other]
     assert all(call[1]["timeframe"] == "1d" for call in stub.calls)
@@ -197,6 +206,7 @@ def test_calculation_boundary_bucket_remains_visible_but_excluded(
     assert result.chart.stats[1].previousClose is None
     assert all(values[0] is None
                for values in result.indicators.model_dump().values())
+    assert all(values[0] is None for values in result.chart.marketSignals.series.model_dump().values())
     assert result.chart.calculationBarsCount == 1
 
 
@@ -206,6 +216,7 @@ def test_empty_display_slice_has_complete_contract(
     stub.rows = [candle("2025-01-02")]
     result = load(session, instrument, monkeypatch, range="1m")
     assert result.bars == [] and result.chart.stats == []
+    assert all(values == [] for values in result.chart.marketSignals.series.model_dump().values())
     assert result.meta.fromTs is None and result.meta.toTs is None
     assert result.chart.warmupBarsCount == result.chart.calculationBarsCount == 1
     assert all(values == [] for values in result.indicators.model_dump().values())
@@ -287,12 +298,16 @@ def test_commit_failure_restores_database_and_original_refill_stamp(
     seed(session, instrument, [old])
     key = (instrument.id, "1d", "qfq")
     stamp = cache._FETCHED_AT[key]
+    other_key = ("HK:00001.HK", "1d", "qfq")
+    monkeypatch.setitem(cache._FETCHED_AT, other_key, 123.0)
+    monkeypatch.setattr(cache, "_FETCHED_AT_MAX", 1)
     def fail_commit():
         raise RuntimeError("commit failed")
     monkeypatch.setattr(session, "commit", fail_commit)
     with pytest.raises(RuntimeError, match="commit failed"):
         load(session, instrument, monkeypatch, force=True)
     assert cache._FETCHED_AT[key] == stamp
+    assert cache._FETCHED_AT[other_key] == 123.0
     assert [(r.ts, r.close) for r in stored(session, instrument)] == [(old.ts, old.close)]
 
 
@@ -489,3 +504,89 @@ def test_registry_presort_failure_is_an_invalid_response_not_cache_fallback(
         load(session, instrument, monkeypatch, force=True)
     assert caught.value.detail["reason"] == "invalid_chart_series"
     assert [r.ts for r in stored(session, instrument)] == [old.ts]
+
+
+@pytest.mark.parametrize("timeframe", ["1w", "1m"])
+def test_market_signals_use_aggregated_periods_and_completed_points_are_stable(
+    session, instrument, monkeypatch, stub, timeframe,
+):
+    start = NOW - timedelta(days=900)
+    rows = []
+    for i in range(900):
+        moment = start + timedelta(days=i)
+        if moment.weekday() >= 5:
+            continue
+        close = 100 + i / 100
+        rows.append(BarRow(int(moment.timestamp()), close, close, close - 1, close, 10))
+    stub.rows = rows[:-1]
+    before = load(session, instrument, monkeypatch, timeframe=timeframe, range="3y")
+    stub.rows = rows
+    after = load(session, instrument, monkeypatch, timeframe=timeframe, range="3y")
+    signals = after.chart.marketSignals.series
+    assert signals.psy12[-1] == 100
+    assert signals.cmf20[-1] == 1
+    assert signals.efficiency10[-1] == 1
+    previous = [bar.v for bar in after.bars[-21:-1]]
+    assert signals.relativeVolume20[-1] == pytest.approx(after.bars[-1].v * 20 / sum(previous))
+    for key, values in before.chart.marketSignals.series.model_dump().items():
+        assert getattr(signals, key)[:len(values) - 1] == values[:-1]
+    assert len(stub.calls) == 2
+
+
+@pytest.fixture()
+def report_snapshot(session, instrument, monkeypatch, stub):
+    from app.services import snapshot as snapshot_service
+
+    class FrozenDateTime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return NOW.astimezone(tz)
+
+    monkeypatch.setattr(snapshot_service, "datetime", FrozenDateTime)
+
+    async def quote(symbol):
+        return ChainResult(QuoteRow(last=9999, source="synthetic"), "synthetic", [])
+
+    async def fundamentals(symbol, count):
+        return ChainResult([], "synthetic", [])
+
+    monkeypatch.setattr(stub, "quote", quote, raising=False)
+    monkeypatch.setattr(stub, "fundamentals", fundamentals, raising=False)
+    return lambda: asyncio.run(snapshot_service.build_snapshot(session, instrument, force=True))
+
+
+def test_chart_and_report_freeze_identical_daily_observations(
+    session, instrument, monkeypatch, stub, report_snapshot,
+):
+    end = NOW - timedelta(days=1)
+    stub.source = "yfinance"
+    stub.rows = []
+    for index in range(81):
+        ts = int((end - timedelta(days=80 - index)).timestamp())
+        close = 79 + (index % 13) / 8
+        stub.rows.append(BarRow(ts, close, close + 2, close - 1, close, 100 + index))
+    daily = load(session, instrument, monkeypatch)
+    snapshot = report_snapshot().snapshot
+    frozen = snapshot["marketSignals"]
+    assert len(stub.calls) == 2
+    assert frozen["source"] == daily.meta.source == "yfinance"
+    assert frozen["effectiveAdjust"] == daily.chart.effectiveAdjust == "auto"
+    assert frozen["sessionDate"] == daily.chart.stats[-1].periodEnd
+    assert frozen["previousSessionDate"] == daily.chart.stats[-2].periodEnd
+    for key, series in daily.chart.marketSignals.series.model_dump().items():
+        obs = frozen["observations"][key]
+        assert (obs["previous"], obs["current"]) == tuple(series[-2:])
+
+
+def test_report_source_change_retains_bars_outside_three_year_window(
+    session, instrument, stub, report_snapshot,
+):
+    old = candle("2021-01-15")
+    inside = candle("2026-11-16")
+    seed(session, instrument, [old, inside], source="akshare")
+    stub.source = "synthetic"
+    stub.rows = [candle("2026-11-19", 110)]
+    assert report_snapshot().bars == stub.rows
+    assert [(r.ts, r.source) for r in stored(session, instrument)] == [
+        (old.ts, "akshare"), (stub.rows[0].ts, cache.SYNTHETIC_TAG),
+    ]

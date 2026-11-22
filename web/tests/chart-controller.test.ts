@@ -1,8 +1,14 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { createController } from '@/components/chart/ChartController';
+import { MarketSignalSeries } from '@/components/chart/MarketSignalSeries';
+import type {
+  Coordinate, CustomSeriesOptions, ICustomSeriesPaneRenderer, UTCTimestamp,
+} from 'lightweight-charts';
 import { DEFAULT_CHART_PREFERENCES } from '@/lib/chartPreferences';
 import type { ChartDataset } from '@/lib/chartDataset';
+import { MARKET_SIGNAL_KEYS, MARKET_SIGNALS } from '@/lib/marketSignals';
+import type { MarketSignals } from '@/lib/types';
 
 const charts: ReturnType<typeof fakeChart>[] = [];
 function fakeChart() {
@@ -12,13 +18,16 @@ function fakeChart() {
   const add = () => {
     const line = {
       setData: vi.fn(), applyOptions: vi.fn(),
-      createPriceLine: vi.fn(), removePriceLine: vi.fn(),
+      createPriceLine: vi.fn((_options: { price: number }) => undefined), removePriceLine: vi.fn(),
     };
     series.push(line);
     return line;
   };
   return {
     series, remove: vi.fn(), applyOptions: vi.fn(),
+    addCustomSeries: vi.fn((_view: unknown, _options: {
+      autoscaleInfoProvider(): { priceRange: { minValue: number; maxValue: number } };
+    }) => add()),
     addLineSeries: add, addCandlestickSeries: add,
     addHistogramSeries: add, removeSeries: vi.fn(),
     subscribeCrosshairMove: vi.fn(), unsubscribeCrosshairMove: vi.fn(),
@@ -42,6 +51,7 @@ function fakeChart() {
 }
 
 vi.mock('lightweight-charts', () => ({
+  customSeriesDefaultOptions: {},
   createChart: () => {
     const chart = fakeChart(); charts.push(chart); return chart;
   },
@@ -67,6 +77,71 @@ function dataset(): ChartDataset {
 }
 
 describe('同步图表控制器', () => {
+  it('只连接逻辑时间连续的点，孤点独立绘制', () => {
+    const ctx = { beginPath: vi.fn(), stroke: vi.fn(), fillRect: vi.fn(),
+      moveTo: vi.fn(), lineTo: vi.fn() };
+    const renderer = new MarketSignalSeries();
+    renderer.update({
+      bars: [0, 1, 3, 5, 6].map(time => ({ time, x: time * 10,
+        originalData: { time: time as UTCTimestamp, value: .5 },
+        barColor: '#38bdf8' })),
+      barSpacing: 10, visibleRange: { from: 0, to: 5 },
+    }, { color: '#38bdf8' } as CustomSeriesOptions);
+    type Draw = Parameters<ICustomSeriesPaneRenderer['draw']>;
+    const target = { useMediaCoordinateSpace: (draw: (scope: unknown) => void) =>
+      draw({ context: ctx }) } as unknown as Draw[0];
+    const toY = () => 10 as Coordinate;
+    renderer.draw(target, toY);
+    expect(ctx.moveTo.mock.calls).toEqual([[0, 10], [30, 10], [50, 10]]);
+    expect(ctx.lineTo.mock.calls).toEqual([[10, 10], [60, 10]]);
+    expect(ctx.fillRect.mock.calls).toEqual([[28.75, 8.75, 2.5, 2.5]]);
+    renderer.destroy();
+    renderer.draw(target, toY);
+    expect(ctx.stroke).toHaveBeenCalledTimes(1);
+  });
+  it('六个副图按可见域缩放，保留孤点与空点，切换释放旧线', () => {
+    charts.length = 0;
+    const containers = { main: document.createElement('div'),
+      volume: document.createElement('div'), oscillator: document.createElement('div') };
+    for (const host of Object.values(containers)) {
+      Object.defineProperty(host, 'clientWidth', { value: 420 });
+    }
+    const controller = createController({
+      containers,
+      initialSettings: DEFAULT_CHART_PREFERENCES, onSelection: vi.fn(),
+    });
+    const data = dataset();
+    const values = [2, 55, -8, -.4, 3, .7];
+    data.chart.marketSignals = { version: 'market-signals/v1', series:
+      Object.fromEntries(MARKET_SIGNAL_KEYS.map((key, i) =>
+        [key, [values[i], null, values[i]]])) as MarketSignals['series'] };
+    controller.setDataset(data);
+    const plot = charts[2]!;
+    const limits = [[0, 2], [0, 100], [-8, 0], [-1, 1], [0, 3], [0, 1]];
+    MARKET_SIGNAL_KEYS.forEach((oscillator, i) => {
+      controller.applySettings({ ...DEFAULT_CHART_PREFERENCES, oscillator });
+      const line = plot.addCustomSeries.mock.results[i]!.value!;
+      const options = plot.addCustomSeries.mock.calls[i]![1];
+      expect(Object.values(options.autoscaleInfoProvider().priceRange)).toEqual(limits[i]);
+      expect(line.setData.mock.lastCall![0][1]).toEqual({ time: data.bars[1]!.ts });
+      expect(line.createPriceLine.mock.calls.map(([p]: [{ price: number }]) => p.price))
+        .toEqual(MARKET_SIGNALS[oscillator].reference === undefined
+          ? [] : [MARKET_SIGNALS[oscillator].reference]);
+      controller.setSelection(1, 'keyboard');
+      expect(controller.snapshotRuntime().selection.index).toBe(1);
+      const panes = controller.capturePanes();
+      expect(panes.map(pane => pane.guideX)).toEqual([20, 20, 20]);
+      expect(panes.at(-1)?.label).toContain('2023-11-15 · —');
+    });
+    expect(plot.removeSeries).toHaveBeenCalledTimes(8);
+    controller.applySettings({ ...DEFAULT_CHART_PREFERENCES, oscillator: 'psy12', volume: false });
+    controller.applySettings({ ...DEFAULT_CHART_PREFERENCES, oscillator: 'psy12', volume: true });
+    expect(controller.capturePanes().map(pane => pane.label)).toEqual([
+      '价格', 'VOL · MAVOL5 · MAVOL10', expect.stringContaining('上涨占比'),
+    ]);
+    controller.destroy();
+    expect(plot.remove).toHaveBeenCalledTimes(1);
+  });
   it('空指标保留全部时间点，开关pane不重建主图，销毁幂等', () => {
     charts.length = 0;
     const containers = {

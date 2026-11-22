@@ -1,3 +1,6 @@
+import { isMarketSignal } from './marketSignals';
+import type { MarketSignalKey } from './types';
+
 /** Browser display preferences. URL state and temporary tools stay outside. */
 export interface ChartPreferences {
   version: 2;
@@ -10,7 +13,7 @@ export interface ChartPreferences {
     boll: boolean;
   };
   volume: boolean;
-  oscillator: 'macd' | 'rsi' | 'kdj' | 'atr' | 'none';
+  oscillator: 'macd' | 'rsi' | 'kdj' | 'atr' | 'none' | MarketSignalKey;
   style: 'candlestick' | 'line';
   scale: 'linear' | 'log';
 }
@@ -56,9 +59,12 @@ function parsePreferences(stored: Record<string, unknown>): ChartPreferences {
     if (typeof main?.[key] === 'boolean') result.main[key] = main[key];
   }
   if (typeof stored.volume === 'boolean') result.volume = stored.volume;
-  if (['macd', 'rsi', 'kdj', 'atr', 'none'].includes(
-    String(stored.oscillator),
-  )) result.oscillator = stored.oscillator as ChartPreferences['oscillator'];
+  const oscillator = stored.oscillator;
+  if (typeof oscillator === 'string'
+    && (['macd', 'rsi', 'kdj', 'atr', 'none'].includes(oscillator)
+      || isMarketSignal(oscillator))) {
+    result.oscillator = oscillator as ChartPreferences['oscillator'];
+  }
   if (['candlestick', 'line'].includes(String(stored.style))) {
     result.style = stored.style as ChartPreferences['style'];
   }

@@ -1,3 +1,4 @@
+import { MARKET_SIGNALS, MARKET_SIGNAL_KEYS } from './marketSignals';
 import type {
   Bar, BarStats, BarsMeta, BarsResponse, ChartDetails,
   ChartView, Indicators, Instrument,
@@ -165,6 +166,26 @@ function validateChartMetadata(chart: ChartDetails): void {
     && chart.warmupBarsCount >= 0, '预热计数无效');
 }
 
+function validateMarketSignals(chart: ChartDetails, count: number): void {
+  const signals = chart.marketSignals;
+  if (signals == null) return;
+  requireCondition(signals.version === 'market-signals/v1'
+    && signals.series && typeof signals.series === 'object'
+    && Object.keys(signals.series).length === MARKET_SIGNAL_KEYS.length,
+  '量价指标版本或字段无效');
+  for (const key of MARKET_SIGNAL_KEYS) {
+    const values = signals.series[key];
+    const [min, max] = MARKET_SIGNALS[key].limits;
+    requireCondition(Array.isArray(values) && values.length === count,
+      `量价指标 ${key} 长度不一致`);
+    requireCondition(values.every(value => value === null
+      || (isFiniteNumber(value) && value >= min - 1e-12 && value <= max + 1e-12)),
+    `量价指标 ${key} 数值无效`);
+    requireCondition(!chart.stats[0]?.leadingPartial || values[0] === null,
+      '首个不完整周期不能参与量价指标计算');
+  }
+}
+
 function validateStats(response: BarsResponse, chart: ChartDetails): void {
   const { stats } = chart;
   requireCondition(Array.isArray(stats)
@@ -217,6 +238,7 @@ export function validateChartResponse(
   validateChartMetadata(response.chart);
   validateIndicators(response);
   validateStats(response, response.chart);
+  validateMarketSignals(response.chart, response.bars.length);
   return response;
 }
 

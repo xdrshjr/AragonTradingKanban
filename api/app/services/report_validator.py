@@ -27,6 +27,7 @@ import jsonschema
 from ..config import get_settings
 from ..logging import get_logger
 from ..schemas.report import BLOCK_TYPES, SECTION_IDS, ReportDoc
+from .market_signals import VERSION as MARKET_SIGNALS_VERSION
 from .numeric_claims import (
     GroundingReport,
     canonical_number,
@@ -34,6 +35,7 @@ from .numeric_claims import (
     numbers_in_text,
     snapshot_number_corpus,
 )
+from .report_market_signals import assemble_market_signals, bind_market_source, model_evidence_document
 
 logger = get_logger("report_validator")
 
@@ -264,14 +266,28 @@ def compute_grounding(doc: dict[str, Any], snapshot: dict[str, Any]) -> tuple[fl
     return report.ratio, report.fact_missing
 
 
+def _model_grounding_repair(doc: dict[str, Any], snapshot: dict[str, Any]) -> str | None:
+    try:
+        ratio = grounding_report(doc, snapshot).ratio
+    except (TypeError, AttributeError):
+        # 插入事实表后的二次裁切可能刚好移除一个结构损坏的尾块。
+        # 最终文档已过两层校验，仍须记录模型原文无法评分的原因。
+        return "模型正文含有格式错误的数值证据，无法完成数字溯源"
+    if ratio < GROUNDED_THRESHOLD:
+        return "模型正文数字溯源比例低于门限"
+    return None
+
+
 def prune_unknown_blocks(doc: dict[str, Any]) -> int:
     """Drop blocks whose `type` is not one of the twelve known kinds."""
     pruned = 0
     for section in doc.get("sections") or []:
         blocks = section.get("blocks") or []
+        if not isinstance(blocks, list):
+            continue  # 交给 Schema 返回可定位的结构错误。
         kept = []
         for block in blocks:
-            if isinstance(block, dict) and block.get("type") in BLOCK_TYPES:
+            if isinstance(block, dict) and isinstance(block.get("type"), str) and block["type"] in BLOCK_TYPES:
                 kept.append(block)
             else:
                 pruned += 1
@@ -284,7 +300,8 @@ def ensure_sections(doc: dict[str, Any]) -> list[str]:
     sections = doc.get("sections")
     if not isinstance(sections, list):
         sections = []
-    by_id = {section.get("id"): section for section in sections if isinstance(section, dict)}
+    by_id = {section["id"]: section for section in sections
+             if isinstance(section, dict) and isinstance(section.get("id"), str)}
     ordered: list[dict[str, Any]] = []
     missing: list[str] = []
     for section_id in SECTION_IDS:
@@ -550,6 +567,7 @@ def normalize_doc(
     snapshot: dict[str, Any],
     *,
     provisional: bool = False,
+    defer_sources: bool = False,
 ) -> tuple[dict[str, Any], list[str], int, list[str]]:
     """Repair pass. Returns the (possibly mutated) doc plus what was changed.
 
@@ -588,7 +606,7 @@ def normalize_doc(
     if not isinstance(doc.get("sources"), list):
         doc["sources"] = []
     if not doc["sources"]:
-        doc["sources"] = snapshot.get("sources") or []
+        doc["sources"] = copy.deepcopy(snapshot.get("sources") or [])
         if doc["sources"]:
             repairs.append("sources 缺失，已从快照补齐")
 
@@ -624,8 +642,24 @@ def normalize_doc(
     # 放在最后是必须的：前面 11 个 pass 会补字段、补章节、补指标，任何一个都可能让文档
     # 从"短"变"长"；先 clamp 再补等于白做。这也保证 `salvage_doc()` 走同一条路
     # （它内部就调本函数），于是「只有长度不合规」的文档两条路都能救回来。
+    # 量价报告须先选择可移除的未引用来源，再按上限裁切。
+    sources = doc.pop("sources") if defer_sources else None
     clamp_doc(doc, repairs)
+    if sources is not None:
+        doc["sources"] = sources
     return doc, repairs, pruned, missing
+
+
+def _bind_and_clamp_sources(doc: dict, snapshot: dict, repairs: list[str], schema: dict) -> None:
+    count = len(doc["sources"])
+    source_schema = schema["properties"]["sources"]
+    limit = source_schema["maxItems"]
+    bind_market_source(doc, snapshot, repairs, limit)
+    if count > limit:
+        repairs.append(f"{CLAMP_PREFIX} sources {count}→{len(doc['sources'])}")
+    doc["sources"] = _clamp_node(
+        doc["sources"], source_schema, schema["$defs"], "sources", repairs,
+    )
 
 
 def validate_doc(
@@ -670,7 +704,11 @@ def validate_doc(
     # Deep copy: the repair pass mutates nested sections/blocks/rating in place,
     # and the caller's document (a runner's module-level template, for instance)
     # must come out untouched.
-    repaired, repairs, pruned, missing = normalize_doc(copy.deepcopy(doc), snapshot, provisional=provisional)
+    packet = snapshot.get("marketSignals")
+    has_signals = not provisional and isinstance(packet, dict) and packet.get("version") == MARKET_SIGNALS_VERSION
+    repaired, repairs, pruned, missing = normalize_doc(
+        copy.deepcopy(doc), snapshot, provisional=provisional, defer_sources=has_signals,
+    )
     # ★实施发现（I-91）：抢救路径已经裁过一次未知块（`salvage_doc` 内部的
     # `normalize_doc`），那个数字由调用方转交进来，否则 `quality.prunedBlocks` 会归零。
     if pruned_blocks:
@@ -679,6 +717,22 @@ def validate_doc(
 
     # 构造性正确：直接用当次交付的那份字节，不复用进程级缓存的"真源"。
     schema = json.loads(schema_path.read_text(encoding="utf-8")) if schema_path is not None else load_schema()
+    signal_quality_degraded = False
+    scoring_doc = None
+    if has_signals:
+        scoring_doc = None if mock else model_evidence_document(repaired)
+        try:
+            signal_quality_degraded = assemble_market_signals(repaired, snapshot, repairs)
+            _bind_and_clamp_sources(repaired, snapshot, repairs, schema)
+            # 拼装只扩充了核心逻辑；其它已规范化章节保留原来的收敛记录。
+            thesis = repaired["sections"][0]
+            defs = schema["$defs"]
+            thesis["blocks"] = _clamp_node(
+                thesis["blocks"], defs["section"]["properties"]["blocks"],
+                defs, "sections[0].blocks", repairs,
+            )
+        except (KeyError, ValueError, TypeError) as exc:
+            errors.append(f"量价证据组装失败：{exc}")
     try:
         jsonschema.validate(repaired, schema)
     except jsonschema.ValidationError as exc:
@@ -695,19 +749,24 @@ def validate_doc(
         except Exception as exc:  # pydantic ValidationError
             errors.append(str(exc)[:500])
 
-    grounding = grounding_report(repaired, snapshot)
+    # 普通模型块可能含有不符合 Schema 的嵌套类型，结构错误直接走失败路径。
+    # 评分视图在拼装前已锁定，最终指纹和缺口坐标只由存档文档生成。
+    clamp = clamp_payload(repairs)
+    if scoring_doc is not None and not errors and (reason := _model_grounding_repair(scoring_doc, snapshot)):
+        repairs.append(reason)
+        signal_quality_degraded = True
+    grounding = GroundingReport(skipped="invalid_document") if errors else grounding_report(repaired, snapshot)
     ratio = grounding.ratio
     # AC-61: `ungroundedCount` and `grounding.factMissing` are the same number by
     # construction, not by coincidence — one field is read off the other.
     ungrounded = grounding.fact_missing
     # ★v12（S3 / §22.3.4 纪律 3）：收敛过就必须降级。读者有权知道这份报告被截过——
     # 悄悄截断会让"我们的上限"伪装成"模型的原话"，与 v5 §19 立下的"只标不改数"同源。
-    clamp = clamp_payload(repairs)
     if provisional:
         # A provisional document is a failure transcript, not an analysis:
         # grounding and the five-section rule do not apply to it.
         status = "provisional" if not errors else "degraded"
-    elif errors:
+    elif errors or signal_quality_degraded:
         status = "degraded"
     elif clamp["count"]:
         # ★v12（S3 / AC-117）：比 salvage 更高优先级的降级理由——它就是"这份被截过"。
@@ -865,7 +924,7 @@ def salvage_doc(raw: Any, snapshot: dict[str, Any]) -> tuple[dict[str, Any] | No
     candidate: dict[str, Any] = {}
     for key, value in raw.items():
         if key in allowed:
-            candidate[key] = value
+            candidate[key] = copy.deepcopy(value)
         else:
             report.droppedKeys += 1
             report.reasons.append(f"未知顶层键 {key}"[:80])
@@ -958,13 +1017,17 @@ def salvage_doc(raw: Any, snapshot: dict[str, Any]) -> tuple[dict[str, Any] | No
         for block in section.get("blocks") or []
         if isinstance(block, dict) and str(block.get("type") or "") not in BLOCK_REQUIRED
     )
+    packet = snapshot.get("marketSignals")
+    has_signals = isinstance(packet, dict) and packet.get("version") == MARKET_SIGNALS_VERSION
     repaired, _repairs, _pruned, _missing = normalize_doc(
-        copy.deepcopy(candidate), snapshot, provisional=False
+        candidate, snapshot, defer_sources=has_signals,
     )
     # ★v12（S3 / §22.3.4）：`normalize_doc()` 里的 clamp 救回来几处，只有这里知道。
     # 不数出来，"抢救后仍不合 schema"与"抢救后截了 3 处"在界面上长得一模一样。
-    report.clamped = len(clamp_payload(_repairs)["fields"])
     try:
+        if has_signals:
+            _bind_and_clamp_sources(repaired, snapshot, _repairs, schema)
+        report.clamped = len(clamp_payload(_repairs)["fields"])
         jsonschema.validate(repaired, schema)
         ReportDoc.model_validate(repaired)
     except Exception as exc:  # jsonschema.ValidationError / pydantic ValidationError
@@ -975,6 +1038,7 @@ def salvage_doc(raw: Any, snapshot: dict[str, Any]) -> tuple[dict[str, Any] | No
 
     report.used = (
         report.droppedKeys + report.droppedSections + report.droppedBlocks > 0
+        or (has_signals and repaired != raw)
     )
     # 理由去重并截断（`as_payload()` 只放前 5 条）。
     report.reasons = list(dict.fromkeys(reason for reason in report.reasons if reason))

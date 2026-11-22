@@ -10,6 +10,11 @@ import type {
 } from '@/lib/chartDataset';
 import type { ChartPreferences } from '@/lib/chartPreferences';
 import { formatVolume, pricePrecision } from '@/lib/chartFormat';
+import {
+  formatMarketSignal, isMarketSignal, marketSignalRange, MARKET_SIGNALS,
+} from '@/lib/marketSignals';
+import { MarketSignalSeries } from './MarketSignalSeries';
+import type { ChartPaneCapture } from '@/lib/chartExport';
 
 type PaneName = 'main' | 'volume' | 'oscillator';
 type Series = ISeriesApi<SeriesType>;
@@ -62,9 +67,7 @@ export interface ChartControllerApi {
     clamp?: boolean, clientY?: number) => number | null;
   snapshotRuntime: () => ChartRuntime;
   restoreRuntime: (runtime: ChartRuntime) => void;
-  capturePanes: () => {
-    canvas: HTMLCanvasElement; width: number; height: number; label: string;
-  }[];
+  capturePanes: () => ChartPaneCapture[];
   refreshTheme: () => void;
   destroy: () => void;
 }
@@ -219,7 +222,8 @@ class ChartController implements ChartControllerApi {
   private keysFor(pane: Pane) {
     if (pane.name === 'volume') return ['volume', 'volumeMa5', 'volumeMa10'];
     if (pane.name === 'oscillator') {
-      return OSCILLATORS[this.settings.oscillator]!;
+      const key = this.settings.oscillator;
+      return isMarketSignal(key) ? [key] : OSCILLATORS[key]!;
     }
     const keys: string[] = [this.settings.style];
     Object.entries(this.settings.main).forEach(([key, enabled]) => {
@@ -235,6 +239,7 @@ class ChartController implements ChartControllerApi {
 
   private values(key: string) {
     if (!this.dataset) return [];
+    if (isMarketSignal(key)) return this.dataset.chart.marketSignals?.series[key] ?? [];
     if (key === 'volume') return this.dataset.bars.map((bar) => bar.v);
     if (key === 'line' || key === 'candlestick') {
       return this.dataset.bars.map((bar) => bar.c);
@@ -246,6 +251,7 @@ class ChartController implements ChartControllerApi {
 
   private valueAt(key: string, index: number) {
     if (!this.dataset) return null;
+    if (isMarketSignal(key)) return this.dataset.chart.marketSignals?.series[key][index] ?? null;
     const bar = this.dataset.bars[index];
     if (key === 'volume') return bar?.v ?? null;
     if (key === 'line' || key === 'candlestick') return bar?.c ?? null;
@@ -262,6 +268,10 @@ class ChartController implements ChartControllerApi {
       this.values(key).slice(from, to).filter((v): v is number => v !== null));
     if (!values.length) return null;
     let min = Math.min(...values), max = Math.max(...values);
+    const oscillator = this.settings.oscillator;
+    if (pane.name === 'oscillator' && isMarketSignal(oscillator)) {
+      return { priceRange: marketSignalRange(oscillator, min, max) };
+    }
     if (pane.name === 'volume' || this.settings.oscillator === 'atr') min = 0;
     if (this.settings.oscillator === 'rsi' && pane.name === 'oscillator') {
       min = 0; max = 100;
@@ -269,7 +279,7 @@ class ChartController implements ChartControllerApi {
       min = Math.min(min, this.settings.oscillator === 'kdj' ? 20 : 0);
       max = Math.max(max, this.settings.oscillator === 'kdj' ? 80 : 0);
     }
-    return { priceRange: { minValue: min, maxValue: max || 1 } };
+    return { priceRange: { minValue: min, maxValue: min === max && max === 0 ? 1 : max } };
   }
 
   private addSeries(pane: Pane, key: string): Series {
@@ -282,6 +292,17 @@ class ChartController implements ChartControllerApi {
     });
     const autoscale = pane.name === 'main' ? undefined
       : () => this.paneRange(pane);
+    if (isMarketSignal(key)) {
+      const line = pane.chart.addCustomSeries(new MarketSignalSeries(), {
+        ...common, color: '#38bdf8', autoscaleInfoProvider: autoscale,
+        priceFormat: { type: 'custom', minMove: MARKET_SIGNALS[key].unit ? .01 : .001,
+          formatter: (value: number) => formatMarketSignal(key, value) },
+      });
+      const level = MARKET_SIGNALS[key].reference;
+      if (level !== undefined) line.createPriceLine({ price: level,
+        color: theme.text, lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: false });
+      return line;
+    }
     if (key === 'volume' || key === 'macdHistogram') {
       return pane.chart.addHistogramSeries({ ...common,
         autoscaleInfoProvider: autoscale });
@@ -317,6 +338,7 @@ class ChartController implements ChartControllerApi {
         color: isHistogram ? (isUp ? theme.up : theme.down) : undefined };
     });
     series.setData(points);
+    if (isMarketSignal(key)) return;
     const numeric = values.filter((v): v is number => v !== null);
     const priceKeys = ['ma5', 'ma10', 'ma20', 'ma60', 'ema12', 'ema26',
       'bollUpper', 'bollMiddle', 'bollLower'];
@@ -337,9 +359,10 @@ class ChartController implements ChartControllerApi {
       : { type: 'price', precision, minMove: 10 ** -precision } });
   }
 
-  private renderData() {
+  private renderData(onlyOscillator = false) {
     if (!this.dataset) return;
     for (const pane of this.panes.values()) {
+      if (onlyOscillator && pane.name !== 'oscillator') continue;
       const keys = this.keysFor(pane);
       for (const [key, series] of pane.series) {
         if (!keys.includes(key)) {
@@ -374,7 +397,11 @@ class ChartController implements ChartControllerApi {
   applySettings(settings: ChartPreferences) {
     if (this.destroyed) return;
     const viewport = this.viewport;
-    this.settings = settings; this.reconcilePanes(); this.renderData();
+    const previous = this.settings;
+    const onlyOscillator = previous.main === settings.main
+      && previous.volume === settings.volume && previous.style === settings.style
+      && previous.scale === settings.scale && previous.oscillator !== settings.oscillator;
+    this.settings = settings; this.reconcilePanes(); this.renderData(onlyOscillator);
     if (viewport) this.setViewport(viewport);
     this.syncAllCrosshairs();
   }
@@ -626,13 +653,30 @@ class ChartController implements ChartControllerApi {
 
   capturePanes() {
     if (this.destroyed) throw new Error('图表已关闭，请重新导出');
-    return [...this.panes.values()].map((pane) => ({
-      canvas: pane.chart.takeScreenshot(),
-      width: pane.container.clientWidth, height: pane.container.clientHeight,
-      label: pane.name === 'main' ? '价格'
-        : pane.name === 'volume' ? 'VOL · MAVOL5 · MAVOL10'
-          : this.keysFor(pane).join(' · ').toUpperCase(),
-    }));
+    const oscillator = this.settings.oscillator;
+    const label = this.signalCaptureLabel(oscillator);
+    const order: PaneName[] = ['main', 'volume', 'oscillator'];
+    return order.flatMap(name => {
+      const pane = this.panes.get(name);
+      if (!pane) return [];
+      return [{
+        canvas: pane.chart.takeScreenshot(),
+        guideX: pane.guide.hidden ? null : parseFloat(pane.guide.style.left),
+        width: pane.container.clientWidth, height: pane.container.clientHeight,
+        label: name === 'main' ? '价格'
+          : name === 'volume' ? 'VOL · MAVOL5 · MAVOL10'
+            : label ?? this.keysFor(pane).join(' · ').toUpperCase(),
+      }];
+    });
+  }
+
+  private signalCaptureLabel(key: string) {
+    if (!isMarketSignal(key) || !this.dataset) return null;
+    const { label, unit } = MARKET_SIGNALS[key];
+    const index = this.selection.index ?? this.dataset.bars.length - 1;
+    const value = this.valueAt(key, index);
+    const date = this.dataset.stats[index]?.periodEnd ?? '';
+    return `${label} · ${unit || '无量纲'} · ${date} · ${formatMarketSignal(key, value) ?? '—'}`;
   }
 
   private resize() {
@@ -663,6 +707,13 @@ class ChartController implements ChartControllerApi {
 
   refreshTheme() {
     const theme = readTheme();
+    const oscillator = this.panes.get('oscillator');
+    const key = this.settings.oscillator;
+    const signal = isMarketSignal(key) && oscillator?.series.get(key);
+    if (signal && oscillator) {
+      oscillator.chart.removeSeries(signal);
+      oscillator.series.delete(key);
+    }
     for (const pane of this.panes.values()) pane.chart.applyOptions({
       layout: { textColor: theme.text },
       grid: { vertLines: { color: theme.grid },

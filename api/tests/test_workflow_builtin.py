@@ -70,6 +70,15 @@ def test_builtin_positions_come_from_the_shared_layout() -> None:
     assert O.auto_layout_ops(doc) == []
 
 
+def test_technical_observations_feed_the_thesis():
+    nodes = {n.id: n.config for n in B.builtin_doc().nodes}
+    technical, thesis = nodes[B.NODE_S2], nodes[B.NODE_S3]
+    assert technical["files"] == ["bars.csv", "snapshot.json"]
+    assert "marketSignals" in technical["prompt"]
+    assert "两期" in technical["successCriteria"]
+    assert "量价与风险" in thesis["prompt"] and "[S2]" in thesis["successCriteria"]
+
+
 def test_builtin_is_an_editable_base_for_the_op_algebra() -> None:
     """'复制为可编辑副本' then adding a step must work on the very document the built-in ships."""
     doc = B.builtin_doc()

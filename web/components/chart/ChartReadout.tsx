@@ -4,6 +4,11 @@ import { useEffect, useMemo, useState } from 'react';
 
 import type { ChartDataset, ChartSelection } from '@/lib/chartDataset';
 import type { ChartPreferences } from '@/lib/chartPreferences';
+import type { MarketSignalKey } from '@/lib/types';
+import {
+  formatMarketSignal, indicatorValue, isMarketSignal, MARKET_SIGNALS,
+  signalMissingReason,
+} from '@/lib/marketSignals';
 import {
   formatAmount, formatPercent, formatPrice, formatSigned,
   formatVolume, pricePrecision, timeframeLabel, volumeUnitLabel,
@@ -16,9 +21,10 @@ export interface ChartReadoutProps {
   onLatest?: () => void;
 }
 
-export type ReadoutIndicatorKey = keyof ChartDataset['indicators'];
+type LegacyKey = keyof ChartDataset['indicators'];
+export type ReadoutIndicatorKey = LegacyKey | MarketSignalKey;
 
-const INDICATOR_DETAILS: Record<ReadoutIndicatorKey, [string, number]> = {
+const INDICATOR_DETAILS: Record<LegacyKey, [string, number]> = {
   ma5: ['MA5', 5], ma10: ['MA10', 10],
   ma20: ['MA20', 20], ma60: ['MA60', 60],
   ema12: ['EMA12', 12], ema26: ['EMA26', 26],
@@ -31,7 +37,7 @@ const INDICATOR_DETAILS: Record<ReadoutIndicatorKey, [string, number]> = {
   volumeMa10: ['MAVOL10', 10],
 };
 
-const OSCILLATOR_KEYS: Record<ChartPreferences['oscillator'],
+const OSCILLATOR_KEYS: Record<Exclude<ChartPreferences['oscillator'], MarketSignalKey>,
   ReadoutIndicatorKey[]> = {
   macd: ['macd', 'macdSignal', 'macdHistogram'], rsi: ['rsi14'],
   kdj: ['kdjK', 'kdjD', 'kdjJ'], atr: ['atr14'], none: [],
@@ -60,12 +66,13 @@ export function getVisibleIndicatorKeys(preferences: ChartPreferences) {
     keys.push('bollUpper', 'bollMiddle', 'bollLower');
   }
   if (preferences.volume) keys.push('volumeMa5', 'volumeMa10');
-  return [...keys, ...OSCILLATOR_KEYS[preferences.oscillator]];
+  const oscillator = preferences.oscillator;
+  return keys.concat(isMarketSignal(oscillator) ? [oscillator] : OSCILLATOR_KEYS[oscillator]);
 }
 
 /** Provides consistent labels for the readout, table and export legends. */
 export function getIndicatorLabel(key: ReadoutIndicatorKey): string {
-  return INDICATOR_DETAILS[key][0];
+  return isMarketSignal(key) ? MARKET_SIGNALS[key].label : INDICATOR_DETAILS[key][0];
 }
 
 /** Matches DOM price precision to all price series in the current package. */
@@ -84,7 +91,7 @@ export function getDatasetPricePrecision(dataset: ChartDataset): number {
 }
 
 function getIndicatorPrecision(
-  dataset: ChartDataset, key: ReadoutIndicatorKey,
+  dataset: ChartDataset, key: LegacyKey,
 ) {
   if (key === 'rsi14' || key.startsWith('kdj')) return 2;
   if (key.startsWith('ma') && !key.startsWith('macd')
@@ -106,7 +113,9 @@ function getIndicatorPrecision(
 export function formatIndicatorValue(
   dataset: ChartDataset, key: ReadoutIndicatorKey, index: number,
 ): string {
-  const value = dataset.indicators[key][index];
+  const value = indicatorValue(dataset, key, index);
+  if (isMarketSignal(key)) return value === null
+    ? `— ${signalMissingReason(dataset, key, index)}` : formatMarketSignal(key, value);
   if (key.startsWith('volume')) {
     return formatVolume(value, dataset.chart.volumeUnit);
   }
@@ -124,7 +133,8 @@ function Metric({
   return (
     <div className="chart-readout-metric" title={title}>
       <dt>{label}</dt>
-      <dd className="num" style={{ color: tone }}>{value}</dd>
+      <dd className="num" style={{ color: tone,
+        whiteSpace: value.startsWith('—') ? undefined : 'nowrap' }}>{value}</dd>
     </div>
   );
 }
@@ -196,7 +206,9 @@ function IndicatorReadout({
   return (
     <dl className="chart-readout-indicators">
       {getVisibleIndicatorKeys(preferences).map((key) => {
-        const value = dataset.indicators[key][index];
+        const value = indicatorValue(dataset, key, index);
+        if (isMarketSignal(key)) return <Metric key={key} label={getIndicatorLabel(key)}
+          value={formatIndicatorValue(dataset, key, index)} title={MARKET_SIGNALS[key].description} />;
         const [label, needed] = INDICATOR_DETAILS[key];
         const missing = stat.leadingPartial ? '计算边界周期不完整'
           : `历史不足（需要 ${needed} 根，已有 ${available} 根）`;

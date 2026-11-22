@@ -7,6 +7,11 @@ import {
 } from '@/lib/chartDataset';
 import { chartBarsQuery } from '@/lib/chartQuery';
 import fixture from '../../contracts/chart-indicators.fixture.json';
+import signalsFixture from '../../contracts/market-signals.fixture.json';
+import {
+  MARKET_SIGNAL_KEYS, isMarketSignal, formatMarketSignal,
+} from '@/lib/marketSignals';
+import type { MarketSignals } from '@/lib/types';
 import type { BarsResponse } from '@/lib/types';
 import { INDICATOR_KEYS } from '@/lib/chartDataset';
 
@@ -55,6 +60,42 @@ const REQUEST = {
 
 
 describe('完整图表契约边界', () => {
+  it('接受六项独立读数，按共享夹具的十进制规则显示', () => {
+    expect(MARKET_SIGNAL_KEYS).toEqual(signalsFixture.keys);
+    for (const { key, value, text } of signalsFixture.format) {
+      if (!isMarketSignal(key)) throw new Error(key);
+      expect(formatMarketSignal(key, value)).toBe(text);
+    }
+    for (const sample of signalsFixture.cases) {
+      const response = chartResponse();
+      const series = Object.fromEntries(MARKET_SIGNAL_KEYS.map(key =>
+        [key, [null, null, sample.expected[key]]])) as MarketSignals['series'];
+      response.chart!.marketSignals = { version: 'market-signals/v1', series };
+      expect(validateChartResponse(response, REQUEST)).toBe(response);
+    }
+  });
+
+  it('拒绝新扩展的版本、缺键、长度、值域、非有限数和残桶错误', () => {
+    const response = chartResponse();
+    const series = Object.fromEntries(MARKET_SIGNAL_KEYS.map(key =>
+      [key, [null, 0, 0]])) as MarketSignals['series'];
+    const invalid = [
+      { series }, { version: 'v2', series }, { series: {} },
+      ...[[0], [null, true, 0], [null, 0, NaN], [null, 0, 2]].map(cmf20 =>
+        ({ version: 'market-signals/v1', series: { ...series, cmf20 } })),
+    ];
+    for (const marketSignals of invalid) {
+      Object.assign(response.chart!, { marketSignals });
+      expect(() => validateChartResponse(response, REQUEST)).toThrow(ChartContractError);
+    }
+    response.chart!.marketSignals = { version: 'market-signals/v1', series };
+    Object.assign(response.chart!.stats[0]!, { leadingPartial: true,
+      previousClose: null, change: null, changePct: null, amplitudePct: null });
+    response.chart!.calculationBarsCount--;
+    expect(validateChartResponse(response, REQUEST)).toBe(response);
+    series.cmf20[0] = 0;
+    expect(() => validateChartResponse(response, REQUEST)).toThrow(/不完整周期/);
+  });
   it('共同读取后端黄金fixture，不在浏览器重新计算指标', () => {
     expect(fixture.version).toBe('aragon-chart-v1');
     for (const sample of fixture.cases) {
