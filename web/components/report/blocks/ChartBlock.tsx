@@ -6,12 +6,7 @@ import { cn } from '@/lib/cn';
 import { num } from '@/lib/format';
 import type { ChartPayload } from '@/lib/types';
 
-/**
- * Report charts. ECharts is heavy, so it is imported lazily and only when a
- * `chart` block is actually rendered (spec §10.1 — keeps first-load JS ≤ 220KB).
- * Until it resolves we show an accessible data table, which is also the
- * `aria` replacement required by §11.1.
- */
+/** 报告图表可切换为数据表，供读者核对每个数据点。 */
 export function ChartView({ chart }: { chart: ChartPayload }) {
   const [showTable, setShowTable] = useState(false);
   const labels = useMemo(() => chart.xAxis.labels ?? [], [chart.xAxis.labels]);
@@ -81,7 +76,10 @@ function ChartCanvas({ chart, labels }: { chart: ChartPayload; labels: string[] 
   const x = (index: number) => padding.left + step * index;
   const y = (value: number) => padding.top + plotHeight * (1 - (value - low) / (high - low));
 
-  const palette = ['var(--accent)', 'var(--info)', 'var(--warn)', 'var(--danger)', '#a78bfa', '#22d3ee'];
+  const palette = [
+    'var(--accent)', 'var(--info)', 'var(--warn)', 'var(--danger)',
+    'var(--series-violet)', 'var(--series-cyan)',
+  ];
   const isBar = chart.kind === 'bar';
   const isArea = chart.kind === 'area';
   const supported = chart.kind === 'line' || chart.kind === 'bar' || chart.kind === 'area';
@@ -109,7 +107,7 @@ function ChartCanvas({ chart, labels }: { chart: ChartPayload; labels: string[] 
               x2={width - padding.right}
               y1={yPos}
               y2={yPos}
-              stroke="var(--border-subtle)"
+              stroke="var(--chart-grid)"
               strokeWidth="1"
             />
             <text x={padding.left - 6} y={yPos + 3} textAnchor="end" fontSize="9" fill="var(--text-tertiary)">

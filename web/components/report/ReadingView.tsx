@@ -71,6 +71,8 @@ export interface ReadingViewProps {
   onHighlightClear?: () => void;
   /** 模式切换按钮：`Esc` 时把焦点还给它（AC-51）。 */
   returnFocusRef?: RefObject<HTMLElement | null>;
+  tocButtonRef?: RefObject<HTMLButtonElement | null>;
+  navigateRef?: RefObject<((sectionId: string) => void) | null>;
   /** ★v6 G1：`quality.grounding`，透传给 `ReportRenderer` 的块脚注与结构化组件。 */
   quality?: GroundingQuality | null;
   className?: string;
@@ -103,7 +105,7 @@ export function ReadingView({
   onSectionChange,
   onJumpToBlock,
   onHighlightClear,
-  returnFocusRef,
+  returnFocusRef, tocButtonRef, navigateRef,
   quality,
   className,
 }: ReadingViewProps) {
@@ -179,6 +181,11 @@ export function ReadingView({
   /* ── 导航 ──────────────────────────────────────────────────────────────────── */
   const navigateTo = useCallback(
     (sectionId: string) => {
+      if (sectionId === 'all') {
+        scrollRef.current?.scrollTo({ top: 0, behavior: reducedMotion ? 'auto' : 'smooth' });
+        onSectionChange?.(firstSectionId);
+        return;
+      }
       setCurrentSectionId(sectionId);
       onSectionChange?.(sectionId);
       findSectionEl(sectionId)?.scrollIntoView({
@@ -186,18 +193,27 @@ export function ReadingView({
         behavior: reducedMotion ? 'auto' : 'smooth',
       });
     },
-    [findSectionEl, onSectionChange, reducedMotion],
+    [findSectionEl, onSectionChange, firstSectionId, reducedMotion],
   );
+
+  useEffect(() => {
+    if (!navigateRef) return;
+    navigateRef.current = navigateTo;
+    return () => { navigateRef.current = null; };
+  }, [navigateTo, navigateRef]);
 
   /* ── 焦点：切入全文 → 大纲首项（AC-51）────────────────────────────────────── */
   const didFocusOutlineRef = useRef(false);
   useEffect(() => {
     if (didFocusOutlineRef.current) return;
     const first = outlineItems()[0];
-    if (!first) return;
+    const narrow = outlineRef.current
+      && getComputedStyle(outlineRef.current).display === 'none';
+    const target = narrow ? tocButtonRef?.current : first;
+    if (!target) return;
     didFocusOutlineRef.current = true;
-    first.focus(FOCUS_OPTIONS);
-  }, [outlineItems, reportId]);
+    target.focus(FOCUS_OPTIONS);
+  }, [outlineItems, reportId, tocButtonRef]);
 
   /** 换报告：滚动归零，进度重新算（不能把上一份的进度留在新报告上）。 */
   useEffect(() => {
@@ -232,7 +248,8 @@ export function ReadingView({
     }
     // 同值返回 prev：滚动一次不必然触发一次重渲染。
     setCurrentSectionId((prev) => (prev === activeId ? prev : activeId));
-  }, []);
+    onSectionChange?.(activeId);
+  }, [onSectionChange]);
 
   const handleScroll = useCallback(() => {
     const scroller = scrollRef.current;
@@ -337,15 +354,16 @@ export function ReadingView({
       ref={rootRef}
       aria-label={copy.reading.full}
       data-reading-view={reportId}
+      data-print="full"
       onKeyDown={handleKeyDown}
       onKeyDownCapture={handleKeyDownCapture}
       className={cn(
-        'relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-[var(--bg-canvas)]',
+        'relative flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-[var(--bg-surface-1)]',
         className,
       )}
     >
       {/* 顶部 2px 进度线：纯视觉，读屏器读 `progressbar` 的数值。 */}
-      <div className="pointer-events-none absolute inset-x-0 top-0 z-20 h-[2px] bg-[var(--bg-surface-2)]">
+      <div data-print="hide" className="pointer-events-none absolute inset-x-0 top-0 z-20 h-[2px] bg-[var(--bg-surface-2)]">
         <div
           role="progressbar"
           aria-label={progressLabel}
@@ -361,14 +379,14 @@ export function ReadingView({
         />
       </div>
 
-      <div ref={scrollRef} onScroll={handleScroll} className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex w-full max-w-[900px] items-start gap-4 px-4 pb-8 pt-4">
+      <div data-print="full" ref={scrollRef} onScroll={handleScroll} className="min-h-0 flex-1 overflow-y-auto">
+        <div data-print="full" className="mx-auto flex w-full max-w-[900px] items-start gap-4 px-4 pb-8 pt-4">
           <ReportOutline
             ref={outlineRef}
             sections={sections}
             activeId={currentSectionId}
             onNavigate={navigateTo}
-            className="sticky top-2 hidden max-h-[calc(100vh-96px)] w-[176px] shrink-0 overflow-y-auto md:block"
+            className="report-outline sticky top-2 max-h-[calc(100vh-96px)] w-[176px] shrink-0 overflow-y-auto"
           />
 
           <article className="min-w-0 flex-1 space-y-6">

@@ -2,6 +2,7 @@ import Link from 'next/link';
 
 import { copy } from '@/lib/copy';
 import { BrandMark } from '../ui/BrandMark';
+import { ThemeSelect } from '../ui/ThemeSelect';
 
 export interface AuthShellProps {
   title: string;
@@ -21,7 +22,7 @@ export interface AuthShellProps {
  */
 export function AuthShell({ title, subtitle, children, below, bare = false }: AuthShellProps) {
   return (
-    <main className="relative flex min-h-dvh flex-col items-center justify-center overflow-hidden px-4 py-10">
+    <main className="relative flex h-dvh flex-col items-center overflow-y-auto px-4 py-10">
       <div
         aria-hidden="true"
         className="pointer-events-none absolute inset-0"
@@ -39,15 +40,15 @@ export function AuthShell({ title, subtitle, children, below, bare = false }: Au
         }}
       />
 
-      <div className="relative w-[min(92vw,400px)]">
-        <div className="mb-6 flex items-center justify-center gap-2">
+      <div className="relative my-auto w-[min(92vw,400px)] shrink-0">
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-2">
           {bare ? (
             <span className="flex items-center gap-2">
               <BrandMark size={28} />
               <span className="text-[14px] font-semibold tracking-tight text-[var(--text-primary)]">{copy.brand}</span>
             </span>
           ) : (
-            <Link href="/" className="flex items-center gap-2" aria-label={`${copy.brand} ${copy.brandSuffix}`}>
+            <Link href="/" className="flex items-center gap-2" aria-label={copy.brandHome}>
               <BrandMark size={28} />
               <span className="flex items-baseline gap-1.5">
                 <span className="text-[14px] font-semibold tracking-tight text-[var(--text-primary)]">{copy.brand}</span>
@@ -55,6 +56,7 @@ export function AuthShell({ title, subtitle, children, below, bare = false }: Au
               </span>
             </Link>
           )}
+          <ThemeSelect />
         </div>
 
         <section

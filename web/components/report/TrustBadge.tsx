@@ -1,8 +1,9 @@
 'use client';
 
 import { ChevronDown } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useCallback, useId, useMemo, useRef, useState } from 'react';
 
+import { ReportPopover } from './ReportPopover';
 import { cn } from '@/lib/cn';
 import { copy, fill } from '@/lib/copy';
 import { jumpHref, missingCounts, sampleCoverage, trustState, trustText, type TrustState } from '@/lib/grounding';
@@ -59,6 +60,9 @@ const TONE: Record<Exclude<TrustState['kind'], 'absent'>, string> = {
 
 export function TrustBadge({ quality, reportId, onJump, clamp, salvage }: TrustBadgeProps) {
   const [open, setOpen] = useState(false);
+  const panelId = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const close = useCallback(() => setOpen(false), []);
   const state = trustState(quality);
 
   // 样本必须稳定引用：每次渲染都 `quality.samples ?? []` 会让下面 useMemo 全部失效。
@@ -116,9 +120,12 @@ export function TrustBadge({ quality, reportId, onJump, clamp, salvage }: TrustB
   const expandable = samples.length > 0 || notes.length > 0;
 
   return (
-    <div className="relative inline-flex">
+    <div className="max-w-full">
       <button
         type="button"
+        ref={trigger}
+        aria-haspopup={expandable ? 'dialog' : undefined}
+        aria-controls={open ? panelId : undefined}
         data-testid="trust-badge"
         // 可访问名 = 标签 + 结论（读屏用户听到"数字可信度：3 个数字未找到依据"，而不是只有"按钮"）。
         aria-label={`${copy.trust.label}：${text}`}
@@ -146,15 +153,10 @@ export function TrustBadge({ quality, reportId, onJump, clamp, salvage }: TrustB
       </button>
 
       {expandable && open ? (
-        <div
-          data-testid="trust-badge-panel"
-          className={cn(
-            'absolute left-0 top-6 z-30 w-[min(360px,80vw)] rounded-[var(--radius-md)]',
-            'border border-[var(--border-strong)] bg-[var(--bg-surface-2)] p-1 shadow-[var(--shadow-pop)]',
-          )}
-        >
+        <ReportPopover id={panelId} label={copy.trust.label} align="start"
+          trigger={trigger} onClose={close} testId="trust-badge-panel">
           {samples.length > 0 ? (
-            <ul className="max-h-[260px] overflow-y-auto">
+            <ul>
               {samples.map((sample, index) => (
                 <li key={`${sample.blockId}-${sample.path}-${index}`}>
                   <button
@@ -163,7 +165,10 @@ export function TrustBadge({ quality, reportId, onJump, clamp, salvage }: TrustB
                     // 深链目标：`onJump` 存在时点它滚动高亮，不存在时按钮仍是普通链接语义。
                     data-href={jumpHref(reportId, sample.blockId)}
                     title={copy.trust.jump}
-                    onClick={() => onJump?.(sample.blockId)}
+                    onClick={() => {
+                      close();
+                      onJump?.(sample.blockId);
+                    }}
                     className={cn(
                       'block w-full rounded-[var(--radius-sm)] px-1.5 py-1 text-left transition-colors',
                       'hover:bg-[var(--bg-hover)] focus-visible:bg-[var(--bg-hover)]',
@@ -195,7 +200,7 @@ export function TrustBadge({ quality, reportId, onJump, clamp, salvage }: TrustB
               ))}
             </ul>
           ) : null}
-        </div>
+        </ReportPopover>
       ) : null}
     </div>
   );

@@ -1,7 +1,7 @@
 'use client';
 
 import { Archive, ChevronDown, Download, Pin, PinOff, Trash2 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 
 import { cn } from '@/lib/cn';
 import { copy, fill } from '@/lib/copy';
@@ -9,6 +9,7 @@ import { costLabel, dateTime, relativeTime, versionLabel } from '@/lib/format';
 import { missingCounts } from '@/lib/grounding';
 import type { ReportSummary } from '@/lib/types';
 
+import { ReportPopover } from './ReportPopover';
 import { Badge, Tag } from '../ui/Badge';
 import { IconButton } from '../ui/Button';
 
@@ -71,36 +72,27 @@ export function VersionSwitcher({
   disabled,
 }: VersionSwitcherProps) {
   const [open, setOpen] = useState(false);
-  const containerRef = useRef<HTMLDivElement>(null);
+  const panelId = useId();
+  const trigger = useRef<HTMLButtonElement>(null);
+  const close = useCallback(() => setOpen(false), []);
+  useEffect(close, [activeId, disabled, close]);
   const active = reports.find((report) => report.id === activeId) ?? reports[0] ?? null;
   // ★R3-4：当前口径 = 列表里第一份带判词的报告的口径（列表按新到旧）。
   const currentRules =
     reports.find((report) => report.quality.grounding?.rules)?.quality.grounding?.rules ?? null;
 
-  useEffect(() => {
-    if (!open) return;
-    const onPointerDown = (event: MouseEvent) => {
-      if (!containerRef.current?.contains(event.target as Node)) setOpen(false);
-    };
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setOpen(false);
-    };
-    document.addEventListener('mousedown', onPointerDown);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onPointerDown);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [open]);
-
   if (reports.length === 0) return null;
 
   return (
-    <div className="relative" ref={containerRef}>
+    <div className="max-w-full">
       <button
         type="button"
+        data-version-trigger=""
         onClick={() => setOpen((value) => !value)}
-        aria-haspopup="listbox"
+        ref={trigger}
+        aria-label={`报告版本 ${active ? versionLabel(active.version, active.provisional) : ''}`}
+        aria-haspopup="dialog"
+        aria-controls={open ? panelId : undefined}
         aria-expanded={open}
         disabled={disabled}
         className={cn(
@@ -117,11 +109,8 @@ export function VersionSwitcher({
       </button>
 
       {open ? (
-        <div
-          role="listbox"
-          aria-label="报告版本"
-          className="absolute right-0 top-8 z-20 max-h-[380px] w-[320px] overflow-y-auto rounded-[var(--radius-md)] border border-[var(--border-strong)] bg-[var(--bg-surface-2)] p-1 shadow-[var(--shadow-pop)]"
-        >
+        <ReportPopover id={panelId} label="报告版本" align="end"
+          trigger={trigger} onClose={close}>
           {reports.map((report) => {
             const selected = report.id === activeId;
             return (
@@ -134,11 +123,11 @@ export function VersionSwitcher({
               >
                 <button
                   type="button"
-                  role="option"
-                  aria-selected={selected}
+                  aria-current={selected ? 'true' : undefined}
                   onClick={() => {
+                    trigger.current?.focus({ preventScroll: true });
+                    close();
                     onSelect(report.id);
-                    setOpen(false);
                   }}
                   className="block w-full text-left"
                 >
@@ -177,7 +166,7 @@ export function VersionSwitcher({
                   </span>
                 </button>
 
-                <div className="absolute right-1 top-1 flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100 focus-within:opacity-100">
+                <div className="mt-1 flex flex-wrap items-center gap-1">
                   {/* ★X6（RV-10）：置顶 / 设最新是全站可见旗标，只有 `canCurate` 的主体才看得到；`!== false` = 未知时不收窄（旧后端 / 开放模式）。 */}
                   {onPin && report.canCurate !== false ? (
                     <IconButton
@@ -218,7 +207,7 @@ export function VersionSwitcher({
           <div className="mt-1 border-t border-[var(--border-subtle)] px-2 pb-1 pt-1.5">
             <Tag>版本会永久保留最近 20 版（置顶版不限）</Tag>
           </div>
-        </div>
+        </ReportPopover>
       ) : null}
     </div>
   );

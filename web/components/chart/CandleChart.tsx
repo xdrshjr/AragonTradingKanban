@@ -4,12 +4,15 @@ import {
   forwardRef, useEffect, useImperativeHandle, useLayoutEffect,
   useRef, useState,
 } from 'react';
-import { createChart, ColorType, type UTCTimestamp } from 'lightweight-charts';
+import {
+  createChart, ColorType, type ISeriesApi, type UTCTimestamp,
+} from 'lightweight-charts';
 
 import type {
   ChartDataset, ChartSelection, ChartTool, Measurement,
 } from '@/lib/chartDataset';
 import type { ChartPreferences } from '@/lib/chartPreferences';
+import { getSeriesToken, readChartPalette } from '@/lib/chartPalette';
 import { isMarketSignal, MARKET_SIGNALS } from '@/lib/marketSignals';
 import { formatVolume } from '@/lib/chartFormat';
 import { useUiStore } from '@/lib/store';
@@ -93,7 +96,7 @@ function useNativeController(props: GroupProps) {
     [controller, props.preferences]);
   useEffect(() => { controller?.setTool(props.tool); },
     [controller, props.tool]);
-  useEffect(() => { controller?.refreshTheme(); }, [controller, theme]);
+  useLayoutEffect(() => { controller?.refreshTheme(); }, [controller, theme]);
   useEffect(() => {
     if (controller) callbacks.current.onReady?.();
   }, [controller]);
@@ -133,6 +136,9 @@ function ChartPanes({ props, native }: {
   const label = isMarketSignal(oscillator) ? MARKET_SIGNALS[oscillator].label : '技术指标';
   const legend = (names: ReadoutIndicatorKey[]) => names.map((key) => {
     return <span key={key} title={getIndicatorLabel(key)}>
+      {key !== 'macdHistogram' && <i aria-hidden="true"
+        className="mr-1 inline-block size-1.5 rounded-full"
+        style={{ background: `var(${getSeriesToken(key)})` }} />}
       {getIndicatorLabel(key)} <span className="whitespace-nowrap">
         {formatIndicatorValue(props.dataset, key, index)}</span>
       {!isMarketSignal(key) && props.dataset.indicators[key]?.[index] == null
@@ -175,37 +181,67 @@ function ChartPanes({ props, native }: {
   );
 }
 
-/** Old servers keep candles without inventing missing statistics or tools. */
+function createLegacyChart(host: HTMLElement, bars: Bar[],
+  indicators?: Partial<Indicators>) {
+  const theme = readChartPalette();
+  const chart = createChart(host, {
+    ...theme.axes, height: 320, width: Math.max(1, host.clientWidth),
+    layout: { ...theme.axes.layout,
+      background: { type: ColorType.Solid, color: 'transparent' } },
+  });
+  const candles = chart.addCandlestickSeries({
+    ...theme.candles, borderVisible: false,
+  });
+  candles.setData(bars.map(b => ({ time: b.ts as UTCTimestamp,
+    open: b.o, high: b.h, low: b.l, close: b.c })));
+  const lines = new Map<string, ISeriesApi<'Line'>>();
+  for (const key of ['ma5', 'ma20', 'ma60'] as const) {
+    const values = indicators?.[key];
+    if (!values?.length) continue;
+    const line = chart.addLineSeries({
+      lineWidth: 1, color: theme.seriesColor(key),
+    });
+    line.setData(bars.map((bar, index) => {
+      const time = bar.ts as UTCTimestamp;
+      const value = values[index];
+      return value == null ? { time } : { time, value };
+    }));
+    lines.set(key, line);
+  }
+  chart.timeScale().fitContent();
+  return { chart, candles, lines };
+}
+
+/** 旧服务返回的行情保留蜡烛和已有均线。 */
 function LegacyChart({ bars, indicators }: {
   bars: Bar[]; indicators?: Partial<Indicators>;
 }) {
   const container = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!container.current) return;
-    const chart = createChart(container.current, {
-      height: 320, width: Math.max(1, container.current.clientWidth),
-      layout: { background: { type: ColorType.Solid, color: 'transparent' },
-        textColor: '#89919d' },
-    });
-    const candles = chart.addCandlestickSeries({ upColor: '#f2564d',
-      downColor: '#2fbf71', wickUpColor: '#f2564d',
-      wickDownColor: '#2fbf71', borderVisible: false });
-    candles.setData(bars.map(b => ({ time: b.ts as UTCTimestamp,
-      open: b.o, high: b.h, low: b.l, close: b.c })));
-    (['ma5', 'ma20', 'ma60'] as const).forEach((key, index) => {
-      if (!indicators?.[key]?.length) return;
-      const line = chart.addLineSeries({ lineWidth: 1,
-        color: ['#eab308', '#a78bfa', '#22d3ee'][index] });
-      line.setData(bars.map((b, i) => indicators[key]?.[i] == null
-        ? { time: b.ts as UTCTimestamp }
-        : { time: b.ts as UTCTimestamp, value: indicators[key]![i]! }));
-    });
-    chart.timeScale().fitContent();
-    const observer = new ResizeObserver(() => chart.applyOptions({
-      width: Math.max(1, container.current?.clientWidth ?? 1),
+  const native = useRef<ReturnType<typeof createLegacyChart> | null>(null);
+  const resolvedTheme = useUiStore(state => state.resolvedTheme);
+  useLayoutEffect(() => {
+    const host = container.current;
+    if (!host) return;
+    const instance = createLegacyChart(host, bars, indicators);
+    native.current = instance;
+    const observer = new ResizeObserver(() => instance.chart.applyOptions({
+      width: Math.max(1, host.clientWidth),
     }));
-    observer.observe(container.current);
-    return () => { observer.disconnect(); chart.remove(); };
+    observer.observe(host);
+    return () => {
+      native.current = null;
+      observer.disconnect();
+      instance.chart.remove();
+    };
   }, [bars, indicators]);
+  useLayoutEffect(() => {
+    const instance = native.current;
+    if (!instance) return;
+    const theme = readChartPalette();
+    instance.chart.applyOptions(theme.axes);
+    instance.candles.applyOptions(theme.candles);
+    instance.lines.forEach((line, key) =>
+      line.applyOptions({ color: theme.seriesColor(key) }));
+  }, [resolvedTheme]);
   return <div ref={container} className="chart-legacy" aria-label="简化 K 线图" />;
 }

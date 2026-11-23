@@ -38,11 +38,17 @@
 
   --text-primary: #edeef0;
   --text-secondary: #a0a5ad;
-  --text-tertiary: #6c7178;
+  --text-tertiary: #969ca4;
+  --border-control: #77818b;
+  --danger-text: #202620;
+  --bg-base: var(--bg-canvas);
+  --shadow-sm: var(--shadow-card);
+  --success: var(--accent);
+  --pos: var(--accent);
 
   --accent: #3ecf8e;
   --accent-weak: rgba(62, 207, 142, 0.12);
-  --accent-ring: rgba(62, 207, 142, 0.35);
+  --accent-ring: #3ecf8e;
   --accent-text: #06281a;
 
   --info: #4c9aff;
@@ -53,7 +59,7 @@
   --danger-weak: rgba(244, 87, 77, 0.12);
 
   /* A-share convention: red up, green down. Toggleable in settings. */
-  --chart-up: #f2564d;
+  --chart-up: #f45a52;
   --chart-down: #2fbf71;
   --chart-grid: rgba(255, 255, 255, 0.05);
 
@@ -67,21 +73,35 @@
 }
 
 [data-theme='light'] {
-  --bg-canvas: #ffffff;
-  --bg-surface-1: #fafafa;
-  --bg-surface-2: #f4f5f6;
-  --bg-surface-3: #eceef0;
-  --bg-overlay: rgba(255, 255, 255, 0.8);
-  --bg-hover: rgba(0, 0, 0, 0.035);
-  --bg-active: rgba(0, 0, 0, 0.06);
-  --border-subtle: rgba(0, 0, 0, 0.08);
-  --border-strong: rgba(0, 0, 0, 0.16);
-  --text-primary: #17181c;
-  --text-secondary: #5a6068;
-  --text-tertiary: #838a93;
+  --bg-canvas: #fbfaf7;
+  --bg-surface-1: #ffffff;
+  --bg-surface-2: #f4f3ef;
+  --bg-surface-3: #ecede8;
+  --bg-overlay: rgb(19 28 22 / 32%);
+  --bg-hover: #f0f3ef;
+  --bg-active: #e4ebe5;
+  --border-subtle: #dadfd9;
+  --border-strong: #78857b;
+  --border-control: #78857b;
+  --text-primary: #202620;
+  --text-secondary: #48534d;
+  --text-tertiary: #58645d;
+  --accent: #11603f;
+  --accent-weak: #e2f2e9;
   --accent-text: #ffffff;
-  --chart-grid: rgba(0, 0, 0, 0.06);
-  --shadow-pop: 0 12px 32px rgba(0, 0, 0, 0.12);
+  --accent-ring: #126642;
+  --info: #20558d;
+  --info-weak: #e6eff9;
+  --warn: #754806;
+  --warn-weak: #fff1d5;
+  --danger: #a52d36;
+  --danger-weak: #fbe9ea;
+  --danger-text: #ffffff;
+  --chart-up: #ae3341;
+  --chart-down: #176342;
+  --chart-grid: #dee4df;
+  --shadow-card: 0 1px 2px rgb(19 28 22 / 8%);
+  --shadow-pop: 0 12px 32px rgb(19 28 22 / 15%);
 }
 
 @theme inline {
@@ -106,8 +126,9 @@
 
 /* ============================================================================ */
 
-* {
-  border-color: var(--border-subtle);
+@layer base {
+  * { border-color: var(--border-subtle); }
+  button, input, select, textarea { font: inherit; color: inherit; }
 }
 
 html,
@@ -139,16 +160,50 @@ body {
   border-radius: var(--radius-sm);
 }
 
-/* ★X6：带自己焦点环的输入框（`Input` 外壳的 `focus-within:ring`）不再叠一圈全局 outline。
-   必须写在这里（非 @layer）：上面的全局 `:focus-visible` 是非分层规则，Tailwind 的 `outline-none`
-   工具类在分层里，永远压不过它。 */
-[data-input-field]:focus-visible {
+[data-input-field]:focus-visible,
+.theme-select select:focus-visible {
   outline: none;
 }
 
-/* ★X6：Radix `Tabs` 的选中态。`ui/Tabs.tsx` 用 `data-[state=active]:` 工具类表达“选中 = 强调色下划线 + 主文字色”，
-   但全局 `* { border-color }` / `button { color: inherit }` 是非分层规则，工具类压不过——选中与未选中长得一样。
-   只在这里为带 `data-state` 的 tab（即 Radix 的）补非分层规则，不碰报告库自己用 `aria-selected` 的标签。 */
+:where(.group):has(> [data-input-field]:not([aria-invalid='true'])),
+:where(button, select, textarea, input).border-\[var\(--border-strong\)\] {
+  border-color: var(--border-control);
+}
+.group:has(> [data-input-field]:focus-visible),
+.theme-select:focus-within {
+  outline: 2px solid var(--accent-ring);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+.theme-select {
+  position: relative;
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  min-height: 32px;
+  border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm);
+  background: var(--bg-surface-1);
+  color: var(--text-secondary);
+}
+.theme-select:hover { background: var(--bg-hover); }
+.theme-select svg { pointer-events: none; margin-inline: 7px 0; }
+.theme-select select {
+  align-self: stretch;
+  cursor: pointer;
+  background: transparent;
+  padding: 0 4px;
+  font-size: 12px;
+}
+.theme-select option { background: var(--bg-surface-1); }
+@media (max-width: 639px) {
+  .theme-select { width: 32px; height: 32px; }
+  .theme-select svg { margin: 0; }
+  .theme-select select { position: absolute; inset: 0; width: 100%; opacity: 0; }
+}
+
 [role='tab'][data-state] {
   color: var(--text-tertiary);
 }
@@ -158,14 +213,6 @@ body {
 [role='tab'][data-state='active'] {
   color: var(--text-primary);
   border-bottom-color: var(--accent);
-}
-
-button,
-input,
-select,
-textarea {
-  font: inherit;
-  color: inherit;
 }
 
 button {
@@ -392,8 +439,6 @@ button {
   }
 }
 
-/* ★M52：后台导航的选中态。`ui/Tabs` 同理——全局 `* { border-color }` 是非分层规则，Tailwind 工具类压不过，
-   所以选中态（强调色下划线 / 侧栏强调条）在这里以非分层规则表达。 */
 [data-admin-nav='true'][aria-current='page'] {
   color: var(--text-primary);
   border-bottom-color: var(--accent);
@@ -405,6 +450,37 @@ button {
     box-shadow: inset 2px 0 0 var(--accent);
   }
 }
+/* 指标和图例共用同一组色相，深色保留各指标原有的明度差异。 */
+:root {
+  --series-amber: #f5a623;
+  --series-gold: #eab308;
+  --series-blue: #4c9aff;
+  --series-light-blue: #60a5fa;
+  --series-violet: #a78bfa;
+  --series-orchid: #c084fc;
+  --series-cyan: #22d3ee;
+  --series-sky: #38bdf8;
+  --series-rose: #f472b6;
+  --series-orange: #fb923c;
+  --series-indigo: #818cf8;
+  --series-magenta: #e879f9;
+}
+
+[data-theme='light'] {
+  --series-amber: #805500;
+  --series-gold: var(--series-amber);
+  --series-blue: #285a93;
+  --series-light-blue: var(--series-blue);
+  --series-violet: #70449a;
+  --series-orchid: var(--series-violet);
+  --series-cyan: #006873;
+  --series-sky: var(--series-cyan);
+  --series-rose: #9d386b;
+  --series-orange: #914816;
+  --series-indigo: #514fa0;
+  --series-magenta: #91388a;
+}
+
 /* Professional chart workbench: each pane has its own readable price axis. */
 .chart-workbench {
   container-type: inline-size;
@@ -458,7 +534,7 @@ button {
 .chart-date-label, .chart-measure-form label { display: flex;
   align-items: center; flex-wrap: wrap; gap: 4px; }
 .chart-workbench input[type="date"] { min-width: 0; max-width: 138px;
-  border: 1px solid var(--border-strong); padding: 3px;
+  border: 1px solid var(--border-control); padding: 3px;
   border-radius: 3px; background: var(--bg-surface-1); }
 .chart-scroll-body { min-height: 0; flex: 1; overflow: auto;
   overscroll-behavior: contain; }
@@ -531,7 +607,7 @@ button {
 .chart-settings-select { display: flex; justify-content: space-between;
   gap: 8px; color: var(--text-secondary); }
 .chart-settings-select select { background: var(--bg-surface-1);
-  border: 1px solid var(--border-strong); padding: 4px; }
+  border: 1px solid var(--border-control); padding: 4px; }
 .chart-expanded-target { overflow: hidden; border-radius: var(--radius-lg); }
 .chart-expanded .chart-pane-main .chart-pane-canvas { height: 36dvh; }
 @media (max-width: 560px) {
@@ -546,4 +622,103 @@ button {
 }
 @media (max-height: 600px) {
   .chart-readout { position: static; }
+}
+
+/* 报告随分栏宽度重排，拖动时保留正文、按钮与草稿的实例。 */
+.report-panel { container: report / inline-size; }
+.report-top {
+  flex: 0 1 auto;
+  max-height: 55%;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+.report-toolbar {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 8px;
+}
+.report-actions, .report-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.report-actions > *, .report-meta > * {
+  flex: none;
+  max-width: 100%;
+}
+.report-time { flex-basis: 100%; }
+.report-actions button { min-height: 28px; white-space: nowrap; }
+.report-meta > span { white-space: nowrap; }
+.report-meta > .report-time { white-space: normal; }
+.report-time > span { white-space: nowrap; }
+.report-tabs { padding-inline: 8px; }
+.report-outline { display: none; }
+.report-top [data-testid='salvage-notice'] {
+  margin-inline: 8px;
+  overflow-wrap: anywhere;
+}
+[data-report-popover] {
+  position: fixed;
+  visibility: hidden;
+  z-index: 40;
+  top: 0;
+  left: 0;
+  width: min(320px, calc(100vw - 16px));
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+[data-report-popover='start'] { width: min(360px, calc(100vw - 16px)); }
+[data-report-popover][data-inline] {
+  position: static;
+  visibility: visible;
+  max-width: 100%;
+  margin-block-start: 4px;
+}
+@container report (min-width: 520px) {
+  .report-toolbar { padding: 8px 12px; }
+  .report-tabs { padding-inline: 12px; }
+  .report-time { flex-basis: auto; }
+}
+@container report (min-width: 900px) {
+  .report-toolbar {
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+  }
+  .report-actions { margin-inline-start: auto; }
+  .report-outline { display: block; }
+}
+@media print {
+  :root[data-theme] {
+    color-scheme: light !important;
+    --bg-canvas: white;
+    --bg-surface-1: white;
+    --bg-surface-2: white;
+    --bg-surface-3: white;
+    --text-primary: #111;
+    --text-secondary: #333;
+    --text-tertiary: #444;
+    --accent: #11603f;
+    --warn: #754806;
+    --chart-up: #ae3341;
+    --chart-down: #176342;
+  }
+  .report-panel { container-type: normal; }
+  .report-top { display: block; max-height: none; overflow: visible; }
+  .report-top > section,
+  .report-outline,
+  .report-top button:not([data-testid='trust-badge']),
+  .report-panel figcaption button,
+  .report-panel article button[aria-expanded],
+  .report-panel [data-report-source-trigger],
+  .report-panel [data-testid='trust-badge'] svg,
+  body:has(.report-panel) [role='dialog'],
+  body:has(.report-panel) [data-sonner-toaster] { display: none !important; }
+  .report-panel [data-testid='trust-badge'] { color: #222; border: 0; }
 }

@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { ReportLibraryClient } from '@/components/library/ReportLibraryClient';
 import { UserMenu } from '@/components/auth/UserMenu';
 import { copy } from '@/lib/copy';
+import { ThemeSelect } from '@/components/ui/ThemeSelect';
 import { serverApi } from '@/lib/serverApi';
 import { DEFAULT_LIBRARY_SCOPE, isScopeTab, type ScopeTab } from '@/lib/library';
 import type { Capabilities, LibraryResponse } from '@/lib/types';
@@ -49,20 +50,21 @@ export default async function ReportsPage({ searchParams }: PageProps) {
 
   return (
     <main className="mx-auto flex h-dvh w-full max-w-[960px] flex-col overflow-hidden px-4 py-5">
-      <header className="mb-3 flex items-baseline justify-between gap-3">
+      <header className="mb-3 flex flex-wrap items-baseline justify-between gap-3">
         <div>
           <h1 className="text-[15px] font-semibold tracking-tight text-[var(--text-primary)]">
             {copy.library.title}
           </h1>
           <p className="mt-0.5 text-[11px] text-[var(--text-tertiary)]">{copy.library.subtitle}</p>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
           <Link
             href="/"
             className="text-[11.5px] text-[var(--text-secondary)] underline-offset-2 hover:text-[var(--text-primary)] hover:underline"
           >
             {copy.library.backHome}
           </Link>
+          <ThemeSelect />
           <UserMenu />
         </div>
       </header>

@@ -78,7 +78,7 @@ export function CommandPalette({
 }: CommandPaletteProps) {
   const open = useUiStore((state) => state.commandPaletteOpen);
   const toggle = useUiStore((state) => state.toggleCommandPalette);
-  const setTheme = useUiStore((state) => state.setTheme);
+  const toggleTheme = useUiStore((state) => state.toggleTheme);
   const theme = useUiStore((state) => state.theme);
   const resetLayout = useUiStore((state) => state.resetLayout);
   const [query, setQuery] = useState('');
@@ -244,10 +244,10 @@ export function CommandPalette({
       },
       {
         id: 'theme',
-        label: `${copy.command.actions.toggleTheme}（当前 ${theme === 'dark' ? '暗色' : theme === 'light' ? '亮色' : '跟随系统'}）`,
+        label: `${copy.command.actions.toggleTheme}（当前 ${copy.appearance[theme]}）`,
         group: copy.command.groups.theme,
         run: () => {
-          setTheme(theme === 'dark' ? 'light' : 'dark');
+          toggleTheme();
           toggle(false);
         },
       },
@@ -272,7 +272,7 @@ export function CommandPalette({
     recentReports,
     reports,
     resetLayout,
-    setTheme,
+    toggleTheme,
     theme,
     toggle,
   ]);

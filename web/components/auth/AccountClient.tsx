@@ -22,6 +22,7 @@ import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { Input } from '../ui/Input';
 import { Skeleton } from '../ui/Skeleton';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/Tabs';
+import { ThemeSelect } from '../ui/ThemeSelect';
 import { notify } from '../ui/Toast';
 import { ChangePasswordForm } from './ChangePasswordForm';
 import { DeleteAccountDialog } from './DeleteAccountDialog';
@@ -536,8 +537,8 @@ export function AccountClient() {
   }, [queryClient]);
 
   return (
-    <main className="mx-auto flex min-h-dvh w-full max-w-[880px] flex-col px-4 py-5">
-      <header className="mb-5 flex items-center justify-between gap-3">
+    <main className="mx-auto flex h-dvh w-full max-w-[880px] flex-col overflow-y-auto px-4 py-5">
+      <header className="mb-5 flex flex-wrap items-center justify-between gap-3">
         <Link
           href="/"
           className="flex items-center gap-1.5 text-[12px] text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
@@ -545,8 +546,9 @@ export function AccountClient() {
           <ArrowLeft className="size-3.5" aria-hidden="true" />
           {copy.library.backHome}
         </Link>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <QuotaChip showUnlimited />
+          <ThemeSelect />
           <UserMenu />
         </div>
       </header>

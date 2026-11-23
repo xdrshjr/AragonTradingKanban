@@ -1,28 +1,21 @@
 'use client';
 
-import { ArrowUpRight, Clock, Download, ListTree, MessageCircleQuestion, RefreshCw } from 'lucide-react';
+import { ArrowUpRight } from 'lucide-react';
 import dynamic from 'next/dynamic';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
-import { cn } from '@/lib/cn';
 import { KEY_METRICS_BLOCK_ID, blockIdOf, parseBlockId, sectionIdOf } from '@/lib/blocks';
 import { copy } from '@/lib/copy';
-import { costLabel, dateTime, relativeTime } from '@/lib/format';
-import { missingCounts } from '@/lib/grounding';
+import { dateTime } from '@/lib/format';
 import { useUiStore } from '@/lib/store';
 import type { ReportDetail, ReportSummary, SourceRef } from '@/lib/types';
 
-import { Badge, Tag } from '../ui/Badge';
-import { IconButton } from '../ui/Button';
+import { Badge } from '../ui/Badge';
 import { EmptyReportState } from './EmptyReportState';
-import { HistoricalBanner } from './HistoricalBanner';
-import { DiffBadge } from './DiffBadge';
+import { ReportHeader } from './ReportHeader';
 import { ReportRenderer } from './ReportRenderer';
 import { SourceDrawer } from './SourceDrawer';
-import { VersionSwitcher } from './VersionSwitcher';
-import { WorkflowMeta } from './WorkflowMeta';
 import { MetricGrid } from './blocks/MetricsBlock';
-import { GenerateButton } from '../generation/GenerateButton';
 import { ReportAssistant } from '../ask/ReportAssistant';
 
 /** ★A5：顶层容器 id —— 与后端 `numeric_claims.extract_claims()` 里的 block_id 逐字一致。 */
@@ -45,19 +38,6 @@ const ReadingView = dynamic(() => import('./ReadingView').then((module) => modul
  * Lazy for the same reason as everything else here: an unused entry is weight.
  */
 const RangeHint = dynamic(() => import('./RangeHint').then((module) => module.RangeHint), {
-  ssr: false,
-  loading: () => null,
-});
-
-/**
- * ★v6 G1：可信度徽标只在**这份报告真的有 `quality.grounding`** 时才需要，
- * 所以它是一个 async chunk —— 没有核验记录的报告（早期版本、临时版、mock）
- * 连这几 KB 都不下载。AC-35 的首屏预算因此不变（AC-52 同理）。
- */
-const SalvageNotice = dynamic(() => import('./SalvageNotice').then((module) => module.SalvageNotice), {
-  ssr: false,
-});
-const TrustBadge = dynamic(() => import('./TrustBadge').then((module) => module.TrustBadge), {
   ssr: false,
   loading: () => null,
 });
@@ -128,42 +108,19 @@ export interface ReportPanelProps {
  * between chapters, versions and sources lives in the sticky header; the body is
  * the document itself and nothing else.
  */
-export function ReportPanel({
-  instrumentName,
-  instrumentSymbol = '',
-  conversationAvailable = false,
-  askMaxQuestionChars = 500,
-  timezone,
-  reports,
-  detail,
-  generating,
-  generateDisabled,
-  onGenerate,
-  onSelectVersion,
-  onTogglePin,
-  onToggleArchive,
-  onDelete,
-  onExport,
-  deepAvailable = false,
-  askDailyLimit = 30,
-  diffCount,
-  onCompare,
-  scheduleEnabled = false,
-  onOpenSchedule,
-  initialSection,
-  initialBlockId,
-  compareTriggerRef,
-  view = 'tabs',
-  onViewChange,
-  range = null,
-  onClearRange,
-  groundingEnabled = true,
-  history,
-}: ReportPanelProps) {
+export function ReportPanel(props: ReportPanelProps) {
+  const {
+    instrumentName, instrumentSymbol = '', conversationAvailable = false,
+    askMaxQuestionChars = 500, timezone, detail, generating, generateDisabled,
+    onGenerate, deepAvailable = false, askDailyLimit = 30, initialSection,
+    initialBlockId, view = 'tabs', range = null, onClearRange,
+    groundingEnabled = true, history,
+  } = props;
   const scrollRef = useRef<HTMLDivElement | null>(null);
-  const tabsRef = useRef<HTMLDivElement | null>(null);
+  const tocButtonRef = useRef<HTMLButtonElement>(null);
+  const readingNavigation = useRef<((id: string) => void) | null>(null);
   const [activeSection, setActiveSection] = useState<string>('all');
-  const [showToc, setShowToc] = useState(false);
+
   const askOpen = useUiStore((state) => state.assistantOpen);
   const setAskOpen = useUiStore((state) => state.setAssistantOpen);
   const lastAskTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -187,12 +144,6 @@ export function ReportPanel({
     Boolean(history?.latestReportId) &&
     Boolean(summary) &&
     summary?.id !== history?.latestReportId;
-  /**
-   * ★v14（U4 / §23.5.4）：损坏的 doc 仍然**可读**（后端给的是能通过 `ReportDoc` 的
-   * 最小壳），所以这里只把徽标切到 warn 并给一行指引，不隐藏任何内容。
-   */
-  const corrupt = detail?.integrity === 'corrupt';
-
   useEffect(() => {
     if (!detail?.doc) setAskOpen(false);
   }, [detail?.doc, setAskOpen]);
@@ -236,9 +187,6 @@ export function ReportPanel({
     activeSection === 'all'
       ? sectionsWithBlocks
       : sectionsWithBlocks.filter((section) => section.id === activeSection);
-
-  const stance = doc?.rating.stance ?? 'watch';
-  const stanceTone = stance === 'buy' ? 'up' : stance === 'sell' ? 'down' : 'neutral';
 
   const jumpToBlock = useCallback(
     (blockId: string | null, sectionId: string) => {
@@ -311,46 +259,13 @@ export function ReportPanel({
     return () => clearTimeout(timer);
   }, [initialBlockId, initialSection]);
 
-  const handleExportMenu = useCallback(
-    (format: 'html' | 'md', reportId?: string) => {
-      onExport(format, reportId);
-    },
-    [onExport],
-  );
-
-  /**
-   * §11.1 / AC-16: the section tabs are reachable and switchable with the
-   * keyboard alone — ←/→ cycle, Home/End jump, and focus follows the selection.
-   */
-  const handleTabKeyDown = useCallback(
-    (event: React.KeyboardEvent<HTMLDivElement>) => {
-      const order = ['all', ...sections.map((section) => section.id)];
-      const index = Math.max(0, order.indexOf(activeSection));
-      let next = index;
-      switch (event.key) {
-        case 'ArrowRight':
-          next = (index + 1) % order.length;
-          break;
-        case 'ArrowLeft':
-          next = (index - 1 + order.length) % order.length;
-          break;
-        case 'Home':
-          next = 0;
-          break;
-        case 'End':
-          next = order.length - 1;
-          break;
-        default:
-          return;
-      }
-      event.preventDefault();
-      const target = order[next];
-      if (!target) return;
-      setActiveSection(target);
-      tabsRef.current?.querySelector<HTMLElement>(`#report-tab-${CSS.escape(target)}`)?.focus();
-    },
-    [activeSection, sections],
-  );
+  const navigateSection = useCallback((id: string) => {
+    if (view === 'full' && readingNavigation.current) {
+      readingNavigation.current(id);
+      return;
+    }
+    setActiveSection(id);
+  }, [view]);
 
   /**
    * When every section is shown, the panel already prints `section.title` as an
@@ -360,7 +275,7 @@ export function ReportPanel({
    * The filter now lives in `sectionsWithBlocks`, where the block ids are derived —
    * so the ids stay aligned with the **document**, not with the filtered list.
    */
-  if (!doc) {
+  if (!doc || !detail) {
     return (
       <section aria-label="投研报告" className="flex h-full min-w-0 flex-col bg-[var(--bg-canvas)]">
         <EmptyReportState
@@ -377,201 +292,38 @@ export function ReportPanel({
     <section
       aria-label="投研报告"
       data-print="full"
-      className="relative flex h-full min-w-0 flex-col overflow-hidden bg-[var(--bg-canvas)]"
+      className="report-panel relative flex h-full min-w-0 flex-col overflow-hidden bg-[var(--bg-surface-1)]"
     >
-      <header className="shrink-0 border-b border-[var(--border-subtle)] bg-[var(--bg-canvas)]/95 backdrop-blur">
-        <div className="flex items-center gap-2 px-3 py-1.5">
-          <Badge tone={stanceTone === 'up' ? 'up' : stanceTone === 'down' ? 'down' : 'neutral'}>
-            {copy.report.stance[stance]}
-          </Badge>
-          {doc.rating.conviction ? <Tag title="信心">信心 {doc.rating.conviction}/5</Tag> : null}
-          {doc.rating.targetPrice ? <Tag title="目标价">目标 {doc.rating.targetPrice.toFixed(2)}</Tag> : null}
-          {doc.rating.upsidePct !== null && doc.rating.upsidePct !== undefined ? (
-            <Tag title="上行空间">{doc.rating.upsidePct > 0 ? '+' : ''}{doc.rating.upsidePct.toFixed(1)}%</Tag>
-          ) : null}
-          {doc.provisional ? <Badge tone="warn">{copy.report.provisional}</Badge> : null}
-          {summary?.status === 'degraded' ? (
-            <Badge
-              tone="warn"
-              title={`接地率 ${((summary.quality.groundedRatio ?? 0) * 100).toFixed(0)}%${
-                summary.quality.ungroundedCount
-                  ? ` · ${missingCounts(summary.quality.grounding).distinct || summary.quality.ungroundedCount} 个不同数值（共 ${summary.quality.ungroundedCount} 次引用）未能在快照中找到来源`
-                  : ''
-              }`}
-            >
-              {copy.report.degraded}
-            </Badge>
-          ) : null}
-          {summary?.quality.source === 'mock' ? <Badge tone="info">{copy.report.mock}</Badge> : null}
-          {/* ★v6 G1：`grounding == null`（无数据 / 早期报告 / 能力关闭）时组件自己返回 null。 */}
-          {summary ? (
-            <TrustBadge
-              quality={summary.quality.grounding ?? null}
-              // ★v12（S3/S4）：格式收敛与"从正文还原"与接地率同处一个抽屉（见 TrustBadge 注释）。
-              clamp={summary.quality.clamp ?? null}
-              salvage={summary.quality.salvage ?? null}
-              reportId={summary.id}
-              onJump={jumpToBlockById}
-            />
-          ) : null}
-          {/* ★v9（K5）：抢救可见。`used === false` 或老报告没有这个键 ⇒ 什么都不渲染。 */}
-          {summary ? <SalvageNotice salvage={summary.quality.salvage ?? null} /> : null}
+      <div className="report-top">
+        <ReportHeader
+          {...props}
+          detail={detail}
+          activeSection={activeSection}
+          onNavigate={navigateSection}
+          onJump={jumpToBlockById}
+          isHistorical={isHistorical}
+          askOpen={askOpen}
+          onToggleAsk={() => setAskOpen(!askOpen)}
+          modeButtonRef={modeButtonRef}
+          tocButtonRef={tocButtonRef}
+          lastAskTriggerRef={lastAskTriggerRef}
+        />
 
-          {/* ★v16：按哪个研究流程生成的；旧报告无 `quality.workflow` ⇒ 不渲染。 */}
-          {summary ? <WorkflowMeta workflow={summary.quality.workflow ?? null} /> : null}
-
-          <div className="ml-auto flex items-center gap-1">
-            {/* ★v6 G2b：模式切换。`router.replace` 只改 `view`，不动 `range`（AC-64）。 */}
-            <ReadingModeSwitch
-              value={view}
-              onChange={onViewChange}
-              disabled={generating}
-              buttonRef={modeButtonRef}
-            />
-            <span className="hidden text-[10.5px] text-[var(--text-tertiary)] sm:inline" suppressHydrationWarning>
-              {copy.report.generatedAt} {relativeTime(summary?.generatedAt)}
-              {summary ? ` · ${costLabel(summary.costUsd, summary.costKnown, summary.quality.cost)}` : ''}
-            </span>
-            <VersionSwitcher
-              reports={reports}
-              activeId={summary?.id ?? null}
-              onSelect={onSelectVersion}
-              onPin={onTogglePin}
-              onArchive={onToggleArchive}
-              onDelete={onDelete}
-              onExport={handleExportMenu}
-              disabled={generating}
-            />
-            {scheduleEnabled && onOpenSchedule ? (
-              <IconButton label={copy.schedule.open} onClick={onOpenSchedule}>
-                <Clock className="size-3.5" />
-              </IconButton>
-            ) : null}
-            {diffCount !== undefined && diffCount > 0 && onCompare ? (
-              <DiffBadge count={diffCount} onClick={onCompare} triggerRef={compareTriggerRef} />
-            ) : null}
-            <IconButton label={copy.report.exportHtml} onClick={() => handleExportMenu('html', summary?.id)}>
-              <Download className="size-3.5" />
-            </IconButton>
-            {/* A1: the ask entry. Lazy panel; this button is its focus-return target. */}
-            <IconButton
-              ref={lastAskTriggerRef}
-              label={copy.ask.open}
-              aria-expanded={askOpen}
-              aria-controls="aragon-ai-assistant"
-              onClick={(event) => {
-                lastAskTriggerRef.current = event.currentTarget;
-                setAskOpen(!askOpen);
-              }}
-            >
-              <MessageCircleQuestion className="size-3.5" />
-            </IconButton>
-            <GenerateButton
-              onGenerate={onGenerate}
-              generating={generating}
-              disabled={generateDisabled}
-              size="sm"
-              variant="secondary"
-            >
-              <RefreshCw className="size-3" aria-hidden="true" />
-              {generating ? copy.report.generating : copy.report.regenerate}
-            </GenerateButton>
-          </div>
-        </div>
-
-        {/* ★v14（U2 / AC-141）：历史版本横幅。常驻（不是 toast）——否则读者会忘了自己在看历史。 */}
-        {isHistorical && summary && history ? (
-          <HistoricalBanner
-            version={summary.version}
-            generatedAt={summary.generatedAt}
-            latestVersion={history.latestVersion ?? summary.version}
-            latestGeneratedAt={history.latestGeneratedAt}
-            onBackToLatest={history.onBackToLatest}
-            onBaseThisVersion={() => history.onBaseThisVersion(summary.id)}
-            onCompare={onCompare}
-            busy={generating}
+        {/* ★v6 G2a：联动条在**两种视图里位置相同** —— 报告头下方、章节内容之上。
+            读者切换阅读模式时，"这段行情关联哪几段"不该跟着换位置（§19.5.7）。 */}
+        {range && summary ? (
+          <RangeHint
+            reportId={summary.id}
+            from={range.from}
+            to={range.to}
+            onClear={() => onClearRange?.()}
+            onJumpToBlock={jumpToBlockById}
+            className="shrink-0"
           />
         ) : null}
-        {corrupt ? (
-          <p className="border-b border-[var(--warn)]/30 bg-[var(--warn-weak)] px-3 py-1.5 text-[11px] text-[var(--warn)]">
-            {copy.library.integrityCorruptHint}
-          </p>
-        ) : null}
+      </div>
 
-        <div className="flex items-center gap-2 px-3 pb-1.5">
-          <div
-            role="tablist"
-            ref={tabsRef}
-            aria-label={copy.report.tabs}
-            onKeyDown={handleTabKeyDown}
-            className="flex min-w-0 items-center gap-0.5 overflow-x-auto"
-          >
-            <SectionTab
-              id="all"
-              active={activeSection === 'all'}
-              onSelect={setActiveSection}
-              controls="report-section-all"
-            >
-              全部
-            </SectionTab>
-            {sections.map((section) => (
-              <SectionTab
-                key={section.id}
-                id={section.id}
-                active={activeSection === section.id}
-                onSelect={setActiveSection}
-                controls={`report-section-${section.id}`}
-              >
-                {section.title}
-              </SectionTab>
-            ))}
-          </div>
-          <IconButton
-            label={copy.report.toc}
-            className="ml-auto"
-            onClick={() => setShowToc((value) => !value)}
-            aria-expanded={showToc}
-          >
-            <ListTree className="size-3.5" />
-          </IconButton>
-        </div>
-
-        {showToc ? (
-          <nav aria-label={copy.report.toc} className="border-t border-[var(--border-subtle)] px-3 py-1.5">
-            <ol className="flex flex-wrap gap-x-3 gap-y-1 text-[11px]">
-              {sections.map((section) => (
-                <li key={section.id}>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setActiveSection(section.id);
-                      setShowToc(false);
-                    }}
-                    className="text-[var(--text-tertiary)] transition-colors hover:text-[var(--accent)]"
-                  >
-                    {section.title}
-                  </button>
-                </li>
-              ))}
-            </ol>
-          </nav>
-        ) : null}
-      </header>
-
-      {/* ★v6 G2a：联动条在**两种视图里位置相同** —— 报告头下方、章节内容之上。
-          读者切换阅读模式时，"这段行情关联哪几段"不该跟着换位置（§19.5.7）。 */}
-      {range && summary ? (
-        <RangeHint
-          reportId={summary.id}
-          from={range.from}
-          to={range.to}
-          onClear={() => onClearRange?.()}
-          onJumpToBlock={jumpToBlockById}
-          className="shrink-0"
-        />
-      ) : null}
-
-      <div ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
+      <div data-print="full" ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
         {view === 'full' && summary ? (
           /* ★v6 G2b：换容器不换渲染器 —— 全文视图复用同一个 `ReportRenderer`（O-7）。 */
           <ReadingView
@@ -579,7 +331,9 @@ export function ReportPanel({
             doc={doc}
             activeSectionId={initialSection ?? undefined}
             highlightBlockId={highlightBlockId}
-            onSectionChange={(sectionId) => setActiveSection(sectionId)}
+            onSectionChange={setActiveSection}
+            navigateRef={readingNavigation}
+            tocButtonRef={tocButtonRef}
             onJumpToBlock={jumpToBlockById}
             onHighlightClear={() => setHighlightBlockId(null)}
             returnFocusRef={modeButtonRef}
@@ -721,95 +475,5 @@ export function ReportPanel({
 
       <SourceDrawer sources={sources} />
     </section>
-  );
-}
-
-/**
- * ★v6 G2b：`章节 | 全文` 分段控件（与 `VersionSwitcher` 同行）。
- *
- * 用 `role="tablist"` 是因为它就是"同一内容的两种视图"，而 `?view=` 的写入由上层用
- * `router.replace` 完成 —— 来回切模式不该污染浏览器后退栈（§19.3.4 的裁决）。
- */
-function ReadingModeSwitch({
-  value,
-  onChange,
-  disabled,
-  buttonRef,
-}: {
-  value: ReadingMode;
-  onChange?: (view: ReadingMode) => void;
-  disabled?: boolean;
-  buttonRef?: React.RefObject<HTMLButtonElement | null>;
-}) {
-  if (!onChange) return null;
-  return (
-    <div
-      role="tablist"
-      aria-label={copy.reading.mode}
-      className="flex items-center gap-0.5 rounded-[var(--radius-sm)] bg-[var(--bg-surface-2)] p-0.5"
-    >
-      {(['tabs', 'full'] as const).map((mode) => {
-        const active = value === mode;
-        return (
-          <button
-            key={mode}
-            ref={mode === 'full' ? buttonRef : undefined}
-            type="button"
-            role="tab"
-            aria-selected={active}
-            disabled={disabled}
-            onClick={() => onChange(mode)}
-            className={cn(
-              'rounded-[calc(var(--radius-sm)-2px)] px-1.5 py-0.5 text-[10.5px] font-medium transition-colors disabled:opacity-50',
-              active
-                ? 'bg-[var(--bg-canvas)] text-[var(--text-primary)] shadow-[var(--shadow-sm)]'
-                : 'text-[var(--text-tertiary)] hover:text-[var(--text-secondary)]',
-            )}
-          >
-            {mode === 'tabs' ? copy.reading.tabs : copy.reading.full}
-          </button>
-        );
-      })}
-    </div>
-  );
-}
-
-function SectionTab({
-  id,
-  active,
-  onSelect,
-  controls,
-  children,
-}: {
-  id: string;
-  active: boolean;
-  onSelect: (id: string) => void;
-  controls?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      role="tab"
-      id={`report-tab-${id}`}
-      aria-selected={active}
-      aria-controls={controls}
-      tabIndex={active ? 0 : -1}
-      onClick={() => onSelect(id)}
-      className={cn(
-        'relative shrink-0 select-none rounded-[var(--radius-sm)] px-2 py-1 text-[11.5px] font-medium transition-colors',
-        active
-          ? 'bg-[var(--bg-surface-2)] text-[var(--text-primary)]'
-          : 'text-[var(--text-tertiary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-secondary)]',
-      )}
-    >
-      {children}
-      {active ? (
-        <span
-          aria-hidden="true"
-          className="absolute inset-x-1.5 -bottom-px h-[2px] rounded-full bg-[var(--accent)]"
-        />
-      ) : null}
-    </button>
   );
 }

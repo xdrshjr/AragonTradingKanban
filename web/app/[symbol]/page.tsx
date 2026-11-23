@@ -95,8 +95,6 @@ type WorkspaceSearchParams = {
   block?: string | string[];
   /** ★v6 G2b: `?view=full` — 全文视图；缺省 `tabs`（既有行为一行不改）。 */
   view?: string | string[];
-  /** ★v6 G2a: `?range=2025-03-01..2025-04-15` — K 线 brush 生成的区间。 */
-  range?: string | string[];
   /** ★PCD-3: `?tf=1w` / `?win=3y` / `?adj=hfq` — 图表口径。 */
   tf?: string | string[];
   win?: string | string[];
@@ -109,21 +107,8 @@ function firstValue(value: string | string[] | undefined): string | null {
 }
 
 /**
- * `?range=A..B` → `{from, to}`。**非法即丢弃**（返回 null，不做任何猜测）：
- * URL 是用户可手改的地方，不能让它成为 500 的入口（§19.5.7 / AC-64）。
- */
-function parseRangeParam(value: string | null | undefined): { from: string; to: string } | null {
-  if (!value) return null;
-  const [from, to] = value.split('..');
-  if (!from || !to) return null;
-  const iso = /^\d{4}-\d{2}-\d{2}$/;
-  if (!iso.test(from) || !iso.test(to) || from > to) return null;
-  return { from, to };
-}
-
-/**
  * ★PCD-3：图表口径也是链接的一部分（`?tf=1w&win=3y&adj=hfq`）。
- * 不合法值丢弃而不是报错——与 `parseRangeParam` 同一份宽容。
+ * 不合法值使用默认口径。
  */
 function parseChartView(query: WorkspaceSearchParams): ChartView {
   const timeframe = firstValue(query.tf);
@@ -173,7 +158,6 @@ export default async function WorkspacePage({
         initialSection={section}
         initialBlockId={block}
         initialView={firstValue(query.view) === 'full' ? 'full' : 'tabs'}
-        initialRange={parseRangeParam(firstValue(query.range))}
         initialChartView={parseChartView(query)}
       />
     </>

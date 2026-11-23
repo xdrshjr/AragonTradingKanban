@@ -11,8 +11,8 @@
   --xy-edge-stroke-selected-default: var(--accent);
   --xy-connectionline-stroke-default: var(--accent);
   --xy-minimap-background-color-default: var(--bg-surface-1);
-  --xy-minimap-mask-background-color-default: rgba(0, 0, 0, 0.35);
-  --xy-minimap-node-background-color-default: var(--border-strong);
+  --xy-minimap-mask-background-color-default: var(--bg-overlay);
+  --xy-minimap-node-background-color-default: var(--text-tertiary);
   --xy-selection-background-color-default: var(--accent-weak);
   --xy-selection-border-default: 1px dashed var(--accent);
   --xy-handle-background-color-default: var(--bg-surface-3);

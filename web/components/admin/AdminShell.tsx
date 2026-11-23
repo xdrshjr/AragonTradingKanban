@@ -13,6 +13,7 @@ import { copyAdmin } from '@/lib/copy.admin';
 
 import { UserMenu } from '../auth/UserMenu';
 import { BrandMark } from '../ui/BrandMark';
+import { ThemeSelect } from '../ui/ThemeSelect';
 import { adminKeys } from './keys';
 
 interface NavItem {
@@ -99,9 +100,9 @@ export function AdminShell({ children, fullBleed }: { children: React.ReactNode;
         {copyAdmin.nav.skip}
       </a>
 
-      <header className="flex h-[var(--header-h)] shrink-0 items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--bg-surface-1)] px-4">
+      <header className="flex min-h-[var(--header-h)] flex-wrap shrink-0 items-center justify-between gap-3 border-b border-[var(--border-subtle)] bg-[var(--bg-surface-1)] px-4">
         <div className="flex min-w-0 items-center gap-3">
-          <Link href="/" className="flex items-center gap-2" aria-label={`${copy.brand} ${copy.brandSuffix}`}>
+          <Link href="/" className="flex items-center gap-2" aria-label={copy.brandHome}>
             <BrandMark />
             <span className="hidden text-[13px] font-semibold tracking-tight sm:inline">{copy.brand}</span>
           </Link>
@@ -135,6 +136,7 @@ export function AdminShell({ children, fullBleed }: { children: React.ReactNode;
             <ArrowLeft className="size-3.5" aria-hidden="true" />
             {copyAdmin.backHome}
           </Link>
+          <ThemeSelect />
           <UserMenu />
         </div>
       </header>
@@ -169,7 +171,7 @@ export function AdminShell({ children, fullBleed }: { children: React.ReactNode;
                     {item.badge ? (
                       <span
                         title={fill(copyAdmin.nav.pendingBadge, { n: item.badge })}
-                        className="num ml-auto inline-flex min-w-[18px] items-center justify-center rounded-full bg-[var(--danger)] px-1.5 text-[10.5px] font-semibold leading-[18px] text-white"
+                        className="num ml-auto inline-flex min-w-[18px] items-center justify-center rounded-full bg-[var(--danger)] px-1.5 text-[10.5px] font-semibold leading-[18px] text-[var(--danger-text)]"
                       >
                         <span aria-hidden="true">{item.badge > 99 ? '99+' : item.badge}</span>
                         <span className="sr-only">{fill(copyAdmin.nav.pendingBadge, { n: item.badge })}</span>

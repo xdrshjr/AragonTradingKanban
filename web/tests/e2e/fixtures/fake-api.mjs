@@ -165,12 +165,10 @@ const GROUNDING_SAMPLE = (() => {
 })();
 
 /**
- * 可信度徽标的三态由 `web/lib/grounding.ts::trustState()` 唯一裁决，判据是
- * **`factMissing === 0` → 「已核验 ok/total」**，否则琥珀「N 个数字未找到依据」。
+ * 可信度徽标由 `web/lib/grounding.ts::trustState()` 裁决。核验比例达到
+ * 90% 时展示已核验数，详情仍可定位有缺口的样本。
  *
- * 因此 fixture 刻意给两版不同的 grounding，五条 e2e 才能同时覆盖两态：
- *
- * - **v1**：`factClaims 12 / factMissing 1` + 一条可点击的样本 → 琥珀态 + 展开跳转；
+ * - **v1**：`factClaims 12 / factMissing 1` → 「已核验 11/12」，含一条可点击样本；
  * - **v2 / v3**（`isLatest`）：`factClaims 12 / factMissing 0` → 「已核验 12/12」。
  *
  * 两版的 `ungroundedCount` 都等于 `grounding.factMissing`（AC-61），`samples` 只出现在
@@ -1217,11 +1215,12 @@ const routes = [
   ['GET', /^\/api\/v1\/reports\/([^/]+)\/export$/, (ctx) => {
     const id = decodeURIComponent(ctx.params[0]);
     const version = versionOfReportId(id);
-    if (!version) {
+    const doc = version ? state.docById.get(docKey(version))
+      : layoutDetails.find(detail => detail.report.id === id)?.doc;
+    if (!doc) {
       sendError(ctx.res, 404, 'not_found', '报告不存在', { reportId: id });
       return;
     }
-    const doc = state.docById.get(docKey(version));
     const format = ctx.query.get('format') ?? 'html';
     const body =
       format === 'md'
@@ -1348,6 +1347,152 @@ function symbolHit() {
   };
 }
 
+// 外观验收专用的标的与角色，保持普通工作台和生成用例的可变版本独立。
+const layoutInstrument = { ...INSTRUMENT, id: 'CN:000001.SZ',
+  symbol: '000001.SZ', name: '外观验收标的', exchange: 'SZSE' };
+const emptyInstrument = { ...layoutInstrument, id: 'CN:000002.SZ',
+  symbol: '000002.SZ', name: '空报告验收标的' };
+const layoutId = (version) => createHash('md5')
+  .update('appearance-v' + version).digest('hex');
+const layoutDetails = Array.from({ length: 14 }, (_, index) => {
+  const version = 14 - index;
+  const base = detailFor(version === 1 ? 1 : 2);
+  const isHistorical = version === 1;
+  return { doc: { ...base.doc, provisional: version === 3 },
+    report: { ...base.report, version, id: layoutId(version),
+    provisional: version === 3, status: version === 4 ? 'degraded' : 'ready',
+    instrumentId: layoutInstrument.id, isLatest: index === 0,
+    quality: { ...base.report.quality,
+      grounding: version === 5 ? null : base.report.quality.grounding,
+      workflow: { source: 'published', version: 1, adherence: 'partial',
+        templateName: '现金流估值核查 · LongResearchWorkflow'.repeat(4) },
+      salvage: { used: isHistorical, droppedKeys: 0, droppedSections: 0,
+        droppedBlocks: 1, reasons: ['来源字段缺失', '序列样本不完整'] },
+    } } };
+});
+
+function layoutScenario(ctx) {
+  const path = decodeURIComponent(ctx.path);
+  const base = '/api/v1/instruments/' + layoutInstrument.id;
+  const empty = '/api/v1/instruments/' + emptyInstrument.id;
+  if (path === '/api/v1/instruments' &&
+      [layoutInstrument.id, emptyInstrument.id].includes(ctx.query.get('ids'))) {
+    send(ctx.res, 200, { items: [ctx.query.get('ids') === emptyInstrument.id
+      ? emptyInstrument : layoutInstrument] });
+  } else if (path === empty + '/reports') {
+    send(ctx.res, 200, { items: [], total: 0 });
+  } else if (path === empty + '/reports/latest') {
+    sendError(ctx.res, 404, 'report_not_found', '还没有投研报告');
+  } else if (path === base + '/reports') {
+    send(ctx.res, 200, { items: layoutDetails.map((d) => d.report),
+      total: layoutDetails.length });
+  } else if (path === base + '/reports/latest') {
+    send(ctx.res, 200, layoutDetails[0]);
+  } else if (path === base + '/bars') {
+    send(ctx.res, 200, { ...barsResponse(layoutInstrument.id, ctx.query),
+      instrument: layoutInstrument });
+  } else if (path.startsWith('/api/v1/reports/')) {
+    const [, , , , id, action, other] = path.split('/');
+    const detail = layoutDetails.find((row) => row.report.id === id);
+    if (!detail) return false;
+    if (!action && ctx.req.method === 'GET') send(ctx.res, 200, detail);
+    else if (action === 'blocks') send(ctx.res, 200, blocksResponse(id, ctx.query));
+    else if (action === 'diff') {
+      const target = layoutDetails.find(row => row.report.id === other);
+      if (!target) return false;
+      const sourceId = (row) => reportId(row.report.version === 1 ? 1 : 2);
+      send(ctx.res, 200, { ...diffResponse(sourceId(detail), sourceId(target)),
+        a: id, b: other });
+    }
+    else return false;
+  } else return false;
+  return true;
+}
+
+const roles = JSON.parse(readFileSync(locateFixture(
+  'contracts/permissions.json'), 'utf8')).roles;
+const permissionsFor = (role) => roles[role].flatMap((permission) =>
+  permission.startsWith('@') ? permissionsFor(permission.slice(1)) : permission);
+const workflowDoc = JSON.parse(readFileSync(locateFixture(
+  'contracts/workflow_ops.golden.json'), 'utf8')).ops[0].doc;
+const template = { id: 'appearance', name: '估值核查', description: '',
+  isDefault: true, isBuiltin: false, status: 'active', latestVersion: 1,
+  stepCount: 1, dirty: false, updatedAt: GENERATED_AT[1],
+  updatedByName: '研究员', runs30d: 1 };
+const emptyList = { items: [], total: 0, nextCursor: null };
+const routeTarget = { templateId: template.id, name: template.name, version: 1 };
+const effectiveRoute = { ...routeTarget, source: 'default' };
+const sampleUser = { id: 'research-user', username: 'analyst',
+  displayName: '研究员', role: 'user', status: 'active', locked: false,
+  createdAt: GENERATED_AT[1], lastLoginAt: GENERATED_AT[2] };
+const pendingQuota = { id: 'quota-1', resource: 'report', amount: 2,
+  reason: '复核历史估值', createdAt: GENERATED_AT[1], status: 'pending',
+  user: sampleUser, userRuns7d: 1 };
+const appearanceData = {
+  '/admin/users': { items: [sampleUser], total: 1, nextCursor: null },
+  '/admin/users/research-user': { ...sampleUser, sessions: [], recentRuns: [] },
+  '/admin/workflows/routing': { enabled: true, default: routeTarget,
+    routes: { CN: null, HK: null, US: null },
+    effective: { CN: effectiveRoute, HK: effectiveRoute, US: effectiveRoute } },
+  '/admin/workflows': { enabled: true, defaultTemplateId: template.id,
+    items: [template] },
+  '/admin/workflows/appearance': { meta: template, versions: [],
+    draft: { revision: 1, dirty: false, doc: workflowDoc, validation: {
+      issues: [], errorCount: 0, warningCount: 0, publishable: true, blank: false,
+    } } },
+  '/admin/overview': {
+    users: { total: 2, byRole: { user: 1, admin: 1 }, active7d: 2,
+      disabled: 0, locked: 0 },
+    runs: { today: 1, succeeded: 1, failed: 0, successRate: 1 },
+    runsDaily: [{ day: '2026-02-10', count: 1 }],
+    signups: [{ day: '2026-02-10', count: 2 }],
+    quota: { consumedToday: 1, refundedToday: 0 },
+    topUsers7d: [], recentAudit: [], pendingQuotaRequests: 1,
+  },
+  '/admin/settings': { registrationMode: 'open', authRecoveryEnabled: true,
+    defaultDailyReport: 10, defaultDailyDeepAsk: 10, signupBonus: 0,
+    siteDailyCap: 100 },
+  '/auth/config': { authMode: 'enforced', registrationMode: 'open',
+    registrationOpen: true, passwordPolicy: { min: 8, max: 128, minClasses: 2 },
+    usernamePolicy: { min: 3, max: 20, pattern: '^[A-Za-z0-9_]+$' },
+    captchaKind: 'captcha', recoveryEnabled: true, forceRootPasswordChange: true },
+};
+const appearanceLists = new Set(['/admin/quota-requests',
+  '/admin/audit', '/admin/invites', '/admin/featured-watchlist',
+  '/admin/workflows/appearance/chat', '/admin/workflows/appearance/runs',
+  '/admin/workflows/appearance/trials', '/auth/sessions', '/me/quota-requests',
+  '/me/quota-ledger']);
+
+function roleScenario(ctx) {
+  const match = /(?:^|;\s*)aragon_sid=appearance-(guest|user|admin|forced|unavailable)(?:;|$)/
+    .exec(ctx.req.headers.cookie ?? '');
+  if (!match || ctx.req.method !== 'GET') return false;
+  const role = match[1] === 'forced' ? 'user' : match[1];
+  const path = ctx.path.slice('/api/v1'.length);
+  if (path === '/auth/me' && role === 'unavailable') {
+    sendError(ctx.res, 503, 'unavailable', '身份服务暂不可用');
+  } else if (path === '/auth/me') {
+    const user = role === 'guest' ? null : {
+      id: 'appearance-' + role, role, username: 'researcher',
+      displayName: '研究员', status: 'active', createdAt: GENERATED_AT[1],
+      mustChangePassword: match[1] === 'forced', passwordIsDefault: false,
+    };
+    const bucket = { limit: 10, usedToday: 0, remaining: 10, bonus: 0,
+      resetAt: GENERATED_AT[2], pendingRequest: null };
+    send(ctx.res, 200, { authMode: 'enforced', authenticated: Boolean(user),
+      user, permissions: permissionsFor(role), quota: user ? {
+        report: bucket, deepAsk: bucket, tz: 'Asia/Shanghai',
+      } : null });
+  } else if (path.startsWith('/admin/') && role !== 'admin') {
+    sendError(ctx.res, 403, 'forbidden', '没有权限');
+  } else if (path === '/admin/quota-requests' && ctx.query.get('status') === 'pending') {
+    send(ctx.res, 200, { items: [pendingQuota], total: 1 });
+  } else if (appearanceData[path]) send(ctx.res, 200, appearanceData[path]);
+  else if (appearanceLists.has(path)) send(ctx.res, 200, emptyList);
+  else return false;
+  return true;
+}
+
 const server = createServer(async (req, res) => {
   const url = new URL(req.url ?? '/', `http://${HOST}:${PORT}`);
   const path = url.pathname.replace(/\/+$/, '') || '/';
@@ -1360,6 +1505,7 @@ const server = createServer(async (req, res) => {
 
   const body = req.method === 'GET' ? {} : await readJson(req);
   const ctx = { req, res, path, query: url.searchParams, body, params: [] };
+  if (layoutScenario(ctx) || roleScenario(ctx)) return;
   if (handleAskScenario(ctx, {
     send, sendError, citeAnswer, libraryItem, capabilities: CAPABILITIES,
   })) return;

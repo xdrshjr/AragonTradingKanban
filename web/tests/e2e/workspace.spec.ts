@@ -1,4 +1,5 @@
-import { expect, test } from '@playwright/test';
+import { createHash } from 'node:crypto';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 import { SKIP_REASON, browserAvailable, failIfBrowserRequired } from './fixtures/browser';
 
@@ -27,7 +28,7 @@ test.beforeEach(async ({ page }) => {
 
 test('landing page renders and can resolve a symbol', async ({ page }) => {
   await expect(page.getByRole('heading', { name: '输入一个投资标的' })).toBeVisible();
-  const input = page.getByRole('combobox').first();
+  const input = page.locator('input[role="combobox"]');
   await input.fill(SEED_QUERY);
   await expect(page.getByRole('listbox').getByText('贵州茅台')).toBeVisible();
   await input.press('Enter');
@@ -37,6 +38,8 @@ test('landing page renders and can resolve a symbol', async ({ page }) => {
 test('workspace shows the three columns at 15/34/51', async ({ page }) => {
   await page.goto('/CN:600519.SH');
   await expect(page.getByRole('navigation', { name: '标的列表' })).toBeVisible();
+  await expect(page.getByRole('region', { name: 'K 线面板', exact: true }))
+    .toBeVisible();
 
   const viewport = page.viewportSize();
   expect(viewport?.width).toBe(1440);
@@ -128,10 +131,9 @@ test('keyboard navigation works without a mouse', async ({ page }) => {
 
 test('version switcher lists versions', async ({ page }) => {
   await page.goto('/CN:600519.SH');
-  const trigger = page.getByRole('button', { name: /^v\d+/ }).first();
-  if (!(await trigger.count())) return;
+  const trigger = page.getByRole('button', { name: /^报告版本/ });
   await trigger.click();
-  await expect(page.getByRole('listbox', { name: '报告版本' })).toBeVisible();
+  await expect(page.getByRole('dialog', { name: '报告版本' })).toBeVisible();
 });
 
 test('export produces a downloadable HTML file', async ({ page }) => {
@@ -150,4 +152,215 @@ test('export produces a downloadable HTML file', async ({ page }) => {
 test('unknown symbol shows the not-found state', async ({ page }) => {
   await page.goto('/CN:ZZZZZZ');
   await expect(page.getByText('找不到这个标的')).toBeVisible();
+});
+
+const layoutSymbol = '/CN:000001.SZ';
+const historicalId = createHash('md5').update('appearance-v1').digest('hex');
+const historical = `${layoutSymbol}?report=${historicalId}`;
+const versionTrigger = (page: Page) =>
+  page.getByRole('button', { name: /^报告版本/ });
+const versions = (page: Page) => page.getByRole('dialog', { name: '报告版本' });
+
+async function expectViewportMargin(panel: Locator, page: Page) {
+  const box = (await panel.boundingBox())!;
+  const viewport = page.viewportSize()!;
+  expect(Math.min(box.x, box.y)).toBeGreaterThanOrEqual(7);
+  expect(box.x + box.width).toBeLessThanOrEqual(viewport.width - 7);
+  expect(box.y + box.height).toBeLessThanOrEqual(viewport.height - 7);
+}
+
+for (const viewport of [
+  { width: 320, height: 568 },
+  { width: 844, height: 390 },
+  // 桌面 1440 × 900 放大 200% 后的 CSS 布局视口。
+  { width: 720, height: 450 },
+]) {
+  test(`窄栏 ${viewport.width} 下提示可展开，读者可定位全文末节`, async ({ page }) => {
+    await page.setViewportSize(viewport);
+    await page.goto(historical + '&view=full&range=2025-04-01..2026-02-28');
+    const toc = page.getByRole('button', { name: '目录', exact: true });
+    await expect(toc).toBeFocused();
+    await page.getByRole('button', { name: '看看丢了什么' }).click();
+    await expect(page.getByText('来源字段缺失')).toBeVisible();
+    await page.getByTestId('workflow-meta').locator('summary').click();
+    await expect(page.getByTestId('workflow-meta')).toHaveAttribute('open', '');
+    await expect(page.getByRole('region', { name: '区间联动' })).toContainText(/段/);
+    const top = page.locator('.report-top');
+    const budget = await top.evaluate((node) => ({
+      height: node.getBoundingClientRect().height,
+      panel: node.parentElement!.clientHeight,
+      overflow: node.scrollWidth - node.clientWidth,
+      pageOverflow: document.body.scrollWidth - window.innerWidth,
+    }));
+    expect(budget.height).toBeLessThanOrEqual(budget.panel * 0.55 + 1);
+    expect(budget.overflow).toBeLessThanOrEqual(1);
+    expect(budget.pageOverflow).toBeLessThanOrEqual(1);
+    await toc.click();
+    const last = page.getByRole('navigation', { name: '目录' })
+      .getByRole('button').last();
+    await last.click();
+    await expect(page.locator('[data-reading-section="catalysts"] h2'))
+      .toBeInViewport();
+    await expect.poll(async () => Number(await page.getByRole('progressbar')
+      .getAttribute('aria-valuenow'))).toBeGreaterThan(50);
+
+    const trigger = versionTrigger(page);
+    await trigger.click();
+    await expect(versions(page)).toBeVisible();
+    await expectViewportMargin(versions(page), page);
+    const current = versions(page).locator('button[aria-current="true"]');
+    await expect(current).toContainText('v1');
+    await expect(current).toBeFocused();
+    await expect.poll(() => current.evaluate((item) => {
+      const row = item.getBoundingClientRect();
+      const list = item.closest('[role="dialog"]')!.getBoundingClientRect();
+      return row.top >= list.top - 1 && row.bottom <= list.bottom + 1;
+    })).toBe(true);
+    const exportButton = versions(page).getByRole('button', { name: /导出.*HTML/ })
+      .last();
+    await exportButton.scrollIntoViewIfNeeded();
+    await expect(exportButton).toBeInViewport();
+    const requested = page.waitForRequest((request) =>
+      request.url().includes(historicalId) && request.url().includes('export'));
+    await exportButton.click();
+    await requested;
+  });
+}
+
+test('可信度说明及样本支持键盘关闭和自然的前后停靠点', async ({ page }) => {
+  for (const url of [layoutSymbol, historical]) {
+    await page.goto(url);
+    const badge = page.getByTestId('trust-badge');
+    const dialog = page.getByTestId('trust-badge-panel');
+    for (const key of ['Escape', 'Tab', 'Shift+Tab']) {
+      await badge.press('Enter');
+      const first = url === historical ? dialog.getByRole('link').first() : dialog;
+      await expect(first).toBeFocused();
+      await page.keyboard.press(key);
+      await expect(dialog).toHaveCount(0);
+      if (key === 'Escape') await expect(badge).toBeFocused();
+      if (key === 'Tab') {
+        await expect(page.getByTestId('workflow-meta').locator('summary')).toBeFocused();
+      }
+      if (key === 'Shift+Tab') await expect(badge).not.toBeFocused();
+    }
+  }
+});
+
+test('定位失败时仍可在报告头内选择版本', async ({ page }) => {
+  await page.goto(layoutSymbol);
+  const trigger = versionTrigger(page);
+  await trigger.focus();
+  await trigger.evaluate((button) => {
+    // 定位依赖实际读取的几何接口；失败后必须保留原内容及选择操作。
+    button.getBoundingClientRect = () => { throw new Error('无法测量浮层锚点'); };
+  });
+  await page.keyboard.press('Enter');
+  const inline = page.locator('.report-top').getByRole('dialog', { name: '报告版本' });
+  await expect(inline).toBeVisible();
+  await inline.getByRole('button', { name: /^v1\s/ }).click();
+  await expect(versionTrigger(page)).toHaveText(/v1\b/);
+  await expect(page).toHaveURL(new RegExp(historicalId));
+  await expect(versionTrigger(page)).toBeFocused();
+});
+
+test('全文章节快捷键从当前焦点移动', async ({ page }) => {
+  await page.goto(historical + '&view=full');
+  await expect(page.locator('[data-reading-view]')).toBeVisible();
+  const tabs = page.locator('.report-tabs [role="tab"]');
+  await tabs.last().press('Home');
+  await expect(tabs.first()).toBeFocused();
+  await page.keyboard.press('ArrowRight');
+  await expect(tabs.nth(1)).toBeFocused();
+});
+
+test('清除报告区间后刷新和从首页后退均保留历史版本与清除状态', async ({ page }) => {
+  const range = '2025-04-01..2026-02-28';
+  await page.goto(historical + '&range=' + range);
+  const hint = page.getByRole('region', { name: '区间联动' });
+  await expect(hint).toBeVisible();
+  await hint.getByRole('button', { name: /清除/ }).click();
+  await expect(hint).toHaveCount(0);
+  const url = page.url();
+  expect(new URL(url).searchParams.has('range')).toBe(false);
+  await page.getByRole('link', { name: 'Aragon，返回首页' }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await page.goBack();
+  await expect(page).toHaveURL(url);
+  await expect(versionTrigger(page)).toHaveText(/v1\b/);
+  await expect(hint).toHaveCount(0);
+  await page.reload();
+  await expect(versionTrigger(page)).toHaveText(/v1\b/);
+  await expect(hint).toHaveCount(0);
+});
+
+test('从版本列表打开命令面板后 Esc 关闭当前面板', async ({ page }) => {
+  await page.goto(layoutSymbol);
+  await versionTrigger(page).press('Enter');
+  await expect(versions(page).locator('[aria-current="true"]')).toBeFocused();
+  await page.keyboard.press('Control+k');
+  const command = page.getByRole('dialog', { name: /搜索标的、切换版本/ });
+  await expect(command.getByRole('textbox')).toBeFocused();
+  await page.keyboard.press('Escape');
+  await expect(command).toBeHidden();
+  await expect(versions(page)).toBeHidden();
+});
+
+test('调整分栏和窗口保留章节、触发器节点与追问草稿', async ({ page }) => {
+  await page.goto(layoutSymbol);
+  const chapter = page.getByRole('tab', { name: '估值', exact: true });
+  await chapter.click();
+  const trigger = page.getByRole('button', { name: '追问', exact: true });
+  const original = await trigger.elementHandle();
+  await trigger.click();
+  const draft = page.getByRole('textbox', { name: '追问内容' });
+  await draft.fill('本次估值依赖哪些假设？');
+  const splitter = page.getByRole('separator', { name: '调整 K 线与报告宽度' });
+  const box = (await splitter.boundingBox())!;
+  const y = box.y + 12;
+  await page.mouse.move(box.x + box.width / 2, y);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 230, y, { steps: 8 });
+  await page.mouse.up();
+  await expect(chapter).toHaveAttribute('aria-selected', 'true');
+  await expect(draft).toHaveValue('本次估值依赖哪些假设？');
+  expect(await trigger.evaluate((node, previous) => node === previous, original)).toBe(true);
+  await page.locator('#aragon-ai-assistant')
+    .getByRole('button', { name: '收起 AI 助手' }).click();
+  await trigger.focus();
+  await page.setViewportSize({ width: 1000, height: 800 });
+  await expect(trigger).toBeFocused();
+  await expect(chapter).toHaveAttribute('aria-selected', 'true');
+});
+
+test('章节全部与全文均可打印跨页报告', async ({ page }, testInfo) => {
+  for (const mode of ['tabs', 'full']) {
+    await page.goto(historical + '&view=' + mode);
+    const last = page.locator('#sec-catalysts');
+    await expect(last).toBeVisible();
+    await page.getByRole('combobox', { name: '外观' })
+      .selectOption(mode === 'tabs' ? 'dark' : 'light');
+    await page.emulateMedia({ media: 'print' });
+    await expect(versionTrigger(page)).toHaveCount(0);
+    const article = page.locator('.report-panel article');
+    await expect(article.locator('button[title^="在 K 线中定位"]').first()).toBeVisible();
+    await expect(article.locator('button[aria-label^="查看来源"]').first()).toBeVisible();
+    await expect(page.locator('.report-panel')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+    const hiddenAncestor = await last.evaluate((section) => {
+      let node: HTMLElement | null = section;
+      while (node) {
+        const style = getComputedStyle(node);
+        if (node.scrollHeight > node.clientHeight + 1 &&
+            /^(hidden|auto|scroll|clip)$/.test(style.overflowY)) return node.tagName;
+        node = node.parentElement;
+      }
+      return null;
+    });
+    expect(hiddenAncestor).toBeNull();
+    const pdf = await page.pdf({ format: 'A4', printBackground: true,
+      path: testInfo.outputPath(`报告-${mode}.pdf`) });
+    expect(pdf.toString('latin1').match(/\/Type\s*\/Page\b/g)!.length)
+      .toBeGreaterThan(1);
+    await page.emulateMedia({ media: 'screen' });
+  }
 });

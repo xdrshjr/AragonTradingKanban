@@ -61,7 +61,7 @@ export const CaptchaField = forwardRef<HTMLInputElement, CaptchaFieldProps>(func
           className="min-w-0 flex-1 font-mono tracking-[0.18em]"
         />
         <div
-          className="relative flex h-9 w-[88px] shrink-0 items-center justify-center overflow-hidden rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[#17181c] sm:w-[120px]"
+          className="relative flex h-9 w-[88px] shrink-0 items-center justify-center overflow-hidden rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-surface-2)] sm:w-[120px]"
           aria-busy={loading || undefined}
         >
           {challenge ? (

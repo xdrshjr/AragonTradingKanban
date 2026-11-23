@@ -19,6 +19,8 @@ import {
 } from '@/lib/auth';
 import { copy } from '@/lib/copy';
 import { purgeUserCache, registerOfflineSupport } from '@/lib/offline';
+import { useUiStore } from '@/lib/store';
+import { subscribeTheme } from '@/lib/theme';
 import type { Me } from '@/lib/types';
 
 // ★X6（AC-202）：登录 / 额度两个弹窗是**一次性懒加载**的浮层——第一次被打开时才下载 chunk，
@@ -140,6 +142,13 @@ export function Providers({ children, initialMe = null }: { children: React.Reac
         },
       }),
   );
+
+  useEffect(() => {
+    const { hydrateTheme, syncSystemTheme } = useUiStore.getState();
+    const unsubscribe = subscribeTheme(hydrateTheme, syncSystemTheme);
+    hydrateTheme();
+    return unsubscribe;
+  }, []);
 
   // A5 / §18.4.5：service worker 在这里注册，也就是**每一页**——落在首页的读者
   // 同样要把壳缓存下来，而不是必须先打开一份报告。非生产环境是 no-op。

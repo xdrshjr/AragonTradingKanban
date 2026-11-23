@@ -38,17 +38,16 @@ export function WorkflowMeta({ workflow }: WorkflowMetaProps) {
   const quiet = fallback || workflow.adherence === 'none';
   const hint = fallback ? copy.workflowMeta.fallback : adherenceHint(workflow);
   return (
-    <span
-      data-testid="workflow-meta"
-      data-adherence={workflow.adherence}
-      title={hint}
-      className={cn(
-        'inline-flex max-w-[220px] items-center gap-1 truncate text-[10.5px]',
+    <details data-testid="workflow-meta" data-adherence={workflow.adherence}
+      title={hint} className={cn(
+        'max-w-full text-[10.5px] [overflow-wrap:anywhere]',
         quiet ? 'text-[var(--text-tertiary)]' : 'text-[var(--text-secondary)]',
-      )}
-    >
-      <Workflow className="size-3 shrink-0" aria-hidden="true" />
-      <span className="truncate">{label}</span>
-    </span>
+      )}>
+      <summary className="cursor-pointer rounded-[var(--radius-sm)]">
+        <Workflow className="mr-1 inline size-3" aria-hidden="true" />
+        {label}
+      </summary>
+      <p className="mt-1 pl-3">{hint}</p>
+    </details>
   );
 }

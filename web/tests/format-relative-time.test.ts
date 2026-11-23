@@ -45,7 +45,7 @@ interface ScannedSource {
 const SOURCES: readonly ScannedSource[] = [
   { label: '库页每一行（§23.3.8）', relPath: 'components/library/ReportLibraryRow.tsx', required: true },
   { label: '历史版本横幅（§23.3.3 / AC-142）', relPath: 'components/report/HistoricalBanner.tsx', required: true },
-  { label: '工作台报告头（§23.3.7）', relPath: 'components/report/ReportPanel.tsx', required: true },
+  { label: '工作台报告头（§23.3.7）', relPath: 'components/report/ReportHeader.tsx', required: true },
   { label: '首页最近生成（§23.3.7）', relPath: 'components/library/RecentReports.tsx', required: false },
   { label: '版本切换器（§23.3.3）', relPath: 'components/report/VersionSwitcher.tsx', required: false },
 ];

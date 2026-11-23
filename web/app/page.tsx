@@ -6,6 +6,7 @@ import { RecentReports } from '@/components/library/RecentReports';
 import { LandingSearch } from '@/components/shell/LandingSearch';
 import { UserMenu } from '@/components/auth/UserMenu';
 import { BrandMark } from '@/components/ui/BrandMark';
+import { ThemeSelect } from '@/components/ui/ThemeSelect';
 import { copy } from '@/lib/copy';
 import { serverApi } from '@/lib/serverApi';
 import type { LibraryResponse, WatchlistEntry } from '@/lib/types';
@@ -71,20 +72,21 @@ export default async function LandingPage() {
       className="flex h-dvh min-h-0 w-full flex-col items-center overflow-y-auto px-5 py-10">
       <div className="min-w-0 w-full max-w-[760px] shrink-0">
         <header className="flex min-w-0 flex-wrap items-center justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-2">
+          <Link href="/" aria-label={copy.brandHome} className="flex min-w-0 items-center gap-2">
             <BrandMark size={28} />
             <span className="flex items-baseline gap-1.5">
               <span className="text-[14px] font-semibold tracking-tight">{copy.brand}</span>
               <span className="hidden text-[11.5px] text-[var(--text-tertiary)] sm:inline">{copy.brandSuffix}</span>
             </span>
-          </div>
-          <div className="flex min-w-0 items-center gap-3">
+          </Link>
+          <div className="flex min-w-0 flex-wrap items-center gap-3">
             <Link
               href="/reports"
               className="text-[11.5px] text-[var(--text-secondary)] underline-offset-2 hover:text-[var(--text-primary)] hover:underline"
             >
               {copy.library.open}
             </Link>
+            <ThemeSelect />
             <UserMenu />
           </div>
         </header>

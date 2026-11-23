@@ -11,12 +11,14 @@ import { useVisualViewport } from '../ask/useVisualViewport';
  * faster than a person can read them.
  */
 export function ToastProvider() {
+  const theme = useUiStore((state) => state.resolvedTheme);
   const assistantOpen = useUiStore((state) => state.assistantOpen);
   const viewport = useVisualViewport(assistantOpen);
   const compact = assistantOpen && Boolean(viewport &&
     (viewport.width < 640 || viewport.height < 640));
   return (
     <SonnerToaster
+      theme={theme}
       position={compact ? 'top-left' : 'bottom-left'}
       offset={compact ? {
         top: `${(viewport?.offsetTop ?? 0) + 16}px`,

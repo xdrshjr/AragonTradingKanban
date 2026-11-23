@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
+import { createElement } from 'react';
+import { act, render } from '@testing-library/react';
 
 import { createController } from '@/components/chart/ChartController';
+import { CandleChart } from '@/components/chart/CandleChart';
+import { useUiStore } from '@/lib/store';
 import { MarketSignalSeries } from '@/components/chart/MarketSignalSeries';
 import type {
   Coordinate, CustomSeriesOptions, ICustomSeriesPaneRenderer, UTCTimestamp,
@@ -14,12 +18,16 @@ const charts: ReturnType<typeof fakeChart>[] = [];
 function fakeChart() {
   let range = { from: 0, to: 3 };
   const listeners = new Set<(value: typeof range) => void>();
-  const series: { setData: ReturnType<typeof vi.fn> }[] = [];
-  const add = () => {
-    const line = {
+  const makeSeries = () => ({
       setData: vi.fn(), applyOptions: vi.fn(),
-      createPriceLine: vi.fn((_options: { price: number }) => undefined), removePriceLine: vi.fn(),
-    };
+      createPriceLine: vi.fn((_options: { price: number }) => ({
+        applyOptions: vi.fn(),
+      })), removePriceLine: vi.fn(),
+  });
+  const series: ReturnType<typeof makeSeries>[] = [];
+  const fitContent = vi.fn();
+  const add = () => {
+    const line = makeSeries();
     series.push(line);
     return line;
   };
@@ -34,6 +42,7 @@ function fakeChart() {
     priceScale: () => ({ width: () => 72, applyOptions: vi.fn() }),
     takeScreenshot: () => document.createElement('canvas'),
     timeScale: () => ({
+      fitContent,
       getVisibleLogicalRange: () => range,
       setVisibleLogicalRange: (value: typeof range) => {
         range = value;
@@ -77,6 +86,103 @@ function dataset(): ChartDataset {
 }
 
 describe('同步图表控制器', () => {
+  it('切换外观时更新已有线、参考线与柱点，保留视口和选择', () => {
+    charts.length = 0;
+    const style = document.documentElement.style;
+    const colors = {
+      '--chart-up': '#ae3341', '--chart-down': '#176342',
+      '--series-amber': '#805500', '--series-sky': '#006873',
+      '--text-tertiary': '#58645d',
+    };
+    const controller = createController({
+      containers: { main: document.createElement('div'),
+        volume: document.createElement('div'),
+        oscillator: document.createElement('div') },
+      initialSettings: DEFAULT_CHART_PREFERENCES, onSelection: vi.fn(),
+    });
+    try {
+      const source = dataset();
+      source.indicators.macdHistogram = [null, -.3, .4];
+      controller.setDataset(source);
+      controller.setSelection(1, 'keyboard');
+      controller.setViewport({ from: .1, to: 2.4 });
+      const runtime = controller.snapshotRuntime();
+      const [main, volume, oscillator] = charts;
+      const macdLine = oscillator!.series[1]!;
+      const reference = macdLine.createPriceLine.mock.results[0]!.value!;
+      Object.entries(colors).forEach(([key, value]) =>
+        style.setProperty(key, value));
+      controller.refreshTheme();
+      expect(charts).toHaveLength(3);
+      expect(main!.series[1]!.applyOptions).toHaveBeenCalledWith(
+        expect.objectContaining({ upColor: colors['--chart-up'] }));
+      expect(main!.series[2]!.applyOptions).toHaveBeenCalledWith({
+        color: colors['--series-amber'],
+      });
+      expect(reference.applyOptions).toHaveBeenCalledWith({
+        color: colors['--text-tertiary'],
+      });
+      expect(volume!.series[1]!.setData.mock.lastCall![0][1].color)
+        .toBe(colors['--chart-up']);
+      const points = oscillator!.series[3]!.setData.mock.lastCall![0];
+      expect(points.map((point: { color?: string }) => point.color)).toEqual([
+        undefined, colors['--chart-down'], colors['--chart-up'],
+      ]);
+      expect(controller.snapshotRuntime()).toEqual(runtime);
+      const settings = { ...DEFAULT_CHART_PREFERENCES, oscillator: 'rsi' as const };
+      controller.applySettings(settings);
+      const rsi = oscillator!.series.at(-1)!;
+      controller.refreshTheme();
+      for (const ref of rsi.createPriceLine.mock.results) {
+        expect(ref.value!.applyOptions).toHaveBeenCalledWith({
+          color: colors['--text-tertiary'],
+        });
+      }
+      controller.applySettings({ ...settings, oscillator: 'psy12' });
+      const signal = oscillator!.addCustomSeries.mock.results[0]!.value!;
+      controller.refreshTheme();
+      expect(oscillator!.addCustomSeries).toHaveBeenCalledTimes(1);
+      expect(signal.applyOptions).toHaveBeenCalledWith({
+        color: colors['--series-sky'],
+      });
+      expect(signal.createPriceLine.mock.results[0]!.value!.applyOptions)
+        .toHaveBeenCalledWith({ color: colors['--text-tertiary'] });
+      expect(main!.timeScale().getVisibleLogicalRange()).toEqual(runtime.viewport);
+    } finally {
+      Object.keys(colors).forEach(key => style.removeProperty(key));
+      controller.destroy();
+    }
+  });
+
+  it('简化图切换外观后保留缩放和实例', () => {
+    charts.length = 0;
+    const source = dataset();
+    const ui = render(createElement(CandleChart, {
+      bars: source.bars, indicators: source.indicators,
+      preferences: DEFAULT_CHART_PREFERENCES,
+      tool: 'pan', selection: { index: null, origin: 'latest' },
+      onSelection: vi.fn(), onToolChange: vi.fn(), onMeasurement: vi.fn(),
+      onMessage: vi.fn(), runtimeRef: { current: null },
+    }));
+    const chart = charts[0]!;
+    const scale = chart.timeScale();
+    const range = { from: 1.2, to: 2.6 };
+    scale.setVisibleLogicalRange(range);
+    const style = document.documentElement.style;
+    style.setProperty('--series-amber', '#805500');
+    try {
+      act(() => useUiStore.setState({ resolvedTheme: 'light' }));
+      expect(chart.series[1]!.applyOptions)
+        .toHaveBeenCalledWith({ color: '#805500' });
+      expect(charts).toHaveLength(1);
+      expect(scale.fitContent).toHaveBeenCalledTimes(1);
+      expect(scale.getVisibleLogicalRange()).toEqual(range);
+    } finally {
+      ui.unmount();
+      style.removeProperty('--series-amber');
+      useUiStore.setState({ resolvedTheme: 'dark' });
+    }
+  });
   it('只连接逻辑时间连续的点，孤点独立绘制', () => {
     const ctx = { beginPath: vi.fn(), stroke: vi.fn(), fillRect: vi.fn(),
       moveTo: vi.fn(), lineTo: vi.fn() };

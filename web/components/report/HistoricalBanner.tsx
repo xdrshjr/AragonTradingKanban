@@ -66,7 +66,7 @@ export function HistoricalBanner({
         })}
       </span>
 
-      <span className="ml-auto flex shrink-0 items-center gap-1">
+      <span data-print="hide" className="flex max-w-full flex-wrap items-center gap-1">
         <button
           type="button"
           onClick={onBackToLatest}

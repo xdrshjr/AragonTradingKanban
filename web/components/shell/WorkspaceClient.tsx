@@ -1,8 +1,8 @@
 'use client';
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useRouter } from 'next/navigation';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { api, ApiError } from '@/lib/api';
 import { isGuest, useAuthActions, useAuthUi, useCan, useGenerationGate, useMe } from '@/lib/auth';
@@ -64,6 +64,13 @@ function setOrDelete(params: URLSearchParams, key: string, value: string | null)
   else params.set(key, value);
 }
 
+/** 区间由当前 URL 决定，刷新、分享和返回均使用同一解析规则。 */
+function parseReportRange(value: string | null) {
+  const match = /^(\d{4}-\d{2}-\d{2})\.\.(\d{4}-\d{2}-\d{2})$/.exec(value ?? '');
+  if (!match || match[1]! > match[2]!) return null;
+  return { from: match[1]!, to: match[2]! };
+}
+
 export interface WorkspaceClientProps {
   initialInstrument: Instrument;
   initialReports: ReportSummary[];
@@ -77,8 +84,6 @@ export interface WorkspaceClientProps {
   initialBlockId?: string | null;
   /** ★v6 G2b：`?view=`（`tabs` 为既有行为）。 */
   initialView?: ReadingMode;
-  /** ★v6 G2a：`?range=`（`from > to` 或格式不对时由服务端丢弃）。 */
-  initialRange?: { from: string; to: string } | null;
   /** ★PCD-3：`?tf=` / `?win=` / `?adj=` —— 图表口径要活过刷新与分享。 */
   initialChartView?: ChartView;
 }
@@ -98,19 +103,17 @@ export function WorkspaceClient({
   initialSection,
   initialBlockId,
   initialView = 'tabs',
-  initialRange = null,
   initialChartView,
 }: WorkspaceClientProps) {
   const router = useRouter();
+  const skipLink = useRef<HTMLAnchorElement>(null);
+  const versionFocus = useRef<HTMLButtonElement | null>(null);
   const queryClient = useQueryClient();
   const activeReportId = useUiStore((state) => state.activeReportId);
   const setActiveReport = useUiStore((state) => state.setActiveReport);
   const toggleCommandPalette = useUiStore((state) => state.toggleCommandPalette);
   const toggleChartDrawer = useUiStore((state) => state.setKlineDrawer);
   const openSourceDrawer = useUiStore((state) => state.openSourceDrawer);
-  const theme = useUiStore((state) => state.theme);
-  const setTheme = useUiStore((state) => state.setTheme);
-  const hydrateTheme = useUiStore((state) => state.hydrateTheme);
   const [compareOpen, setCompareOpen] = useState(false);
   const [compareError, setCompareError] = useState<string | null>(null);
   const [focusTarget, setFocusTarget] = useState<{ section: string | null; block: string | null }>({
@@ -129,10 +132,11 @@ export function WorkspaceClient({
   const [budgetGate, setBudgetGate] = useState<BudgetGateState | null>(null);
   /**
    * ★v6 G2b / AC-64：`view` 与 `range` **各自独立**，互不改变对方。
-   * 两者都用 `router.replace` 写回 URL —— 来回切阅读模式不该污染后退栈。
+   * 切换阅读模式与框选区间均替换当前历史项。
    */
   const [view, setViewState] = useState<ReadingMode>(initialView);
-  const [range, setRangeState] = useState<{ from: string; to: string } | null>(initialRange);
+  const rangeParam = useSearchParams().get('range');
+  const range = useMemo(() => parseReportRange(rangeParam), [rangeParam]);
   /**
    * ★PCD-3：图表口径上升到这里，因为它有两个消费者：K 线面板（渲染）与左栏的选中行（必须与图表同一条序列，否则后复权下左栏与头部相差 514%）。写回 URL 才能活过刷新。
    */
@@ -265,7 +269,7 @@ export function WorkspaceClient({
   const railItems = useRailQuotes(baseRailItems, { selectedId: instrument.id, chart: chartView });
 
   /**
-   * 把 `view` / `range` 写回 URL（`router.replace`，不新增历史条目）。
+   * 将阅读模式、版本与图表参数写回当前 URL。
    *
    * 规则只有一条：**只改自己那一个参数，其余原样保留**。所以切模式不会丢掉
    * `range`，清 brush 也不会把 `view` 打回 `tabs`（AC-64 的两条独立性）。
@@ -273,7 +277,6 @@ export function WorkspaceClient({
   const syncUrl = useCallback(
     (next: {
       view?: ReadingMode;
-      range?: { from: string; to: string } | null;
       chart?: ChartView;
       /** ★v14：`null` = 删掉该参数（选中的是最新版时）。 */
       report?: string | null;
@@ -282,10 +285,6 @@ export function WorkspaceClient({
       if (next.view !== undefined) {
         if (next.view === 'tabs') params.delete('view');
         else params.set('view', next.view);
-      }
-      if (next.range !== undefined) {
-        if (next.range === null) params.delete('range');
-        else params.set('range', `${next.range.from}..${next.range.to}`);
       }
       if (next.report !== undefined) {
         // ★v14（U2 / §23.3.3）：`report` 与其他参数同一套纪律——只改自己那一个键，
@@ -314,10 +313,12 @@ export function WorkspaceClient({
 
   const changeRange = useCallback(
     (next: { from: string; to: string } | null) => {
-      setRangeState(next);
-      syncUrl({ range: next });
+      // 区间由报告联动条和图表直接消费；无需等待整页的服务端导航。
+      const url = new URL(window.location.href);
+      setOrDelete(url.searchParams, 'range', next && `${next.from}..${next.to}`);
+      window.history.replaceState(null, '', url);
     },
-    [syncUrl],
+    [],
   );
 
   const changeChartView = useCallback(
@@ -385,6 +386,9 @@ export function WorkspaceClient({
 
   const selectVersion = useCallback(
     (reportId: string) => {
+      const focused = document.activeElement;
+      versionFocus.current = focused instanceof HTMLButtonElement
+        && focused.hasAttribute('data-version-trigger') ? focused : null;
       setActiveReport(reportId);
       // ★v14（U2）：URL 是"当前哪一版"的**唯一**真源（它能被刷新、收藏、分享）。
       // 选中的是最新版时把参数删掉 —— "URL 只记录与默认不同"这条既有纪律。
@@ -534,10 +538,7 @@ export function WorkspaceClient({
     setCompareOpen(true);
   }, [currentReport, previousReport]);
 
-  const cycleTheme = useCallback(() => {
-    // `setTheme` persists to localStorage *and* applies the palette — one writer.
-    setTheme(theme === 'dark' ? 'light' : 'dark');
-  }, [setTheme, theme]);
+  const cycleTheme = useUiStore((state) => state.toggleTheme);
 
   // The generation stream lives here, not in `AppShell`: the hotkeys, the rail
   // and the report header all trigger the same run, so there is one owner.
@@ -619,9 +620,8 @@ export function WorkspaceClient({
   }, [compareOpen, generation]);
 
   useEffect(() => {
-    hydrateTheme();
     return () => useUiStore.getState().setAssistantOpen(false);
-  }, [hydrateTheme]);
+  }, []);
 
   useHotkeys({
     onCommandPalette: () => toggleCommandPalette(true),
@@ -652,9 +652,18 @@ export function WorkspaceClient({
     setActiveReport(initialDetail?.report.id ?? null);
   }, [initialDetail?.report.id, initialInstrument, initialReports, setActiveReport]);
 
+  // 路由提交查询参数时可能把焦点移到跳过链接。只归还这次版本选择的焦点。
+  useEffect(() => {
+    if (versionFocus.current?.isConnected && document.activeElement === skipLink.current) {
+      versionFocus.current.focus({ preventScroll: true });
+    }
+    versionFocus.current = null;
+  }, [initialReportId]);
+
   return (
     <>
       <a
+        ref={skipLink}
         href="#report-body"
         className="sr-only focus:not-sr-only focus:absolute focus:left-3 focus:top-3 focus:z-50 focus:rounded focus:bg-[var(--accent)] focus:px-2 focus:py-1 focus:text-[var(--accent-text)]"
       >

@@ -5,6 +5,13 @@
 
 export const copy = {
   brand: 'Aragon',
+  brandHome: 'Aragon，返回首页',
+  appearance: {
+    label: '外观',
+    dark: '深色',
+    light: '浅色',
+    system: '跟随系统',
+  },
   brandSuffix: 'Research Terminal',
   tagline: '一次生成，反复查看的投研报告工作台',
 

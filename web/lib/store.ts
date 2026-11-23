@@ -15,9 +15,9 @@ import {
   saveLayout,
   type LayoutPreset,
 } from './layout';
-import { applyTheme, readTheme, writeTheme } from './theme';
+import { applyTheme, readTheme, writeTheme, type ThemeMode } from './theme';
 
-export type ThemeMode = 'dark' | 'light' | 'system';
+export type { ThemeMode } from './theme';
 
 interface SourceDrawerState {
   open: boolean;
@@ -50,7 +50,8 @@ interface UiState {
   toggleRailCollapsed: (collapsed?: boolean) => void;
   setTheme: (theme: ThemeMode) => void;
   hydrateTheme: () => void;
-  setResolvedTheme: (theme: 'dark' | 'light') => void;
+  toggleTheme: () => void;
+  syncSystemTheme: () => void;
   openSourceDrawer: (sourceId?: string | null) => void;
   closeSourceDrawer: () => void;
   toggleCommandPalette: (open?: boolean) => void;
@@ -107,7 +108,13 @@ export const useUiStore = create<UiState>((set, get) => ({
     const theme = readTheme();
     set({ theme, resolvedTheme: applyTheme(theme) });
   },
-  setResolvedTheme: (resolvedTheme) => set({ resolvedTheme }),
+  toggleTheme: () => {
+    const state = get();
+    state.setTheme(state.resolvedTheme === 'dark' ? 'light' : 'dark');
+  },
+  syncSystemTheme: () => {
+    if (get().theme === 'system') set({ resolvedTheme: applyTheme('system') });
+  },
 
   openSourceDrawer: (sourceId = null) =>
     set({ sourceDrawer: { open: true, activeSourceId: sourceId } }),

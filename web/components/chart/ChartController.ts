@@ -1,6 +1,6 @@
 import {
   ColorType, CrosshairMode, LineStyle, PriceScaleMode, createChart,
-  type IChartApi, type ISeriesApi, type SeriesType,
+  type IChartApi, type IPriceLine, type ISeriesApi, type SeriesType,
   type LogicalRange, type MouseEventParams, type Time,
   type UTCTimestamp, type AutoscaleInfo,
 } from 'lightweight-charts';
@@ -9,6 +9,7 @@ import type {
   ChartDataset, ChartSelection, ChartTool,
 } from '@/lib/chartDataset';
 import type { ChartPreferences } from '@/lib/chartPreferences';
+import { readChartPalette } from '@/lib/chartPalette';
 import { formatVolume, pricePrecision } from '@/lib/chartFormat';
 import {
   formatMarketSignal, isMarketSignal, marketSignalRange, MARKET_SIGNALS,
@@ -24,6 +25,7 @@ interface Pane {
   container: HTMLElement;
   chart: IChartApi;
   series: Map<string, Series>;
+  references: Map<string, IPriceLine[]>;
   carrier: ISeriesApi<'Line'>;
   guide: HTMLDivElement;
   rangeListener: (range: LogicalRange | null) => void;
@@ -72,31 +74,10 @@ export interface ChartControllerApi {
   destroy: () => void;
 }
 
-const COLORS: Record<string, string> = {
-  ma5: '#f5a623', ma10: '#4c9aff', ma20: '#a78bfa', ma60: '#22d3ee',
-  ema12: '#fb923c', ema26: '#818cf8', bollUpper: '#f472b6',
-  bollMiddle: '#eab308', bollLower: '#f472b6', volumeMa5: '#eab308',
-  volumeMa10: '#60a5fa', macd: '#eab308', macdSignal: '#a78bfa',
-  kdjK: '#eab308', kdjD: '#60a5fa', kdjJ: '#e879f9',
-  rsi14: '#c084fc', atr14: '#38bdf8',
-};
 const OSCILLATORS: Record<string, string[]> = {
   macd: ['macd', 'macdSignal', 'macdHistogram'], rsi: ['rsi14'],
   kdj: ['kdjK', 'kdjD', 'kdjJ'], atr: ['atr14'], none: [],
 };
-
-function readTheme() {
-  const css = getComputedStyle(document.documentElement);
-  const value = (key: string, fallback: string) =>
-    css.getPropertyValue(key).trim() || fallback;
-  return {
-    text: value('--text-tertiary', '#89919d'),
-    grid: value('--chart-grid', 'rgba(120,130,150,.12)'),
-    border: value('--border-strong', '#39404d'),
-    up: value('--chart-up', '#f2564d'),
-    down: value('--chart-down', '#2fbf71'),
-  };
-}
 
 function rangesEqual(a: Range | null, b: Range | null) {
   return Boolean(a && b && Math.abs(a.from - b.from) <= 1e-6
@@ -112,6 +93,7 @@ export function createController(
 
 class ChartController implements ChartControllerApi {
   private panes = new Map<PaneName, Pane>();
+  private palette = readChartPalette();
   private dataset: ChartDataset | null = null;
   private settings: ChartPreferences;
   private selection: ChartSelection = { index: null, origin: 'latest' };
@@ -146,21 +128,21 @@ class ChartController implements ChartControllerApi {
 
   private addPane(name: PaneName) {
     const container = this.options.containers[name];
-    const theme = readTheme();
+    const axes = this.palette.axes;
     const chart = createChart(container, {
       width: Math.max(1, container.clientWidth),
       height: Math.max(name === 'main' ? 220 : 110, container.clientHeight),
-      layout: { background: { type: ColorType.Solid, color: 'transparent' },
-        textColor: theme.text, fontSize: 10 },
-      grid: { vertLines: { color: theme.grid },
-        horzLines: { color: theme.grid } },
+      layout: { ...axes.layout, fontSize: 10,
+        background: { type: ColorType.Solid, color: 'transparent' } },
+      grid: axes.grid,
       crosshair: { mode: CrosshairMode.Normal,
-        vertLine: { visible: false }, horzLine: { color: theme.text } },
+        vertLine: { ...axes.crosshair.vertLine, visible: false },
+        horzLine: axes.crosshair.horzLine },
       rightPriceScale: { minimumWidth: this.axisWidth,
-        borderColor: theme.border, scaleMargins: { top: .1, bottom: .08 } },
+        ...axes.rightPriceScale, scaleMargins: { top: .1, bottom: .08 } },
       leftPriceScale: { visible: false },
       timeScale: { rightOffset: 3, minBarSpacing: .01,
-        borderColor: theme.border,
+        ...axes.timeScale,
         tickMarkFormatter: (time: Time) => this.axisDate(time) },
       localization: { locale: 'zh-CN',
         timeFormatter: (time: Time) => this.axisDate(time) },
@@ -175,7 +157,7 @@ class ChartController implements ChartControllerApi {
     guide.hidden = true; container.appendChild(guide);
     this.registerPane({ name, container, chart, carrier, guide,
       pointerHost: container.parentElement ?? container,
-      series: new Map(), rangeListener: () => {},
+      series: new Map(), references: new Map(), rangeListener: () => {},
       crosshairListener: () => {}, pointerListener: () => {} });
   }
 
@@ -283,24 +265,20 @@ class ChartController implements ChartControllerApi {
   }
 
   private addSeries(pane: Pane, key: string): Series {
-    const theme = readTheme();
+    const theme = this.palette;
     const common = { priceLineVisible: false, lastValueVisible: false };
     if (key === 'candlestick') return pane.chart.addCandlestickSeries({
-      ...common, borderVisible: false, upColor: theme.up,
-      downColor: theme.down, wickUpColor: theme.up, wickDownColor: theme.down,
-      lastValueVisible: true,
+      ...common, ...theme.candles, borderVisible: false, lastValueVisible: true,
     });
     const autoscale = pane.name === 'main' ? undefined
       : () => this.paneRange(pane);
     if (isMarketSignal(key)) {
       const line = pane.chart.addCustomSeries(new MarketSignalSeries(), {
-        ...common, color: '#38bdf8', autoscaleInfoProvider: autoscale,
+        ...common, color: theme.seriesColor(key), autoscaleInfoProvider: autoscale,
         priceFormat: { type: 'custom', minMove: MARKET_SIGNALS[key].unit ? .01 : .001,
           formatter: (value: number) => formatMarketSignal(key, value) },
       });
-      const level = MARKET_SIGNALS[key].reference;
-      if (level !== undefined) line.createPriceLine({ price: level,
-        color: theme.text, lineStyle: LineStyle.Dashed, lineWidth: 1, axisLabelVisible: false });
+      this.addReferences(pane, key, line);
       return line;
     }
     if (key === 'volume' || key === 'macdHistogram') {
@@ -308,23 +286,28 @@ class ChartController implements ChartControllerApi {
         autoscaleInfoProvider: autoscale });
     }
     const line = pane.chart.addLineSeries({ ...common,
-      color: COLORS[key] ?? theme.text, lineWidth: 1,
+      color: theme.seriesColor(key), lineWidth: 1,
       crosshairMarkerVisible: false, autoscaleInfoProvider: autoscale });
-    if (pane.name === 'oscillator') this.addReferences(line, key);
+    if (pane.name === 'oscillator') this.addReferences(pane, key, line);
     return line;
   }
 
-  private addReferences(line: ISeriesApi<'Line'>, key: string) {
-    const levels = key === 'rsi14' ? [30, 70]
-      : key === 'kdjK' ? [20, 80] : key === 'macd' ? [0] : [];
-    levels.forEach((price) => line.createPriceLine({ price,
-      color: readTheme().text, lineStyle: LineStyle.Dashed,
-      lineWidth: 1, axisLabelVisible: false }));
+  private addReferences(pane: Pane, key: string, line: Series) {
+    const reference = isMarketSignal(key) ? MARKET_SIGNALS[key].reference : undefined;
+    const levels: Record<string, number[]> = {
+      rsi14: [30, 70], kdjK: [20, 80], macd: [0],
+    };
+    const prices = reference === undefined ? levels[key] : [reference];
+    if (!prices) return;
+    pane.references.set(key, prices.map(price => line.createPriceLine({
+      price, color: this.palette.text, lineStyle: LineStyle.Dashed,
+      lineWidth: 1, axisLabelVisible: false,
+    })));
   }
 
   private setSeriesData(pane: Pane, key: string, series: Series) {
     if (!this.dataset) return;
-    const theme = readTheme();
+    const theme = this.palette;
     const values = this.values(key);
     const points = this.dataset.bars.map((bar, index) => {
       const time = bar.ts as UTCTimestamp;
@@ -367,6 +350,7 @@ class ChartController implements ChartControllerApi {
       for (const [key, series] of pane.series) {
         if (!keys.includes(key)) {
           pane.chart.removeSeries(series); pane.series.delete(key);
+          pane.references.delete(key);
         }
       }
       for (const key of keys) {
@@ -706,26 +690,20 @@ class ChartController implements ChartControllerApi {
   }
 
   refreshTheme() {
-    const theme = readTheme();
-    const oscillator = this.panes.get('oscillator');
-    const key = this.settings.oscillator;
-    const signal = isMarketSignal(key) && oscillator?.series.get(key);
-    if (signal && oscillator) {
-      oscillator.chart.removeSeries(signal);
-      oscillator.series.delete(key);
+    this.palette = readChartPalette();
+    const theme = this.palette;
+    for (const pane of this.panes.values()) {
+      pane.chart.applyOptions(theme.axes);
+      for (const [key, series] of pane.series) {
+        if (key === 'candlestick') series.applyOptions(theme.candles);
+        else if (key === 'volume' || key === 'macdHistogram') {
+          this.setSeriesData(pane, key, series);
+        } else series.applyOptions({ color: theme.seriesColor(key) });
+      }
+      for (const lines of pane.references.values()) {
+        lines.forEach(line => line.applyOptions({ color: theme.text }));
+      }
     }
-    for (const pane of this.panes.values()) pane.chart.applyOptions({
-      layout: { textColor: theme.text },
-      grid: { vertLines: { color: theme.grid },
-        horzLines: { color: theme.grid } },
-      rightPriceScale: { borderColor: theme.border },
-      timeScale: { borderColor: theme.border },
-    });
-    this.panes.get('main')?.series.get('candlestick')?.applyOptions({
-      upColor: theme.up, downColor: theme.down,
-      wickUpColor: theme.up, wickDownColor: theme.down,
-    });
-    this.renderData();
   }
 
   destroy() {

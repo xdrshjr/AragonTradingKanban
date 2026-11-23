@@ -34,6 +34,7 @@ import { ReportPanel } from '../report/ReportPanel';
 import { IconButton } from '../ui/Button';
 import { BrandMark } from '../ui/BrandMark';
 import { Splitter, useSplitterHandlers } from '../ui/Splitter';
+import { ThemeSelect } from '../ui/ThemeSelect';
 import { RunStatusBadge } from './RunStatusBadge';
 import { SymbolRail, type RailItem } from './SymbolRail';
 
@@ -354,7 +355,7 @@ export function AppShell({
   const [keyDrawerOpen, setKeyDrawerOpen] = useState(false);
 
   return (
-    <div className="flex h-dvh flex-col overflow-hidden">
+    <div data-print="full" className="flex h-dvh flex-col overflow-hidden">
       {me.authMode === 'open' ? (
         <div
           role="status"
@@ -365,21 +366,21 @@ export function AppShell({
         </div>
       ) : null}
       <header
-        className="flex h-[var(--header-h)] shrink-0 items-center gap-3 border-b border-[var(--border-subtle)] bg-[var(--bg-surface-1)] px-3"
+        className="flex min-h-[var(--header-h)] flex-wrap py-1 shrink-0 items-center gap-3 border-b border-[var(--border-subtle)] bg-[var(--bg-surface-1)] px-3"
         data-print="hide"
       >
-        <div className="flex items-center gap-2">
+        <Link href="/" aria-label={copy.brandHome} className="flex items-center gap-2">
           <BrandMark />
           <span className="flex items-baseline gap-1.5">
             <span className="text-[13px] font-semibold tracking-tight text-[var(--text-primary)]">{copy.brand}</span>
-            <span className="text-[11px] text-[var(--text-tertiary)]">{copy.brandSuffix}</span>
+            <span className="hidden text-[11px] text-[var(--text-tertiary)] lg:inline">{copy.brandSuffix}</span>
           </span>
-        </div>
+        </Link>
 
         <span aria-hidden="true" className="h-4 w-px bg-[var(--border-subtle)]" />
-        <span className="truncate text-[12px] text-[var(--text-secondary)]">{activeLabel}</span>
+        <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--text-secondary)]">{activeLabel}</span>
 
-        <div className="ml-auto flex items-center gap-2">
+        <div className="ml-auto flex max-w-full flex-wrap items-center gap-2">
           {/* ★v14（U1）：`features.reportLibrary === false` 时**不渲染**（不留死链）。 */}
           {features?.reportLibrary ? (
             <Link
@@ -398,6 +399,7 @@ export function AppShell({
             canProbe={canProbe}
           />
           <QuotaChip />
+          <ThemeSelect />
           <UserMenu />
           {klineCollapsed ? (
             <IconButton
@@ -411,8 +413,9 @@ export function AppShell({
         </div>
       </header>
 
-      <main className="flex min-h-0 flex-1">
-        <div style={{ width: widths.rail }} className="shrink-0">
+      <main data-print="full" className="relative flex min-h-0 flex-1">
+        <div data-print="hide" style={{ width: widths.rail }}
+          className="shrink-0 max-[960px]:max-w-14 max-[960px]:overflow-x-clip">
           <SymbolRail
             instruments={instruments}
             watchlist={watchlist}
@@ -428,7 +431,7 @@ export function AppShell({
         </div>
 
         {!railCollapsed ? (
-          <Splitter
+          <Splitter className="max-[960px]:hidden print:hidden"
             label={copy.a11y.dragRail}
             value={percentages.rail}
             min={10}
@@ -440,9 +443,9 @@ export function AppShell({
 
         {!klineCollapsed && widths.kline > 0 && activeInstrument ? (
           <>
-            <div ref={setDesktopTarget} style={{ width: widths.kline }}
-              className="min-w-0 shrink-0" />
-            <Splitter
+            <div data-print="hide" ref={setDesktopTarget} style={{ width: widths.kline }}
+              className="min-w-0 shrink-0 max-[1280px]:hidden" />
+            <Splitter className="max-[1280px]:hidden print:hidden"
               label={copy.a11y.dragChart}
               value={percentages.kline}
               min={25}
@@ -453,7 +456,7 @@ export function AppShell({
           </>
         ) : null}
 
-        <div className="min-w-0 flex-1">
+        <div data-print="full" className="min-w-0 flex-1">
           <ReportPanel
             instrumentName={activeInstrument?.name ?? ''}
             instrumentSymbol={activeInstrument?.symbol ?? ''}
@@ -491,7 +494,7 @@ export function AppShell({
         </div>
 
         {klineCollapsed && klineDrawerOpen && activeInstrument ? (
-          <div ref={setDrawerTarget} className="fixed inset-y-[var(--header-h)] right-0 z-30 w-[min(560px,92vw)] border-l border-[var(--border-strong)] bg-[var(--bg-canvas)] shadow-[var(--shadow-pop)]" />
+          <div data-print="hide" ref={setDrawerTarget} className="absolute inset-y-0 right-0 z-30 w-[min(560px,92vw)] border-l border-[var(--border-strong)] bg-[var(--bg-canvas)] shadow-[var(--shadow-pop)]" />
         ) : null}
       </main>
 

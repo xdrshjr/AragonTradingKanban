@@ -109,16 +109,27 @@ self.addEventListener('activate', (event) => {
 /** 断网且没缓存时的兜底页：明确告知，而不是白屏或无限 loading（AC-45）。 */
 function offlineNotice() {
   const html = `<!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8">
+<html lang="zh-CN" data-theme="dark"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>当前离线 · Aragon</title>
+<script>
+  try {
+    const mode = localStorage.getItem('aragon.theme.v1');
+    if (mode === 'light' || (mode === 'system' &&
+        window.matchMedia('(prefers-color-scheme: light)').matches)) {
+      document.documentElement.dataset.theme = 'light';
+    }
+  } catch { /* 无法读取偏好或系统配色时沿用深色。 */ }
+</script>
 <style>
-  html,body{margin:0;height:100%;background:#0b0c0e;color:#edeef0;
+  :root{color-scheme:dark;--canvas:#0b0c0e;--text:#edeef0;--secondary:#a0a5ad;--warn:#f5a623}
+  :root[data-theme="light"]{color-scheme:light;--canvas:#fbfaf7;--text:#202620;--secondary:#48534d;--warn:#754806}
+  html,body{margin:0;min-height:100%;background:var(--canvas);color:var(--text);
     font-family:-apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}
   main{max-width:34rem;margin:0 auto;padding:14vh 1.5rem;line-height:1.7}
   h1{font-size:1.125rem;margin:0 0 .75rem}
-  p{margin:.25rem 0;color:#a0a5ad}
-  strong{color:#e8b64c}
+  p{margin:.25rem 0;color:var(--secondary)}
+  strong{color:var(--warn)}
 </style></head>
 <body><main role="main">
   <h1><strong>离线副本不可用</strong></h1>

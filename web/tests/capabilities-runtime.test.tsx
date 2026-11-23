@@ -80,7 +80,9 @@ async function openTrustPanel(user: ReturnType<typeof userEvent.setup>, containe
   const button = scope.getByTestId('trust-badge');
   await user.click(button);
   expect(button).toHaveAttribute('aria-expanded', 'true');
-  return scope.getByTestId('trust-badge-panel');
+  const panel = document.getElementById(button.getAttribute('aria-controls') ?? '');
+  if (!panel) throw new Error('可信度触发器未关联已展开的面板');
+  return panel;
 }
 
 /**

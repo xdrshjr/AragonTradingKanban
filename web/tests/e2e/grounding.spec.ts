@@ -33,7 +33,7 @@ const SYMBOL = '/CN:600519.SH';
 /** fixture 里那条未接地样本的块 id（`<sectionId>#<index>`，见 `lib/blocks.ts`）。 */
 const SAMPLE_BLOCK_ID = 'valuation#2';
 
-/** 有未接地数字的那一版（`factClaims 12 / factMissing 1`）：琥珀态 + 一条可点样本。 */
+/** 有未接地数字的那一版（`factClaims 12 / factMissing 1`）：仍可查看并定位剩余样本。 */
 const REPORT_WITH_SAMPLE = '/CN:600519.SH?report=rpt-600519-v1';
 
 /** 报告文档的章节标题（来自 fixture，不是文案表）：大纲里必须能读到它们。 */
@@ -41,8 +41,8 @@ const FIRST_SECTION_TITLE = '核心逻辑';
 
 test.beforeEach(async ({ page }) => {
   await page.goto(SYMBOL);
-  // 报告本体是后面四条的公共前提：先确认它在，否则失败原因会指向错误的层。
-  await expect(page.getByRole('region', { name: '投研报告' })).toBeVisible();
+  // 徽标按需在客户端挂载，此时快捷键等交互也已接管。
+  await expect(page.getByTestId('trust-badge')).toBeVisible();
 });
 
 test('可信度徽标显示「已核验 12/12」而不是一个笼统的"降级"', async ({ page }) => {
@@ -61,7 +61,8 @@ test('展开徽标列出未接地样本，点击后定位到该块', async ({ pa
   await page.goto(REPORT_WITH_SAMPLE);
   const badge = page.getByTestId('trust-badge');
   await expect(badge).toBeVisible({ timeout: 15_000 });
-  await expect(badge).toContainText(/1\s*个数字未找到依据/);
+  // 11/12 高于核验阈值 90%，剩余一个缺口仍可逐块定位。
+  await expect(badge).toContainText(/已核验\s*11\s*\/\s*12/);
 
   await badge.click();
   const panel = page.getByTestId('trust-badge-panel');
@@ -91,6 +92,7 @@ test('展开徽标列出未接地样本，点击后定位到该块', async ({ pa
 });
 
 test('全文视图（?view=full）渲染章节大纲', async ({ page }) => {
+  await page.setViewportSize({ width: 2000, height: 900 });
   await page.goto(`${SYMBOL}?view=full`);
   await expect(page.getByRole('region', { name: '投研报告' })).toBeVisible();
 
@@ -116,7 +118,7 @@ test('框选 K 线区间后，报告里出现区间联动条', async ({ page }) 
 
   // 首选真实交互：`Shift + 拖拽` 在 K 线面板上框选（brush → 250ms 防抖 → 反查）。
   // 必须按 Shift：普通左键拖拽是图表自己的平移（`handleScroll.pressedMouseMove`）。
-  const chart = page.getByLabel('K 线面板');
+  const chart = page.locator('.chart-pane-main .chart-pane-canvas');
   await expect(chart).toBeVisible();
   const box = await chart.boundingBox();
   if (box) {
@@ -134,11 +136,7 @@ test('框选 K 线区间后，报告里出现区间联动条', async ({ page }) 
     // 退路：`?range=` 深链（AC-64 要求 view / range 正交，所以它必须是可分享的 URL）。
     // 区间取覆盖 fixture 日期（2026-02-10 / 2025-10-28 / 2025-08-14 / 2025-04-29）的
     // 一整段，避免"框到的那一格恰好没有段落"这种偶发失败。
-    const windows = ['2025-04-01~2026-02-28', '2025-04-01,2026-02-28'];
-    for (const value of windows) {
-      await page.goto(`${SYMBOL}?range=${encodeURIComponent(value)}`);
-      if (await bar.first().isVisible({ timeout: 8_000 }).catch(() => false)) break;
-    }
+    await page.goto(`${SYMBOL}?range=2025-04-01..2026-02-28`);
   }
 
   await expect(bar.first()).toBeVisible({ timeout: 15_000 });

@@ -33,8 +33,7 @@ import type {
  *
  * 注意 `syncUrl` 读的是 `window.location.search`，所以"既有参数"是从 **jsdom 的
  * location** 种进去的（等于"刷新/分享链接进来时 URL 里就有的那几个键"），而不是
- * 通过 props 传进去的 —— props 只决定面板渲染什么，不决定 URL 里有什么。因此这里
- * 故意不传 `initialRange`（那会顺带挂载 `RangeHint`，多一条与本案无关的取数）。
+ * 通过 props 传进去的。清除区间后直接核对浏览器中的 URL。
  */
 
 /* ── 夹具 ──────────────────────────────────────────────────────────────── */
@@ -323,21 +322,19 @@ function replaceCall(index = 0): { url: string; query: URLSearchParams; options:
 /**
  * 真实 UI 路径：打开 `VersionSwitcher`，点一行版本。
  *
- * 触发器按 `aria-haspopup="listbox"` 定位（全仓只有 `VersionSwitcher` 用它）——
- * 触发器上显示的是**当前**版本号，不能拿"要选的那一版"去找它。列表是
- * `role="listbox"` / `role="option"`（`VersionSwitcher` 的既有 ARIA）。
+ * 版本选择与管理操作共享一个非模态对话框。
  */
 async function pickVersion(user: ReturnType<typeof userEvent.setup>, label: 'v2' | 'v3') {
   const trigger = await waitFor(() => {
-    const node = document.querySelector<HTMLElement>('button[aria-haspopup="listbox"]');
+    const node = document.querySelector<HTMLElement>('button[aria-haspopup="dialog"][aria-label^="报告版本"]');
     if (!node) throw new Error('版本切换器还没渲染出来');
     return node;
   });
   await user.click(trigger);
 
-  const listbox = await screen.findByRole('listbox', { name: '报告版本' });
-  const option = within(listbox)
-    .getAllByRole('option')
+  const dialog = await screen.findByRole('dialog', { name: '报告版本' });
+  const option = within(dialog)
+    .getAllByRole('button')
     .find((candidate) => (candidate.textContent ?? '').trim().startsWith(label));
   if (!option) throw new Error(`版本列表里没有 ${label}`);
   await user.click(option);
@@ -545,7 +542,6 @@ describe('专业图表与报告 URL 状态隔离', () => {
     const user = userEvent.setup();
     renderWorkspace({
       initialChartView: { timeframe: '1w', range: '6m', adjust: 'none' },
-      initialRange: { from: '2025-03-01', to: '2025-04-15' },
     });
     await user.click(await screen.findByRole('button', {
       name: copy.chart.openDrawer,
@@ -554,8 +550,8 @@ describe('专业图表与报告 URL 状态隔离', () => {
       name: 'K 线面板',
     }));
     await user.click(panel.getByRole('button', { name: '清除报告区间' }));
-    expect(mocks.replace).toHaveBeenCalledTimes(1);
-    const { query } = replaceCall();
+    expect(mocks.replace).not.toHaveBeenCalled();
+    const query = new URLSearchParams(window.location.search);
     expect(query.has('range')).toBe(false);
     expect(query.get('tf')).toBe('1w');
     expect(query.get('win')).toBe('6m');

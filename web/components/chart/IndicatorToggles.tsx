@@ -1,6 +1,7 @@
 'use client';
 
 import { cn } from '@/lib/cn';
+import { getSeriesToken } from '@/lib/chartPalette';
 import { copy } from '@/lib/copy';
 import {
   DEFAULT_CHART_PREFERENCES,
@@ -18,13 +19,13 @@ export interface IndicatorState {
 }
 
 const OPTIONS: {
-  key: keyof IndicatorState; label: string; color?: string;
+  key: keyof IndicatorState; label: string;
 }[] = [
-  { key: 'ma5', label: 'MA5', color: 'var(--warn)' },
-  { key: 'ma10', label: 'MA10', color: 'var(--info)' },
-  { key: 'ma20', label: 'MA20', color: '#a78bfa' },
-  { key: 'ma60', label: 'MA60', color: '#22d3ee' },
-  { key: 'boll', label: 'BOLL', color: '#f472b6' },
+  { key: 'ma5', label: 'MA5' },
+  { key: 'ma10', label: 'MA10' },
+  { key: 'ma20', label: 'MA20' },
+  { key: 'ma60', label: 'MA60' },
+  { key: 'boll', label: 'BOLL' },
   { key: 'volume', label: copy.chart.volume },
 ];
 
@@ -69,6 +70,7 @@ export function IndicatorToggles({
       className="flex flex-wrap items-center gap-1">
       {OPTIONS.map((option) => {
         const active = state[option.key];
+        const key = option.key === 'boll' ? 'bollUpper' : option.key;
         return (
           <button
             key={option.key}
@@ -85,11 +87,11 @@ export function IndicatorToggles({
                   + 'hover:bg-[var(--bg-hover)]',
             )}
           >
-            {option.color ? (
+            {key !== 'volume' ? (
               <span
                 aria-hidden="true"
                 className="size-1.5 rounded-full"
-                style={{ background: active ? option.color
+                style={{ background: active ? `var(${getSeriesToken(key)})`
                   : 'var(--border-strong)' }}
               />
             ) : null}
