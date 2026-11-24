@@ -32,6 +32,8 @@ KEY_RECOVERY_ENABLED = "auth.recovery_enabled"
 KEY_WATCHLIST_SEEDED_PREFIX = "watchlist.seeded:"
 #: 研究流程图总开关（report-workflow-graph §3.6.1 / §3.9）。`"0"` 是**唯一**走旧提示词的条件。
 KEY_WORKFLOW_ENABLED = "workflow.enabled"
+#: §27：微信内置浏览器访问拦截。`"1"` 是**出厂默认**——全新库不点任何按钮就已生效（§27.2.2）。
+KEY_SITE_WECHAT_BLOCK = "site.wechat_block_enabled"
 
 RegistrationMode = Literal["open", "invite", "closed"]
 REGISTRATION_MODES: tuple[str, ...] = ("open", "invite", "closed")
@@ -44,7 +46,14 @@ DEFAULTS: dict[str, str] = {
     KEY_SITE_DAILY_CAP: "60",
     # AC-W37：真实引擎对照通过之前，默认值由 M65 定稿；此处是出厂默认。
     KEY_WORKFLOW_ENABLED: "1",
+    # §27：**存储默认**（缺行时的有效值）。`SettingsOut.wechatBlockEnabled` 的 `True`
+    # 只是出参形状的兜底，两者分工写死在 §27.3.7，禁止再造第三个默认值。
+    KEY_SITE_WECHAT_BLOCK: "1",
 }
+
+#: §27：拦截页建议的开关缓存秒数（`GET /site/guard` 的 `ttlSec`）。改它会同时改
+#: 「关掉开关后微信里最多还被拦多久」——文案 `copy.admin.settings.wechat.delayHint` 要跟着改。
+WECHAT_GUARD_TTL_SEC = 5
 
 
 def get_str(db: Session, key: str, default: str | None = None) -> str | None:
@@ -129,7 +138,11 @@ INT_FIELDS: dict[str, tuple[str, int, int]] = {
     "siteDailyCap": (KEY_SITE_DAILY_CAP, 0, 10000),
 }
 #: Boolean settings (§25 RV-Y8): wire field → settings key. Stored as `"1"` / `"0"`.
-BOOL_FIELDS: dict[str, str] = {"authRecoveryEnabled": KEY_RECOVERY_ENABLED}
+BOOL_FIELDS: dict[str, str] = {
+    "authRecoveryEnabled": KEY_RECOVERY_ENABLED,
+    # §27：微信内置浏览器拦截。新增项自动进入 validate / get_all / update 三条路径。
+    "wechatBlockEnabled": KEY_SITE_WECHAT_BLOCK,
+}
 SETTING_FIELDS: tuple[str, ...] = ("registrationMode", *INT_FIELDS, *BOOL_FIELDS)
 
 
@@ -145,6 +158,48 @@ def recovery_enabled(db: Session) -> bool:
 def workflow_enabled(db: Session) -> bool:
     """`workflow.enabled`: read fresh on every call (changes apply to the next run, no restart)."""
     return get_str(db, KEY_WORKFLOW_ENABLED) == "1"
+
+
+def wechat_block_enabled(db: Session) -> bool:
+    """库里的开关（**不叠加**运维兜底）：缺行 ⇒ 开启（§27.2.2）。
+
+    **只有明确的假值才算关闭**（`"0"` / `"false"` / `"no"` / `"off"`，大小写与首尾空白
+    都容忍），其余一律视为开启。
+
+    为什么不是 `raw == "1"`：`get_str` 在缺行时回落到 `DEFAULTS[key]`，正常路径拿不到
+    `None`；而一旦有人用 SQL 把这一行改成 `"true"`（后台面板上显示的就是 `true`，
+    这是很自然的想法），`== "1"` 会**静默变成关闭**，与「默认开启」的需求口径相反，
+    且没有任何日志。判据必须与默认值同向：**要关就得显式说不**（AC-WX-20）。
+
+    Args:
+        db: 请求级会话。
+
+    Returns:
+        库里的开关值（缺行 / 脏值一律视为开启）。
+    """
+    raw = get_str(db, KEY_SITE_WECHAT_BLOCK)
+    if raw is None:
+        return True
+    return raw.strip().lower() not in {"0", "false", "no", "off"}
+
+
+def wechat_guard_forced_allow() -> bool:
+    """运维兜底：`WECHAT_GUARD_FORCE_ALLOW=1` 时强制放行（§27.3.11）。不改库里的设置。"""
+    return bool(get_settings().wechat_guard_force_allow)
+
+
+def wechat_block_effective(db: Session) -> bool:
+    """对外的**有效值** = 库里的开关 且 未被强制放行。公开端点与拦截页只认这个。
+
+    Args:
+        db: 请求级会话。
+
+    Returns:
+        叠加运维兜底之后的有效值。
+    """
+    if wechat_guard_forced_allow():
+        return False
+    return wechat_block_enabled(db)
 
 
 def validate_field(field: str, value: object) -> str:
@@ -176,6 +231,9 @@ def get_all(db: Session) -> dict[str, object]:
     for field, (key, _low, _high) in INT_FIELDS.items():
         out[field] = get_int(db, key, int(DEFAULTS[key]))
     out["authRecoveryEnabled"] = recovery_enabled(db)
+    # §27：后台面板显示**库里**的值，不是有效值（否则管理员会把"开启"看成"关闭"，
+    # 而那个差异其实来自运维兜底；AC-WX-19 有专门断言）。
+    out["wechatBlockEnabled"] = wechat_block_enabled(db)
     return out
 
 

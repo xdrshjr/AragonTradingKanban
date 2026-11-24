@@ -224,4 +224,24 @@ ADMIN_ANON=$(curl -s -o /dev/null -w '%{http_code}' https://aragontrading.online
 echo "  anonymous GET /admin/overview  $ADMIN_ANON (期望 401)"
 [ "$ADMIN_ANON" = "401" ] || die "匿名访问 /admin/overview 返回 $ADMIN_ANON（应为 401）"
 
+# ★§27（AC-WX-24）：微信内置浏览器拦截。两条都必须进这张网，否则上线后第一周只能靠用户报障。
+#   注意 UA 里**不能**带 wxwork：企业微信是刻意放行的（D-6）。
+GUARD_OUT=$(curl -s -o /dev/null -w '%{http_code}' https://aragontrading.online/api/v1/site/guard)
+echo "  /api/v1/site/guard  $GUARD_OUT (期望 200)"
+[ "$GUARD_OUT" = "200" ] || die "/api/v1/site/guard 返回 $GUARD_OUT（新端点没挂上或策略表漏登记）"
+WECHAT_UA="Mozilla/5.0 (iPhone; CPU iPhone OS 17_1 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148 MicroMessenger/8.0.44 NetType/WIFI"
+# 开关默认开启 ⇒ 微信 UA 的首页必须是拦截页；关闭后这条会变成"正常首页"，届时它只是提示。
+WECHAT_HIT=$(curl -s -A "$WECHAT_UA" https://aragontrading.online/ | grep -c 'blocked/wechat\|请在浏览器中打开' || true)
+echo "  wechat UA → 拦截页标识  $WECHAT_HIT (期望 ≥1；开关关闭时为 0)"
+if [ "$WECHAT_HIT" = "0" ]; then
+  GUARD_STATE=$(curl -s https://aragontrading.online/api/v1/site/guard)
+  echo "  注意：微信 UA 未命中拦截页，当前开关状态 $GUARD_STATE"
+  echo "       若 wechatBlockEnabled=true 则中间件未生效，检查 web 是否为本轮构建"
+fi
+# 企业微信必须拿到正常页面（放行是刻意口径）。只在拦截生效时才有区分意义。
+WXWORK_UA="Mozilla/5.0 (Linux; Android 13) wxwork/4.1.6 MicroMessenger/7.0.1"
+WXWORK_HIT=$(curl -s -A "$WXWORK_UA" https://aragontrading.online/ | grep -c 'blocked/wechat' || true)
+echo "  企业微信 UA → 拦截页标识  $WXWORK_HIT (期望 0)"
+[ "$WXWORK_HIT" = "0" ] || die "企业微信被误拦（$WXWORK_HIT）—— 检查 isWeChatWebView 的 wxwork 排除（D-6）"
+
 log "完成"

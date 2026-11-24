@@ -48,6 +48,7 @@ from .routers import (
     runs,
     schedules,
     search,
+    site,
     symbols,
     watchlist,
     workflows,
@@ -452,6 +453,9 @@ def create_app() -> FastAPI:
     gated = [Depends(deps.enforce)]
     app.include_router(health.router, prefix=api_prefix, dependencies=gated)
     app.include_router(capabilities.router, prefix=api_prefix, dependencies=gated)
+    # ★§27.3.6：站点级只读守卫（`GET /site/guard`）——微信拦截页的开关读取面，
+    # 无身份、只含一个布尔，故策略表里登记为 public。
+    app.include_router(site.router, prefix=api_prefix, dependencies=gated)
     app.include_router(symbols.router, prefix=api_prefix, dependencies=gated)
     app.include_router(instruments.router, prefix=api_prefix, dependencies=gated)
     app.include_router(reports.router, prefix=api_prefix, dependencies=gated)

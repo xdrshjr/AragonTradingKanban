@@ -1491,10 +1491,28 @@ export interface AdminSettings {
   registrationMode: RegistrationMode;
   /** ★Y3：严格布尔（后端对 1/"true"/null 回 422 invalid_setting）。 */
   authRecoveryEnabled?: boolean;
+  /** ★§27：微信内置浏览器拦截（严格布尔；后端对 1/"true"/null 回 422 invalid_setting）。 */
+  wechatBlockEnabled?: boolean;
   defaultDailyReport: number;
   defaultDailyDeepAsk: number;
   signupBonus: number;
   siteDailyCap: number;
+}
+
+/**
+ * `GET /api/v1/site/guard` 的出参（★§27 / v2；镜像 `api/app/schemas/site.py::SiteGuardOut`）。
+ *
+ * 放在这里而不是 `lib/siteGuard.ts`：项目纪律是「后端 schema → `web/lib/types.ts` 镜像」
+ * （`CLAUDE.md:32-34`）。把一个 HTTP 契约类型藏进 `server-only` 模块，等于让下一个想在
+ * 客户端用同一个形状的人只能复制一份。
+ */
+export interface SiteGuard {
+  /** 生效值：库里的开关 AND 未被运维强制放行（§27.3.11）。拦截页与放行页只认它。 */
+  wechatBlockEnabled: boolean;
+  /** 服务端建议的缓存秒数（端点给 5）；前端在 [1,60] 内夹紧。 */
+  ttlSec: number;
+  /** 运维兜底（`WECHAT_GUARD_FORCE_ALLOW`）是否把有效值压成了 false；只用于排障。 */
+  forcedAllow: boolean;
 }
 
 export interface AdminOverview {

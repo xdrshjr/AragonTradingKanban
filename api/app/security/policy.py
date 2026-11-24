@@ -71,6 +71,7 @@ def _api(method: str, tail: str, permission: str = "public", **kwargs: Any) -> N
 
 # ── ops / meta ───────────────────────────────────────────────────────────────
 _api("GET", "/health", public_note="运维探针")
+_api("GET", "/site/guard", public_note="微信内置浏览器拦截开关（无身份，只含一个布尔）")
 _api("GET", "/capabilities", public_note="对非 engine.probe 主体脱敏（同形状）")
 
 # ── market data (public reads) ───────────────────────────────────────────────

@@ -1073,6 +1073,8 @@ def test_settings_defaults_and_roundtrip(admin_client, maker) -> None:  # noqa: 
         "signupBonus": 0,
         "siteDailyCap": 60,
         "authRecoveryEnabled": True,
+        # ★§27：微信拦截默认开启（全新库不点任何按钮就已生效，AC-WX-1 / AC-WX-20）。
+        "wechatBlockEnabled": True,
     }
     patched = admin_client.patch(
         f"{ADMIN}/settings",
@@ -1086,6 +1088,7 @@ def test_settings_defaults_and_roundtrip(admin_client, maker) -> None:  # noqa: 
         "signupBonus": 2,
         "siteDailyCap": 0,
         "authRecoveryEnabled": True,
+        "wechatBlockEnabled": True,
     }
     row = last_audit(maker, "settings.update")
     changes = json.loads(row.detail_json)["changes"]
@@ -1116,6 +1119,11 @@ def test_settings_defaults_and_roundtrip(admin_client, maker) -> None:  # noqa: 
         ("signupBonus", -1),
         ("siteDailyCap", 10001),
         ("siteDailyCap", -1),
+        # ★§27：微信拦截开关同样是**严格布尔**（AC-WX-3）：1 / "true" / null 一律 422。
+        ("wechatBlockEnabled", 1),
+        ("wechatBlockEnabled", "true"),
+        ("wechatBlockEnabled", None),
+        ("wechatBlockEnabled", 0.0),
         ("notASetting", 1),
     ],
 )

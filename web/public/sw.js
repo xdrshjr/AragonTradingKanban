@@ -44,7 +44,15 @@ const SHELL_URL = '/';
  */
 const VIEWER_HEADER = 'X-Aragon-Viewer';
 const PURGE_MESSAGE = 'purge-user-cache';
-const NEVER_CACHE_PREFIXES = ['/login', '/register', '/recover', '/account', '/admin'];
+/**
+ * ★§27：被访问守卫拦下的导航响应带这个头，一律不入缓存（D-8）。
+ *
+ * 头名在这里只有**一份字面量**：本文件是被静态托管的纯 JS，永远不可能 import 一个 TS
+ * 常量，所以"中间件与 SW 用同一个头名"只能靠 `tests/sw-isolation.test.ts` 断言
+ * （与 `@/lib/wechat` 的 `GUARD_HEADER` 比对）。改这里必须同步改那边。
+ */
+const GUARD_HEADER = 'X-Aragon-Guard';
+const NEVER_CACHE_PREFIXES = ['/login', '/register', '/recover', '/account', '/admin', '/blocked/wechat'];
 
 function isNeverCachePath(pathname) {
   return NEVER_CACHE_PREFIXES.some(
@@ -56,6 +64,9 @@ function isNeverCachePath(pathname) {
 function shouldCacheNavigation(pathname, response) {
   if (!response || !response.ok || response.type !== 'basic') return false;
   if (isNeverCachePath(pathname)) return false;
+  // ★§27：拦截页是 guest 导航，但它是"当前开关状态"的产物，缓存下来就会在关掉开关后
+  //   原样回放给离线用户（network-first 的失败分支，见 handleNavigate）。
+  if (response.headers && response.headers.get(GUARD_HEADER)) return false;
   const viewer = response.headers && response.headers.get(VIEWER_HEADER);
   return viewer === 'guest';
 }
@@ -222,6 +233,7 @@ if (typeof module !== 'undefined' && module.exports) {
     CACHE_NAME,
     CACHE_PREFIX,
     VIEWER_HEADER,
+    GUARD_HEADER,
     PURGE_MESSAGE,
     NEVER_CACHE_PREFIXES,
     isNeverCachePath,

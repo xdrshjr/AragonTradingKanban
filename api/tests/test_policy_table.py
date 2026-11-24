@@ -220,7 +220,8 @@ def test_pending_routes_are_only_the_me_and_admin_families() -> None:
     assert all(key in POLICIES for key in PENDING_ROUTES)
     # §25：+3 条 /auth（recover / recovery-key / account）+3 条 /admin（两个导出 + bulk-quota）= 88。
     # 研究流程图：+24 条 /admin/workflows（20 条管理 + 4 条 AI 助手）= 112。
-    assert len(POLICIES) == 122  # 研究流程图迭代 2：112 + 10（starters、routing×2、trials×3、runs、trace、findings×2）
+    # ★§27（P1-3）：122 → 123，+1 条 = `GET /api/v1/site/guard`（微信拦截开关，public）。
+    assert len(POLICIES) == 123  # 研究流程图迭代 2：112 + 10（starters、routing×2、trials×3、runs、trace、findings×2）
     families = {"me": 4, "admin": 59, "auth": 14}
     for family, expected in families.items():
         assert len([key for key in POLICIES if key[1].startswith(f"/api/v1/{family}/")]) == expected, family

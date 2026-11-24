@@ -213,6 +213,10 @@ class Settings(BaseSettings):
     auth_session_retain_days: int = 30
     #: 自助找回（恢复码）的初始开关；设置 KV `auth.recovery_enabled` 可覆盖（§25.3.3）。
     auth_recovery_enabled: bool = True
+    #: §27.3.11 运维兜底：微信内置浏览器拦截的**强制放行**。只影响对外有效值
+    #: （`GET /site/guard` 的 `wechatBlockEnabled`），**不改**库里的设置，因此后台面板
+    #: 仍显示管理员存的值，`forcedAllow` 字段负责把两者不一样这件事暴露出来。
+    wechat_guard_force_allow: bool = False
     rate_limit_enabled: bool = True
     audit_retention_days: int = 365
     #: 仅 e2e：挂载 `GET /auth/_test/captcha-answer`。**生产永远不要开**（它直接泄露验证码答案）。

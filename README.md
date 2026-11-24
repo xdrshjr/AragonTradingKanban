@@ -162,6 +162,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\stop-all.ps1
 - **管理员导出**：「用户」「审计」页的 CSV 导出（UTF-8 带 BOM、与当前筛选一致、单次上限 50 000 行、公式注入已转义、**不含任何凭据列**）；每次导出都写审计并限频（6 次 / 分钟）。用户表可多选后**批量赠送额度**（−50 ~ 50，全成全败）。
 - **保留期**：已吊销 / 已过期的会话在 `AUTH_SESSION_RETAIN_DAYS`（默认 30 天）后由清扫循环删除，活会话不受影响。
 - **HSTS**：`deploy/nginx/aragon-trading.conf` 在 server 级加了 `Strict-Transport-Security: max-age=15552000`（180 天，**不含** `includeSubDomains` / `preload`）；上线后用 `curl -I https://<域名>` 核对。
+- **微信内置浏览器拦截（§27）**：后台「系统设置」→「微信内置浏览器」开关，存储键 `site.wechat_block_enabled`，**默认开启**（全新库不点任何按钮就已生效）。开启时用微信（UA 含 `MicroMessenger`，企业微信 `wxwork` 除外）打开本站任何页面都会被 rewrite 到 `/blocked/wechat` 的指引页；关闭后微信内正常访问，改动最多 5 秒生效、无需重启。开关状态由公开只读端点 `GET /api/v1/site/guard` 暴露，排障可 `curl -s https://<域名>/api/v1/site/guard`。管理员自己被困在微信里时，用系统浏览器打开后台关闭；连后台都进不去就设 `WECHAT_GUARD_FORCE_ALLOW=1` 重启 API（只影响有效值，不改库里的设置，响应里的 `forcedAllow` 会显示它已生效）。
 
 ### 忘记 root 密码
 

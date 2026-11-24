@@ -267,6 +267,9 @@ class SettingsOut(BaseModel):
     signupBonus: int
     siteDailyCap: int
     authRecoveryEnabled: bool = True
+    #: §27：微信内置浏览器拦截。默认 `True` 只是**出参形状的兜底**（存储默认在
+    #: `settings_service.DEFAULTS`）；`get_all` 正常会给库里读到的值。
+    wechatBlockEnabled: bool = True
 
 
 # ── featured watchlist ───────────────────────────────────────────────────────

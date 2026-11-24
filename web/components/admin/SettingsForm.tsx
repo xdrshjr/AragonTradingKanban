@@ -164,6 +164,60 @@ function RecoverySection({ settings }: { settings: AdminSettings }) {
   );
 }
 
+/* ── 微信内置浏览器拦截（★§27）──────────────────────────────────────────── */
+
+/**
+ * `site.wechat_block_enabled`：严格布尔（后端对 `1` / `"true"` / `null` 一律
+ * `422 invalid_setting`）。独立保存、写审计、最多 5 秒后生效。
+ *
+ * 与 `RecoverySection` 完全同构（§27.3.9）；后端未返回该键（旧版本）时整区不渲染，
+ * 所以"老前端 + 新后端"与"新前端 + 老后端"两种错配都不会渲染出一个点了没反应的开关。
+ */
+function WechatGuardSection({ settings }: { settings: AdminSettings }) {
+  const queryClient = useQueryClient();
+  const current = settings.wechatBlockEnabled;
+  const [on, setOn] = useState(current === true);
+  useEffect(() => setOn(current === true), [current]);
+  const dirty = current !== undefined && on !== current;
+
+  const save = useMutation({
+    mutationFn: () => adminApi.adminPatchSettings({ wechatBlockEnabled: on }),
+    onSuccess: (next) => {
+      queryClient.setQueryData(adminKeys.settings, next);
+      notify.success(fill(t.wechat.saved, { state: on ? t.wechat.on : t.wechat.off }));
+    },
+    onError: notifyFailure,
+  });
+
+  if (current === undefined) return null;
+
+  return (
+    <AdminCard title={t.wechat.title} headingId="settings-wechat">
+      <p className="mb-3 text-[12px] leading-relaxed text-[var(--text-tertiary)]">{t.wechat.body}</p>
+      <label htmlFor="settings-wechat-switch" className="flex cursor-pointer items-center gap-3 text-[12.5px] text-[var(--text-primary)]">
+        <input
+          id="settings-wechat-switch"
+          type="checkbox"
+          role="switch"
+          checked={on}
+          onChange={(event) => setOn(event.target.checked)}
+          className="size-4 accent-[var(--accent)]"
+        />
+        <span>{t.wechat.label}</span>
+        <span className="text-[11.5px] text-[var(--text-tertiary)]">{on ? t.wechat.on : t.wechat.off}</span>
+      </label>
+      <p className="mt-2 text-[11px] text-[var(--text-tertiary)]">{t.wechat.delayHint}</p>
+      {/* ★§27（P0-1）：反方向的窗口也要说清——通行 Cookie 有 60 秒有效期。 */}
+      <p className="mt-1 text-[11px] text-[var(--text-tertiary)]">{t.wechat.reEnableHint}</p>
+      <div className="mt-4 flex justify-end">
+        <Button variant="primary" disabled={!dirty} loading={save.isPending} onClick={() => save.mutate()}>
+          {copyAdmin.common.save}
+        </Button>
+      </div>
+    </AdminCard>
+  );
+}
+
 /* ── 额度与上限 ────────────────────────────────────────────────────────────── */
 
 function QuotaSection({ settings }: { settings: AdminSettings }) {
@@ -495,6 +549,7 @@ export function SettingsForm() {
         <div className="space-y-4">
           <RegistrationSection settings={settings} />
           <RecoverySection settings={settings} />
+          <WechatGuardSection settings={settings} />
           <QuotaSection settings={settings} />
           {canWorkflow ? <DefaultWorkflowCard /> : null}
           {isRoot ? <BudgetSection /> : null}

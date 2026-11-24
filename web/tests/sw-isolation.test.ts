@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { PURGE_USER_CACHE_MESSAGE, purgeUserCache } from '@/lib/offline';
+import { GUARD_HEADER, GUARD_WECHAT } from '@/lib/wechat';
 
 /**
  * AC-204 / §24.3.12 / E-11：离线 SW 的缓存隔离。
@@ -73,6 +74,13 @@ function page(viewer: string | null, status = 200, type = 'basic'): Response {
   return response;
 }
 
+/** ★§27：被微信拦截守卫 rewrite 过的那一屏（guest + `X-Aragon-Guard`）。 */
+function guardedPage(viewer = 'guest'): Response {
+  const response = page(viewer);
+  response.headers.set(GUARD_HEADER, GUARD_WECHAT);
+  return response;
+}
+
 describe('sw.js 缓存决策函数', () => {
   const { api } = load();
 
@@ -109,6 +117,31 @@ describe('sw.js 缓存决策函数', () => {
     expect(api.shouldCacheNavigation('/x', page('guest', 500))).toBe(false);
     expect(api.shouldCacheNavigation('/x', page('guest', 200, 'cors'))).toBe(false);
     expect(api.shouldCacheNavigation('/x', null)).toBe(false);
+  });
+
+  /* ── ★§27：微信拦截页永不入缓存（AC-WX-14 / D-8 / R-3）────────────────── */
+
+  it('带 X-Aragon-Guard 的 200 guest 导航不缓存（AC-WX-14）', () => {
+    expect(api.shouldCacheNavigation('/600519.SH', guardedPage('guest'))).toBe(false);
+    // 其余条件全部满足也一样拒绝：这一条判据必须独立生效。
+    expect(api.shouldCacheNavigation('/reports', guardedPage('guest'))).toBe(false);
+  });
+
+  it('不带守卫头的同一条路径仍然照常缓存（没有误伤正常页面）', () => {
+    expect(api.shouldCacheNavigation('/600519.SH', page('guest'))).toBe(true);
+  });
+
+  it('/blocked/wechat 命中路径黑名单（纵深防御：即便头丢了也不缓存）', () => {
+    expect(api.isNeverCachePath('/blocked/wechat')).toBe(true);
+    expect(api.shouldCacheNavigation('/blocked/wechat', page('guest'))).toBe(false);
+    // 放行路由与拦截页同前缀，也必须挡住。
+    expect(api.isNeverCachePath('/blocked/wechat/release')).toBe(true);
+  });
+
+  it('守卫头名只有一份：sw.js 的字面量必须等于 @/lib/wechat 的 GUARD_HEADER（P2-1）', () => {
+    // SW 是被静态托管的纯 JS，import 不了 TS 常量，所以这条断言就是"共用同一个头名"的机器证明。
+    expect(api.GUARD_HEADER).toBe(GUARD_HEADER);
+    expect(api.GUARD_HEADER).toBe('X-Aragon-Guard');
   });
 
   it('purgeNavigationEntries：删导航条目，保留 /_next/static', async () => {
@@ -171,6 +204,15 @@ describe('sw.js 事件：fetch / install / message / activate', () => {
     fetchMock.mockRejectedValueOnce(new Error('offline'));
     const offline = await navigate('/600519.SH');
     expect(offline.status).toBe(503);
+  });
+
+  it('★§27：被微信守卫拦下的那一屏不进缓存，断网后不会把它回放给用户', async () => {
+    fetchMock.mockResolvedValueOnce(guardedPage('guest'));
+    await navigate('/600519.SH');
+    await flush();
+    expect(sw.caches.get('aragon-offline-v2')!.store.size).toBe(0);
+    fetchMock.mockRejectedValueOnce(new Error('offline'));
+    expect((await navigate('/600519.SH')).status).toBe(503);
   });
 
   it('install 预缓存壳时同样只收 guest（安装期 fetch 会带上当前 Cookie）', async () => {
