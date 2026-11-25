@@ -217,6 +217,9 @@ def capabilities(
 
 def _capabilities(db: Session) -> CapabilitiesResponse:
     settings = get_settings()
+    # ★A2′：这一行现在只**读**后台刷新出来的快照（`main._capability_refresh_loop`）。
+    # 请求路径不再 spawn `aragon info/doctor/models`，所以首屏 SSR 的 8 秒上限
+    # （`web/lib/api.ts:107`）不会再被撞到——过去的假「示例模式」横幅就是从那里来的。
     capability = check_aragon()
     mode = decide_mode(settings, capability)
     registry = get_registry()

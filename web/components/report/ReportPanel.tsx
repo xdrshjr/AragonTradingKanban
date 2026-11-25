@@ -466,6 +466,7 @@ export function ReportPanel(props: ReportPanelProps) {
           reportLabel={`${instrumentName} · ${instrumentSymbol} · 报告 v${summary.version}${isHistorical ? ' · 基于当前历史版本' : ''}`}
           deepAvailable={deepAvailable}
           dailyLimit={askDailyLimit}
+          ungroundedCount={summary.quality.ungroundedCount ?? 0}
           onJumpToBlock={jumpToBlock}
           reportRootRef={scrollRef}
           onJumpToSource={openSourceDrawer}

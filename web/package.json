@@ -10,7 +10,8 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:e2e": "playwright test"
+    "test:e2e": "playwright test",
+    "bundle": "node scripts/check-bundle.mjs --next-dir=.next"
   },
   "dependencies": {
     "@eslint/eslintrc": "^3.3.7",

@@ -89,6 +89,14 @@ _last_audit_purge = 0.0
 SESSION_PURGE_SECONDS = 6 * 3600
 _last_session_purge = 0.0
 
+#: ★A2′：能力快照的后台刷新周期。**必须小于** `preflight.CACHE_TTL_SEC`（60s）——
+#: 间隔大于等于 TTL 就等于没刷新，`/capabilities` 会自己在请求里 spawn 一次 `aragon info`。
+CAPABILITY_REFRESH_SECONDS = 45.0
+
+#: ★A2′：探测失败时的重试周期，与 `preflight.FAILURE_CACHE_TTL_SEC`（10s）对齐——
+#: 引擎刚恢复的那几秒不该等到下一轮 45 秒才被发现。
+CAPABILITY_RETRY_SECONDS = 10.0
+
 #: ★v15（RV-12）：入站 `X-Request-Id` 只有匹配它才被沿用，否则丢弃重生成。它会进日志与
 #: `audit_log.request_id`——超长（PG 报错）、含换行（日志注入）都是真实的坏输入。
 REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
@@ -160,6 +168,45 @@ async def _sweep_loop() -> None:
             raise
         except Exception:  # pragma: no cover - 一次对账失败不该杀死清扫
             logger.exception("活性清扫失败")
+
+
+async def _capability_refresh_loop() -> None:
+    """★A2′：把 `aragon info/doctor/models` 从**请求路径**上摘下来。
+
+    为什么必须有它：`/capabilities` 过去在请求里同步跑 `aragon info` + `doctor` + `models`
+    （生产实测冷路径 9.0–9.9 秒），而前端对它的上限是 8 秒（`web/lib/api.ts:107`）——
+    于是"冷的那一次"首屏必然伪造「示例模式 · 未安装 aragon CLI」。冷/热的定义就是
+    "距上一次 `check_aragon()` 是否超过 `doctor`/`models` 的 600 秒 TTL"。
+
+    三件事写死在这里：
+    1. **每轮都 `force=True`**：不是"有缓存就复用"，而是"刷新那份缓存"。只按周期调用而
+       不复用检查，会让缓存年龄在 0–2×周期 之间漂移，越过 60s 的那一刻请求路径又会自己
+       spawn 一次；每轮强制探测才能保证请求路径**永远**拿得到热快照（验收要求"该端点不再
+       spawn 任何 `aragon *` 子进程"）。`doctor`/`models` 有自己的 600s 缓存，所以每轮的
+       真实成本只有一次 `aragon info`（实测 2.6s，跑在 worker 线程上）。
+    2. **必须 `to_thread`**：API 是单 worker（架构不变量 1），而 `check_aragon` 最坏要
+       30+15+30 秒的阻塞子进程。直接在协程里同步调用会卡住 SSE 心跳、run 推进与取消路径
+       ——这正是 `ask_service.py` 已经踩过并修好的坑。
+    3. **先睡再探**：`lifespan` 里已经预热过一次（`check_aragon()`），这里从"下一轮"开始，
+       启动路径不多花时间。
+    """
+    from .agent.preflight import check_aragon
+
+    probe_ok = True
+    while True:
+        try:
+            await asyncio.sleep(
+                CAPABILITY_REFRESH_SECONDS if probe_ok else CAPABILITY_RETRY_SECONDS
+            )
+            capability = await asyncio.to_thread(check_aragon, True)
+            if probe_ok and not capability.probe_ok:
+                logger.warning("能力快照：引擎探测失败，改为每 %s 秒重试", CAPABILITY_RETRY_SECONDS)
+            probe_ok = capability.probe_ok
+        except asyncio.CancelledError:  # pragma: no cover - shutdown
+            raise
+        except Exception:  # pragma: no cover - 一轮刷新失败不该杀死刷新
+            probe_ok = False
+            logger.exception("能力快照刷新失败（%s 秒后重试）", CAPABILITY_RETRY_SECONDS)
 
 
 def _reconcile_quota_refunds() -> None:
@@ -321,7 +368,8 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     finally:
         session.close()
 
-    capability = check_aragon()
+    # ★A2′：预热照旧，但**不在事件循环上**跑（冷时 9 秒里 SSE 心跳会停摆）。
+    capability = await asyncio.to_thread(check_aragon)
     # ★V4-P1-8: say out loud whether this build can index at all, so a missing
     # ENABLE_FTS5 shows up in the log instead of as "search finds nothing".
     with engine.connect() as probe:
@@ -341,6 +389,12 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     # （`main.py` 的那两行就是全部真相）⇒ 最需要自愈的部署恰恰整层消失。
     # 这里挂一个独立的 60 秒常驻任务：同一个死协程，另一种来源。
     sweeper = asyncio.create_task(_sweep_loop(), name="stale-sweeper")
+    # ★A2′：能力快照的后台刷新。它让 `/capabilities` 变成"读快照"而不是"跑三个子进程"，
+    # 于是首屏那次 SSR 再也不会撞上 8 秒上限（D1 的根因）。与 `SCHEDULER_ENABLED` 无关：
+    # 关掉定时刷新不该让引擎探测退回请求路径。
+    capability_refresher = asyncio.create_task(
+        _capability_refresh_loop(), name="capability-refresh"
+    )
 
     logger.info(
         "startup complete version=%s agent_mode=%s aragon=%s capable=%s loop=%s loopOk=%s",
@@ -361,6 +415,9 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     sweeper.cancel()
     with contextlib.suppress(asyncio.CancelledError, Exception):
         await sweeper
+    capability_refresher.cancel()
+    with contextlib.suppress(asyncio.CancelledError, Exception):
+        await capability_refresher
     await get_ticker().stop()
     manager = get_manager()
     for run_id in list(manager._tasks):  # noqa: SLF001 - deliberate shutdown sweep

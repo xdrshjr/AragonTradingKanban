@@ -34,6 +34,14 @@ function confidenceBadge(value: number | null | undefined): { label: string; ton
   return { label: copy.ask.confidence.low, tone: 'warn' };
 }
 
+/** 失败详情。码优先——B4 那句"下一步做什么"比服务端原文更可操作。 */
+function errorDetail(error: AskStreamState['error']): string | null {
+  if (!error) return null;
+  if (error.code === 'invalid_ask_context') return copy.ask.invalidContext;
+  if (error.code === 'report_not_ready') return copy.ask.reportNotReady;
+  return error.message || null;
+}
+
 interface AnswerBodyProps {
   state: AskStreamState;
   onJumpToBlock: (blockId: string, sectionId: string) => void;
@@ -93,6 +101,7 @@ export function AskAnswer({ state, onJumpToBlock, onJumpToSource }: AnswerBodyPr
   }
 
   if (state.phase === 'error') {
+    const detail = errorDetail(state.error);
     return (
       <p
         role="alert"
@@ -104,9 +113,7 @@ export function AskAnswer({ state, onJumpToBlock, onJumpToSource }: AnswerBodyPr
         <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
         <span>
           {copy.ask.failed}
-          {state.error?.code === 'invalid_ask_context'
-            ? `：${copy.ask.invalidContext}`
-            : state.error?.message ? `：${state.error.message}` : null}
+          {detail ? `：${detail}` : null}
         </span>
       </p>
     );

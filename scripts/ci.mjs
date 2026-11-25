@@ -40,11 +40,19 @@ const venvPython = isWin
 const python = existsSync(venvPython) ? venvPython : isWin ? 'python' : 'python3';
 
 const steps = [
-  { label: 'api · ruff', cmd: python, args: ['-m', 'ruff', 'check', 'app', 'tests'], cwd: join(ROOT, 'api'), optional: true },
+  { label: 'api · ruff', cmd: python, args: ['-m', 'ruff', 'check', 'app', 'tests'], cwd: join(ROOT, 'api') },
+  // `ruff format --check` 还没进门禁：实测 `python -m ruff format --check app tests` 在本仓库
+  // 会点出 109 个文件（历史格式从未统一），把它塞进门禁等于让 `npm run ci` 从第一天就红，
+  // 然后被人加 `|| true`。正确的做法是单独一轮「全仓格式化 + 入 CI」，不属于单个特性的范围。
   { label: 'api · pytest', cmd: python, args: ['-m', 'pytest', '-q'], cwd: join(ROOT, 'api') },
   { label: 'web · typecheck', cmd: npm, args: ['run', 'typecheck'], cwd: webDir },
   { label: 'web · lint', cmd: npm, args: ['run', 'lint'], cwd: webDir },
   { label: 'web · vitest', cmd: npm, args: ['run', 'test'], cwd: webDir },
+  // 首屏预算只有进了 CI 才是门禁：`check-bundle.mjs` 在此之前**没有任何 npm script 入口**，
+  // 于是"`npm run ci` 绿"与"首屏 ≤ 预算"之间没有任何关系——那条验收项会以"通过"的
+  // 面目永久存在。
+  { label: 'web · build', cmd: npm, args: ['run', 'build'], cwd: webDir },
+  { label: 'web · bundle', cmd: npm, args: ['run', 'bundle'], cwd: webDir },
 ];
 
 let failed = 0;
@@ -52,10 +60,8 @@ for (const step of steps) {
   process.stdout.write(`\n\u001b[36m▸ ${step.label}\u001b[0m\n`);
   const r = spawnSync(step.cmd, step.args, spawnOptions({ cwd: step.cwd, stdio: 'inherit' }));
   if ((r.status ?? 1) !== 0) {
-    if (step.optional) {
-      process.stdout.write(`\u001b[33m⚠ ${step.label} not available — skipped\u001b[0m\n`);
-      continue;
-    }
+    // 每一步都是门禁。「ruff 没装就跳过」这条旁路是历史遗留，而它正是 §7.3 点名的
+    // 那种假绿（"lint 红也只是跳过"）——ruff 已经在 CI 里，旁路已删。
     failed += 1;
     process.stderr.write(`\u001b[31m✗ ${step.label} failed\u001b[0m\n`);
     break;

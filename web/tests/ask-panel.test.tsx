@@ -79,10 +79,11 @@ interface HarnessProps {
   dailyLimit?: number;
   initialOpen?: boolean;
   questionMaxChars?: number;
+  ungroundedCount?: number;
 }
 
 /** 用真的受控父层驱动 `open`/`onOpenChange`，这样才能测到"Esc 之后面板真的关掉了"。 */
-function Harness({ onJumpToBlock, onJumpToSource, deepAvailable = true, dailyLimit = 5, initialOpen = true, questionMaxChars }: HarnessProps) {
+function Harness({ onJumpToBlock, onJumpToSource, deepAvailable = true, dailyLimit = 5, initialOpen = true, questionMaxChars, ungroundedCount }: HarnessProps) {
   const [open, setOpen] = useState(initialOpen);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
@@ -107,6 +108,7 @@ function Harness({ onJumpToBlock, onJumpToSource, deepAvailable = true, dailyLim
     onJumpToSource,
     triggerRef,
     questionMaxChars,
+    ungroundedCount,
   };
 
   return (
@@ -632,6 +634,21 @@ describe('AskPanel — 未接地（临时版报告）', () => {
     // 丢弃的引用要看得见，不能只体现在 grounded 上
     expect(screen.getByText(fill(copy.ask.droppedNotice, { count: 2 }))).toBeInTheDocument();
     expect(screen.queryByText(copy.ask.notGrounded)).toBeNull();
+  });
+});
+
+describe('AskPanel — 降级是事实，不是禁令（B1′）', () => {
+  it('报告有未接地数字时把数量说出来，深度追问仍然可选', () => {
+    render(<Harness ungroundedCount={36} />);
+    // 与报告头部 TrustBadge 同源（`report.quality.ungroundedCount`），所以这里必须说同一件事。
+    expect(screen.getByText(fill(copy.ask.degradedLimit, { count: 36 }))).toBeInTheDocument();
+    // 关键：这句话不是"不能问"。模式选择器里的深度档还在（只要引擎可用）。
+    expect(screen.getByRole('radio', { name: copy.ask.modeDeep })).not.toBeDisabled();
+  });
+
+  it('没有未接地数字时那一行不出现（不制造噪音）', () => {
+    render(<Harness ungroundedCount={0} />);
+    expect(screen.queryByText(fill(copy.ask.degradedLimit, { count: 0 }))).toBeNull();
   });
 });
 

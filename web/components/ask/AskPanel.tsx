@@ -25,6 +25,11 @@ export interface AskPanelProps {
   identityKey?: string;
   conversationAvailable?: boolean;
   questionMaxChars?: number;
+  /**
+   * ★B1′：`report.quality.ungroundedCount`——把"降级"当事实告诉用户，而不是当禁令。
+   * 前端从已经握在手里的 `report.quality` 派生，不新增任何线格式字段。
+   */
+  ungroundedCount?: number;
   reportLabel?: string;
   panelId?: string;
   returnFocus?: boolean;
@@ -70,7 +75,8 @@ export function AskPanel(props: AskPanelProps) {
     style={assistantViewportStyle(viewport)}>
     <PanelHeader reportLabel={props.reportLabel} onClose={close} />
     <PanelContext conversation={conversation} deepAvailable={deepAvailable}
-      dailyLimit={dailyLimit} conversationAvailable={conversationAvailable} />
+      dailyLimit={dailyLimit} conversationAvailable={conversationAvailable}
+      ungroundedCount={props.ungroundedCount} />
     <AskConversation turns={conversation.turns}
       streamState={conversation.stream.state}
       historyStatus={conversation.historyStatus}
@@ -131,10 +137,13 @@ interface PanelContextProps {
   deepAvailable: boolean;
   dailyLimit: number;
   conversationAvailable: boolean;
+  ungroundedCount?: number;
 }
 
 function PanelContext(props: PanelContextProps) {
   const { conversation } = props;
+  // 取数一次：可选值不能靠 JSX 条件收窄，分支与文案都读它。
+  const ungrounded = props.ungroundedCount ?? 0;
   return <div className="shrink-0 border-b border-[var(--border-subtle)] px-3 py-2">
     <div className="flex flex-wrap items-center justify-between gap-1.5">
       <AskModePicker mode={conversation.mode}
@@ -158,6 +167,11 @@ function PanelContext(props: PanelContextProps) {
     {!props.deepAvailable ? <p
       className="assistant-secondary mt-1 text-[10.5px] text-[var(--warn)]">
       {copy.ask.deepUnavailable}
+    </p> : null}
+    {/* ★B1′：报告头部那个琥珀色徽标与这里说的是同一件事（同一个 `quality`）。 */}
+    {ungrounded > 0 ? <p
+      className="assistant-secondary mt-1 text-[10.5px] leading-relaxed text-[var(--text-tertiary)]">
+      {fill(copy.ask.degradedLimit, { count: ungrounded })}
     </p> : null}
     {props.deepAvailable && conversation.deepQuotaKnown ? <p
       className="assistant-secondary mt-1 text-[10px] text-[var(--text-tertiary)]">

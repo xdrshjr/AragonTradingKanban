@@ -37,7 +37,8 @@ export interface GenerationOverlayProps {
   onCancel: () => void;
   onDismiss: () => void;
   onRetry: () => void;
-  agentMode: 'real' | 'mock';
+  /** ★A1′：`'unknown'` 既不谎报示例模式，也不谎报真实模式。 */
+  agentMode: 'real' | 'mock' | 'unknown';
   onOpenReport?: (reportId: string) => void;
   /** ★v9（K6）：`checkKey` / `openSettings` 打开密钥抽屉（说明 + 自检按钮）。 */
   onOpenKeyDrawer?: () => void;
@@ -283,7 +284,11 @@ export function GenerationOverlay({
 
           <footer className="flex items-center justify-between gap-2 border-t border-[var(--border-subtle)] px-3 py-2">
             <span className="truncate text-[10px] text-[var(--text-tertiary)]">
-              {agentMode === 'mock' ? copy.generation.mockNotice : copy.generation.realNotice}
+              {agentMode === 'mock'
+                ? copy.generation.mockNotice
+                : agentMode === 'real'
+                  ? copy.generation.realNotice
+                  : copy.generation.unknownNotice}
               {running && elapsed > 0 ? ` · ${durationLabel(elapsed)}` : ''}
             </span>
             {running ? (

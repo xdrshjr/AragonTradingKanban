@@ -20,8 +20,14 @@ const EndpointBadge = dynamic(() => import('./EndpointBadge').then((module) => m
 
 export interface RunStatusBadgeProps {
   generation: ReturnType<typeof useGenerationStream>;
-  agentMode: 'real' | 'mock';
+  /**
+   * ★A1′：`'unknown'` 走中性分支——"没测到"不是"示例模式"，更不是"未安装 CLI"。
+   */
+  agentMode: 'real' | 'mock' | 'unknown';
   degradedReason?: string | null;
+  /** ★A1′-a：中性态上的"重新检测"（与 `WorkspaceClient` 的挂载后重取同一条路径）。 */
+  onReprobe?: () => void;
+  reprobing?: boolean;
   /** ★v9（K2）：端点徽标要读它（`provider/model @ host`）。 */
   aragon?: AragonCapability | null;
   /** ★v9（K6）：点徽标 = 打开密钥抽屉（自检的唯一入口在那里）。 */
@@ -66,6 +72,8 @@ export function RunStatusBadge({
   aragon,
   onOpenKeyDrawer,
   canProbe = true,
+  onReprobe,
+  reprobing = false,
 }: RunStatusBadgeProps) {
   const { state, isActive } = generation;
   const setOverlayCollapsed = useUiStore((store) => store.setOverlayCollapsed);
@@ -88,6 +96,25 @@ export function RunStatusBadge({
         </span>
         <span className="max-w-[160px] truncate">{state.stageLabel ?? copy.generation.title}</span>
         <span className="num text-[10px] opacity-80">{state.pct}%</span>
+      </button>
+    );
+  }
+
+  // ★A1′：探测没有回来。这一支**只**说"未确认"，绝不给出具体原因——把
+  // `aragon_unavailable` 这种码写在"没测到"上，等于让用户去装一个已经在工作的 CLI。
+  // 点它就是重新测一次：恢复路径是确定的，不靠用户猜"刷新一下试试"。
+  if (agentMode === 'unknown') {
+    return (
+      <button
+        type="button"
+        data-testid="engine-status-unknown"
+        onClick={onReprobe}
+        disabled={!onReprobe || reprobing}
+        title={copy.capabilities.unknownBody}
+        className="flex h-7 items-center gap-1.5 rounded-full border border-[var(--border-subtle)] px-2.5 text-[11.5px] text-[var(--text-secondary)] hover:border-[var(--border-strong)] disabled:cursor-default"
+      >
+        <span aria-hidden="true" className="size-1.5 rounded-full bg-[var(--text-tertiary)]" />
+        {reprobing ? copy.capabilities.reprobing : copy.capabilities.unknown}
       </button>
     );
   }
