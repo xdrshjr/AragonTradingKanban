@@ -948,7 +948,14 @@ export interface ProbeStatus {
 
 export interface Capabilities {
   aragon: AragonCapability;
-  agentMode: 'real' | 'mock';
+  /**
+   * ★A1′：`'unknown'` = 「探测没有回来」，**不是**「示例模式」。
+   *
+   * 首屏 SSR 拉 `/capabilities` 会撞上 8 秒上限（`api.ts:107`）；过去那种情况被伪造成
+   * `'mock'` + `degradedReason:'aragon_unavailable'`，横幅于是逐字显示「示例模式 ·
+   * 未安装 aragon CLI」，而真实引擎一直是好的。现在如实记"未知"，由客户端重取一次。
+   */
+  agentMode: 'real' | 'mock' | 'unknown';
   dataProviders: { id: string; available: boolean }[];
   features: Record<string, boolean> & {
     /** Older APIs omit this; only true enables mine history and context. */

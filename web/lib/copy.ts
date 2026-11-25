@@ -160,6 +160,9 @@ export const copy = {
     emptyLogs: '等待引擎输出…',
     mockNotice: '示例模式：未连接生成引擎，报告由本地规则生成',
     realNotice: '真实模式：由 aragon 生成引擎撰写',
+    // ★A1′：`agentMode='unknown'` 既不能落进 mockNotice（谎报示例），也不能落进
+    // realNotice（谎报真实）。这一句只说"还没确认"。
+    unknownNotice: '引擎状态未确认：若生成失败，界面会说明具体原因',
     reconnect: '连接中断，正在重连…',
     /** ★v16（研究流程图 §3.10.9）：研究流程时间线。运营信息，克制措辞：无标记时保持"待定"，绝不说失败。 */
     workflow: {
@@ -188,6 +191,13 @@ export const copy = {
 
   capabilities: {
     degraded: '示例模式',
+    /**
+     * ★A1′：兜底态的三个词。**不含任何具体原因**——"未安装 aragon CLI"这种码只有
+     * `preflight.resolve_binary()` 真返回 `None` 时才允许出现（`reason.aragon_unavailable`）。
+     */
+    unknown: '引擎状态检测中',
+    unknownBody: '没有取到引擎状态（这不等于"未安装"）。点击重新检测。',
+    reprobing: '正在检测引擎…',
     degradedBody: '未连接生成引擎，报告将由本地规则生成（可完整演示）',
     mockBody: '当前为示例模式（AGENT_MODE=mock）',
     reason: {
@@ -460,6 +470,16 @@ export const copy = {
     quotaAccept: '改用引用检索',
     quotaDecline: '取消',
     deepUnavailable: '当前生成引擎不可用，深度追问已关闭；引用式检索仍可用',
+    /**
+     * ★B4：`report_not_ready` 的上一跳。服务端那句说的是"发生了什么"，这一句说的是
+     * "现在还能做什么"——引用式检索在临时版上照样可用，而且是它唯一正确的问法。
+     */
+    reportNotReady: '这份报告是临时版（引擎没有产出正文），无法深度追问；可以改用「引用检索」',
+    /**
+     * ★B1′：把"降级"告诉用户，而不是当禁令。数字来自 `report.quality.ungroundedCount`
+     * （`ReportPanel` 已经握着它），前端派生，不新增线格式字段。
+     */
+    degradedLimit: '本报告有 {count} 处数字未能溯源到快照，深度回答以报告原文与来源清单为限',
     provisionalHint: '这是一份临时版报告，没有来源清单，无法给出引用依据',
     cancel: '取消追问',
     cancelling: '正在取消…',

@@ -251,6 +251,7 @@ function diffPayload(): DiffResult {
 /** 按路径分派；`/reports/<id>` 永远回一份能渲染的详情。 */
 function payloadFor(url: string): unknown {
   const path = url.split('/api/v1')[1] ?? url;
+  if (path.startsWith('/capabilities')) return CAPABILITIES;
   if (path.startsWith('/schedules')) return { items: [], total: 0 };
   if (path.startsWith('/watchlist')) return { items: [] };
   if (path.includes('/bars')) return barsPayload(url);
@@ -573,5 +574,48 @@ describe('专业图表与报告 URL 状态隔离', () => {
       initialInstrument: next, initialReports: [], initialDetail: null,
     });
     await waitFor(() => expect(useUiStore.getState().chartFocus).toBeNull());
+  });
+});
+
+describe('工作区能力快照 · 未知态自愈（A1′ / A1′-a）', () => {
+  /** 每次渲染前重置过的那个 fetch 桩（`beforeEach` 里 stub 的就是它）。 */
+  function capabilityFetches(): number {
+    const stub = globalThis.fetch as unknown as { mock: { calls: unknown[][] } };
+    return stub.mock.calls.filter(([url]) => String(url).includes('/capabilities')).length;
+  }
+
+  /**
+   * 病史：SSR 拉 `/capabilities` 撞上 8 秒上限时，兜底把"没测到"伪造成
+   * `agentMode:'mock'` + `degradedReason:'aragon_unavailable'`，横幅于是逐字显示
+   * 「示例模式 · 未安装 aragon CLI」，而它整个页面生命周期里只有这一份 props（D3）——
+   * 用户只能靠手动刷新自救。这条用例钉住"自己救回来"。
+   */
+  it('入参是 unknown 时，挂载后自己重取一次，并且横幅从不说"示例模式"', async () => {
+    renderWorkspace({
+      capabilities: { ...CAPABILITIES, agentMode: 'unknown' },
+    });
+
+    // 先确认它确实是"未确认"态（否则这条用例证明不了自愈）。
+    expect(screen.getByTestId('engine-status-unknown')).toBeInTheDocument();
+
+    await waitFor(() => expect(capabilityFetches()).toBeGreaterThan(0));
+    // 重取拿到真值之后，中性态必须**自己**消失（不需要任何手动刷新）。
+    await waitFor(() =>
+      expect(screen.queryByTestId('engine-status-unknown')).toBeNull(),
+    );
+    // 全程不出现那条假话（健康标签是"引擎已就绪"还是端点徽标，取决于 `engine.probe`）。
+    expect(document.body.textContent).not.toContain('示例模式');
+    expect(document.body.textContent).not.toContain('未安装 aragon CLI');
+  });
+
+  it('健康路径（agentMode=real）一个多余的 /capabilities 请求都不发', async () => {
+    renderWorkspace();
+    // 等到页面确实渲染完（版本切换器是首屏之后才挂的）。
+    await waitFor(() =>
+      expect(
+        document.querySelector('button[aria-haspopup="dialog"][aria-label^="报告版本"]'),
+      ).not.toBeNull(),
+    );
+    expect(capabilityFetches()).toBe(0);
   });
 });

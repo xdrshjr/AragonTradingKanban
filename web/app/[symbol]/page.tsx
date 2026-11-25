@@ -17,6 +17,46 @@ import type {
 
 export const dynamic = 'force-dynamic';
 
+/**
+ * ★A1′：`/capabilities` 没取到时的**唯一**兜底值。
+ *
+ * 它只说"未知"：`agentMode:'unknown'`、`degradedReason:null`。旧版是 `'mock'` +
+ * `'aragon_unavailable'`——那是在"根本没测到"上写一个**具体而虚假的原因**，于是横幅
+ * 逐字显示「未安装 aragon CLI」，用户于是去装一个一直在工作的 CLI。
+ *
+ * 三个必填布尔（`available` / `versionOk` / `hasApiKey`）与 `errors` 仍然必须在场，
+ * 因为 `AragonCapability` 要求它们；它们在这个状态里**没有消费者**：横幅在
+ * `agentMode === 'unknown'` 那一支就短路，`EndpointBadge` 只看 `verified` /
+ * `degradedReason` / `keyPresent` / `loopOk`。所以填 `false` / `[]` 不会变成一条
+ * "实测结论"，而不填连这个对象都构造不出来。
+ *
+ * `features` 保持空 = fail-closed（"入口出现却点不动"是明令修掉的缺陷），恢复入口交给
+ * 客户端挂载后的那次重取，而不是靠用户猜"刷新一下试试"。
+ */
+const UNKNOWN_CAPABILITIES: Capabilities = {
+  aragon: {
+    available: false,
+    versionOk: false,
+    hasApiKey: false,
+    ajv: false,
+    canStructured: false,
+    hasSubmitResult: false,
+    extraAllowTools: [],
+    errors: [],
+    degradedReason: null,
+  },
+  agentMode: 'unknown',
+  dataProviders: [],
+  features: {},
+  limits: {},
+};
+
+/** D6：兜底日志里要能分清"超时"还是"连接失败"。 */
+function fallbackReason(error: unknown): string {
+  if (error instanceof ApiError) return `${error.code} (HTTP ${error.status})`;
+  return error instanceof Error ? error.message : String(error);
+}
+
 async function loadWorkspace(symbol: string) {
   const instrumentId = decodeURIComponent(symbol);
   // ★X6：服务端实例转发 `aragon_sid` 且一律 `no-store`——`Capabilities` 随主体而异（脱敏），
@@ -36,26 +76,16 @@ async function loadWorkspace(symbol: string) {
 
   const [reportsResult, capabilitiesResult, watchlistResult, latestResult] = await Promise.all([
     api.reports(instrument.id).catch(() => ({ items: [], total: 0 }) as ReportListResponse),
-    api.capabilities().catch(
-      () =>
-        ({
-          aragon: {
-            available: false,
-            versionOk: false,
-            hasApiKey: false,
-            ajv: false,
-            canStructured: false,
-            hasSubmitResult: false,
-            extraAllowTools: [],
-            errors: [],
-            degradedReason: 'aragon_unavailable',
-          },
-          agentMode: 'mock',
-          dataProviders: [],
-          features: {},
-          limits: {},
-        }) as unknown as Capabilities,
-    ),
+    api.capabilities().catch((error: unknown) => {
+      // ★A1′：**不编造**。过去这里返回 `agentMode:'mock'` +
+      // `degradedReason:'aragon_unavailable'`，于是"探测超时"被渲染成
+      // 「示例模式 · 未安装 aragon CLI」——一个具体而虚假的原因（冷路径实测
+      // 9.0–9.9s，稳定超过 `api.ts:107` 的 8s 上限，所以这条路径并不罕见）。
+      // 现在如实返回"未确认"，横幅走中性态，客户端挂载后自己重取一次（A1′-a）。
+      // ★D6：这条兜底过去一个字节都不留，同类事故只能靠用户肉眼发现。
+      console.warn('[a1] capabilities 探测未完成，首屏按"未确认"渲染：', fallbackReason(error));
+      return UNKNOWN_CAPABILITIES;
+    }),
     api.watchlist().catch(() => ({ items: [] }) as { items: WatchlistEntry[] }),
     api.latestReport(instrument.id).catch(() => null as ReportDetail | null),
   ]);

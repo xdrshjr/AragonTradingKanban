@@ -7,7 +7,7 @@
 
 export const assistCopy = {
   title: 'AI 流程设计助手',
-  engine: { aragon: 'aragon', mock: 'mock' } as Record<string, string>,
+  engine: { aragon: 'aragon', mock: 'mock', unknown: '引擎状态未知' } as Record<string, string>,
   menu: '更多操作',
   clear: '清空对话',
   clearConfirm: '确定清空与助手的对话记录？画布不受影响。',

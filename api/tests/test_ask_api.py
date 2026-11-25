@@ -240,7 +240,10 @@ def test_deep_on_a_provisional_report_is_refused(client, sample_report, deep_env
         json={"question": "毛利率多少？", "mode": "deep"},
     )
     assert response.status_code == 409
-    assert response.json()["error"]["code"] == "report_not_ready"
+    body = response.json()["error"]
+    assert body["code"] == "report_not_ready"
+    # ★B4：拒绝必须带"下一步"（引用式检索在临时版上仍可用，而且那是它唯一正确的问法）。
+    assert body["detail"]["suggestMode"] == "cite"
 
 
 def test_deep_is_refused_when_the_engine_cannot_submit(client, seeded, monkeypatch) -> None:
@@ -532,3 +535,134 @@ def test_interrupted_asks_are_failed_on_startup(client, seeded) -> None:
     listed = client.get("/api/v1/asks/ask_interrupted")
     assert listed.status_code == 200
     assert listed.json()["status"] == "failed"
+
+
+# ── ★B1′：门禁判"有没有可问的正文"，而不是判 `status` 字符串 ──────────────────
+
+
+def _make_report(status: str, doc: dict, *, is_provisional: bool = False) -> str:
+    """用 app 自己的 `create_version` 造一行报告，返回 id。"""
+    from app.db.session import SessionLocal
+    from app.models import Instrument
+    from app.services import report_service
+
+    session = SessionLocal()
+    try:
+        instrument = session.query(Instrument).filter(Instrument.symbol == "600519.SH").one()
+        report = report_service.create_version(
+            session, instrument, doc, status=status, is_provisional=is_provisional
+        )
+        return report.id
+    finally:
+        session.close()
+
+
+def test_deep_on_a_degraded_report_is_allowed(client, sample_report, deep_env) -> None:
+    """★B1′：`degraded` 有正文、有来源、有模型，只是接地率低于门限 ⇒ **必须放行**。
+
+    生产库里"最新报告"100% 是 `degraded`（0.9 的接地门槛），所以这条门过去等于永久关闭
+    深度追问（`report_asks` 里零条 `deep` 就是它的墓碑）。这里真跑一次，走完整的
+    `run_deep` 管线（fake CLI），确认不只是"放行"而是"跑得通"。
+    """
+    client.post("/api/v1/symbols/resolve", json={"query": "600519"})
+    report_id = _make_report("degraded", sample_report)
+
+    created = client.post(
+        f"/api/v1/reports/{report_id}/ask",
+        json={"question": "毛利率和营收增速怎么样？", "mode": "deep"},
+    )
+    assert created.status_code == 202, created.json()
+    final = _wait_for_status(client, created.json()["askId"], states=("done", "failed"))
+    assert final["status"] == "done", final
+    assert final["mode"] == "deep"
+    assert (final["answer"]["answerText"] or "").strip()  # 真的答出了正文，而不是空壳
+
+
+def test_deep_on_a_transcript_that_became_superseded_is_refused(client, sample_report) -> None:
+    """★B1′（§3.7.7）：一份失败说明书被新版本顶下来之后，`status` 会变成 `superseded`。
+
+    只看状态字符串的门会把它放行；判据必须落在**文档事实**上（`doc.provisional`）。
+    """
+    from app.services import report_validator
+
+    client.post("/api/v1/symbols/resolve", json={"query": "600519"})
+    transcript = report_validator.build_provisional_doc(
+        {"instrument": {"symbol": "600519.SH", "name": "贵州茅台", "market": "CN"}},
+        raw_text="模型没能提交结构化结果。",
+        error_code="result_schema_unsatisfied",
+        error_message="structured was null",
+    )
+    transcript_id = _make_report("provisional", transcript, is_provisional=True)
+
+    # 这里**直接**把状态改写成 `superseded`，而不是"再生成一版把它顶下来"：
+    # `create_version()` 里 `make_latest = not is_provisional`，失败说明书从来不是 latest，
+    # 所以它不会被新版顶掉——真正会产生 `superseded + provisional 文档` 的是归档/扶正
+    # （`report_service.py:620,687`）与历史上先 provisional 后被扶正的路径。§9-7 要求这条
+    # 用例守的是"失败说明书永远不能深度追问"，与"哪个状态字符串"无关，所以直接造那一行。
+    from app.db.session import SessionLocal
+    from app.models import Report
+
+    session = SessionLocal()
+    try:
+        stale = session.get(Report, transcript_id)
+        stale.status = "superseded"
+        session.commit()
+        assert session.get(Report, transcript_id).status == "superseded"
+    finally:
+        session.close()
+
+    response = client.post(
+        f"/api/v1/reports/{transcript_id}/ask",
+        json={"question": "毛利率多少？", "mode": "deep"},
+    )
+    assert response.status_code == 409, response.json()
+    body = response.json()["error"]
+    assert body["code"] == "report_not_ready"
+    # 状态是 `superseded`（旧门会放行），但文档里写着 `provisional` ⇒ 仍然拒绝。
+    assert body["detail"]["status"] == "superseded"
+    # ★B4：拒绝里必须带"下一步做什么"，否则用户只看到"这个功能坏了"。
+    assert body["detail"]["suggestMode"] == "cite"
+
+
+def test_deep_quota_429_wins_over_the_degraded_gate(client, sample_report, deep_env, monkeypatch) -> None:
+    """★B1′（§5.3-B1-3）：门禁放宽之后错误优先级变了——超额先于状态。
+
+    过去 `degraded` 一律 409，用户永远看不到 429；现在"降级 + 超额"必须报 429，否则
+    上线后会被当成新 bug。
+    """
+    monkeypatch.setattr(get_settings(), "ask_daily_limit", 0, raising=False)
+    client.post("/api/v1/symbols/resolve", json={"query": "600519"})
+    report_id = _make_report("degraded", sample_report)
+
+    response = client.post(
+        f"/api/v1/reports/{report_id}/ask",
+        json={"question": "毛利率多少？", "mode": "deep"},
+    )
+    assert response.status_code == 429, response.json()
+    assert response.json()["error"]["code"] == "too_many_asks"
+    assert response.json()["error"]["detail"]["suggestMode"] == "cite"
+
+
+def test_a_corrupt_doc_is_refused_with_409_not_500(client, sample_report, session) -> None:
+    """★评审补充：这条门在**任意一份历史报告**上求值，其中可能有 `doc_json` 已损坏的行。
+
+    裸 `report.doc` 在那里抛 `JSONDecodeError` —— 一次干净的 409 变成 500。
+    `load_doc_safe()` 把损坏行换成"损坏壳"（它自己就写着 `provisional: True` + 空
+    `sources`），于是仍然落进"没有正文可问"。判据没变，只是不再崩。
+    """
+    from sqlalchemy import text as sql_text
+
+    client.post("/api/v1/symbols/resolve", json={"query": "600519"})
+    report_id = _make_report("ready", sample_report)
+    # 模拟磁盘位翻转 / 手工 SQL / 半写事务（与 `test_report_integrity.py` 同一手法）。
+    session.execute(
+        sql_text("UPDATE reports SET doc_json = '{' WHERE id = :id"), {"id": report_id}
+    )
+    session.commit()
+
+    response = client.post(
+        f"/api/v1/reports/{report_id}/ask",
+        json={"question": "毛利率多少？", "mode": "deep"},
+    )
+    assert response.status_code == 409, response.status_code
+    assert response.json()["error"]["code"] == "report_not_ready"

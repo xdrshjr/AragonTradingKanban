@@ -156,6 +156,29 @@ export function WorkspaceClient({
   const canAdmin = useCan('admin.overview.read');
   const canDeepAsk = useCan('ask.deep');
 
+  /**
+   * ★A1′-a（原方案的 A4 并入 A1）：首屏那份 `capabilities` 可能只是"未确认"——SSR 拉
+   * `/capabilities` 撞上 8 秒上限时，`page.tsx` 会如实返回 `agentMode:'unknown'`。而它在
+   * 整个页面生命周期里只有这一份 props，过去只能靠用户手动刷新自救（D3）。
+   *
+   * 这里只在**确实没测到**时自己再取一次（健康路径一个额外请求都不发），同一个 tick 也接
+   * 中性横幅上的"重新检测"——恢复路径是确定的，不靠用户猜。
+   * `retry: false`：这是一次补测，失败就继续显示中性态，绝不制造新的假值。
+   * `refetchOnWindowFocus: false`：只补一次就够——把"回到标签页就再探一遍"打开只会让一条
+   * 诊断请求变成常驻流量，而它的结论本来就要靠"重新检测"或下一次整页加载才更新。
+   */
+  const [reprobeTick, setReprobeTick] = useState(0);
+  const capabilitiesQuery = useQuery<Capabilities>({
+    queryKey: ['capabilities', reprobeTick],
+    queryFn: () => api.capabilities(),
+    enabled: capabilities.agentMode === 'unknown' || reprobeTick > 0,
+    initialData: capabilities,
+    staleTime: 0,
+    retry: false,
+    refetchOnWindowFocus: false,
+  });
+  const caps = capabilitiesQuery.data ?? capabilities;
+
   const detailQuery = useQuery<ReportDetail | null>({
     queryKey: ['report', selectedReportId],
     queryFn: () => (selectedReportId ? api.report(selectedReportId) : Promise.resolve(null)),
@@ -235,7 +258,7 @@ export function WorkspaceClient({
     queryKey: ['schedules'],
     queryFn: () => api.schedules(),
     // `/schedules` 只给 `schedule.manage`（管理员）：游客 / 普通用户发这个请求只会换来 401/403。
-    enabled: capabilities.features.schedule !== false && canSchedule,
+    enabled: caps.features.schedule !== false && canSchedule,
     staleTime: 60_000,
   });
 
@@ -368,7 +391,7 @@ export function WorkspaceClient({
    * `reportLibrary.available()` 为假时也不取——那说明后端没有这个能力，取也是 404/500。
    */
   const commandPaletteOpen = useUiStore((state) => state.commandPaletteOpen);
-  const libraryEnabled = capabilities.features.reportLibrary === true;
+  const libraryEnabled = caps.features.reportLibrary === true;
   const recentReportsQuery = useQuery({
     queryKey: ['reports', 'library', 'palette', 5],
     queryFn: () => api.reportLibrary({ scope: 'latest', limit: 5, withCounts: false }),
@@ -675,9 +698,11 @@ export function WorkspaceClient({
         activeInstrument={instrument}
         reports={reportsForRail}
         reportDetail={detailQuery.data ?? null}
-        agentMode={capabilities.agentMode}
-        degradedReason={capabilities.aragon.degradedReason ?? null}
-        aragon={capabilities.aragon}
+        agentMode={caps.agentMode}
+        degradedReason={caps.aragon.degradedReason ?? null}
+        aragon={caps.aragon}
+        onReprobeCapabilities={() => setReprobeTick((tick) => tick + 1)}
+        reprobingCapabilities={capabilitiesQuery.isFetching}
         onSelectInstrument={selectInstrument}
         onSelectVersion={selectVersion}
         onTogglePin={togglePin}
@@ -690,13 +715,13 @@ export function WorkspaceClient({
         }
         features={{
           // 深度追问要登录并走额度（`ask.deep`）；游客只剩零成本的引用式检索。
-          askDeep: capabilities.features.askDeep === true && canDeepAsk,
-          askConversation: capabilities.features.askConversation === true,
-          schedule: capabilities.features.schedule !== false && canSchedule,
-          search: capabilities.features.fullTextSearch !== false,
+          askDeep: caps.features.askDeep === true && canDeepAsk,
+          askConversation: caps.features.askConversation === true,
+          schedule: caps.features.schedule !== false && canSchedule,
+          search: caps.features.fullTextSearch !== false,
           // ★v14（U1 / §23.5.4）：`false` 时**不渲染**「报告库」入口（不留死链）。
-          reportLibrary: capabilities.features.reportLibrary === true,
-          rangeQuery: capabilities.features.rangeQuery === true,
+          reportLibrary: caps.features.reportLibrary === true,
+          rangeQuery: caps.features.rangeQuery === true,
         }}
         history={{
           // ★P1-7：最新版 id 只有一个权威来源（上面那段 `latestReport`），组件不猜。
@@ -709,10 +734,10 @@ export function WorkspaceClient({
           onBaseThisVersion: (reportId: string) => requestGeneration({ baseReportId: reportId }),
         }}
         askDailyLimit={
-          typeof capabilities.limits.askDailyLimit === 'number' ? capabilities.limits.askDailyLimit : 30
+          typeof caps.limits.askDailyLimit === 'number' ? caps.limits.askDailyLimit : 30
         }
-        askMaxQuestionChars={typeof capabilities.limits.askMaxQuestionChars === 'number'
-          ? capabilities.limits.askMaxQuestionChars : 500}
+        askMaxQuestionChars={typeof caps.limits.askMaxQuestionChars === 'number'
+          ? caps.limits.askMaxQuestionChars : 500}
         compare={{
           diff: compareRequest.data ?? null,
           loading: compareRequest.isLoading,
@@ -731,11 +756,11 @@ export function WorkspaceClient({
           onClearRange: () => changeRange(null),
           onBrushRange: changeRange,
         }}
-        groundingEnabled={capabilities.features.grounding === true}
+        groundingEnabled={caps.features.grounding === true}
         chart={chartView}
         onChartViewChange={changeChartView}
         onOpenCost={() => setCostOpen(true)}
-        costEnabled={capabilities.features.costLedger === true && canCost}
+        costEnabled={caps.features.costLedger === true && canCost}
         account={account}
         // ★v14（U1 / 评审 R-2）：命令面板的「报告库」入口与「最近 5 份报告」。
         onOpenLibrary={() => router.push('/reports')}

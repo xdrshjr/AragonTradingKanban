@@ -63,7 +63,12 @@ export default function AssistPanel() {
     queryFn: () => api.capabilities(),
     staleTime: 60_000,
   });
-  const engine = capabilities.data?.agentMode === 'mock' ? 'mock' : 'aragon';
+  // ★A1′：三态各自成一态。`agentMode` 只有 real|mock 时，未知会被标成 'aragon'——那是
+  // 反向编造（把"没测到"说成"真实引擎"）。
+  const agentMode = capabilities.data?.agentMode;
+  const engine = agentMode === 'mock' ? 'mock' : agentMode === 'real' ? 'aragon' : 'unknown';
+  // 色调按「能做什么」分档：真引擎=强调色，示例=信息色，未知=中性（不替用户下结论）。
+  const engineTone = { aragon: 'accent', mock: 'info', unknown: 'neutral' } as const;
   const disabledReason = readOnly ? assistCopy.readOnly : state.unavailable ? assistCopy.unavailable.body : null;
   const locked = readOnly || state.unavailable || !loaded;
 
@@ -90,7 +95,7 @@ export default function AssistPanel() {
         <h2 className="min-w-0 flex-1 truncate text-[12px] font-semibold text-[var(--text-primary)]">
           {assistCopy.title}
         </h2>
-        <Badge tone={engine === 'mock' ? 'info' : 'accent'} title={assistCopy.engine[engine]}>
+        <Badge tone={engineTone[engine]} title={assistCopy.engine[engine]}>
           {assistCopy.engine[engine]}
         </Badge>
         <DropdownMenu>

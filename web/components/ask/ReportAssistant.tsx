@@ -23,6 +23,8 @@ interface ReportAssistantProps {
   conversationAvailable: boolean;
   questionMaxChars: number;
   dailyLimit: number;
+  /** ★B1′：`report.quality.ungroundedCount`（缺省/0 ⇒ 不显示那一行）。 */
+  ungroundedCount?: number;
   triggerRef: React.RefObject<HTMLButtonElement | null>;
   reportRootRef: React.RefObject<HTMLElement | null>;
   onJumpToBlock: (blockId: string, sectionId: string) => void;

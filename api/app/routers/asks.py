@@ -34,8 +34,27 @@ from ..services.sse_token import TOKEN_TTL_SEC, issue_sse_token, verify_sse_toke
 
 router = APIRouter(tags=["asks"])
 
-#: `deep` requires a grounded baseline; a provisional/degraded report has none (§7.3).
-DEEP_BLOCKED_STATUSES = ("provisional", "degraded")
+
+def _is_failure_transcript(report: Report) -> bool:
+    """这份报告是不是"失败说明书"（`provisional`）——`deep` 的唯一拒绝条件。
+
+    判据落在**文档事实**上，而不是 `status` 字符串：`status` 会漂移
+    （`report_service.py` 把被新版本顶下来的那一版改写成 `superseded`、把被扶正的旧版
+    改写成 `ready`），而文档不会。两个判据都在 `report_doc.schema.json` 里，不需要新字段：
+    `provisional`（持久标记）与 `sources`（失败说明书的来源清单必然是空数组）。
+
+    `degraded` **不是**失败说明书：它有名副其实的正文与来源清单，只是接地率低于门限
+    （`report_validator.GROUNDED_THRESHOLD`）；`run_deep()` 从不读 `status`，所以放行它
+    不引入新的幻觉路径。
+
+    读文档必须走 `load_doc_safe()`——它是 doc 的**唯一**读入口（`report_service.py`
+    模块头的不变量 2）。这条门会在**任意一份历史报告**上求值，其中可能已经有 `doc_json`
+    损坏的行；裸 `report.doc` 会在那里抛 `JSONDecodeError`，把一次干净的 409 变成 500。
+    损坏行被换成"损坏壳"后自身就是 `provisional: True` + 空 `sources`，于是仍然落进
+    "没有正文可问"，语义与用户看到的文案一致。
+    """
+    doc, _integrity = report_service.load_doc_safe(report)
+    return doc.get("provisional") is True or not (doc.get("sources") or [])
 
 
 def _load_report(db: Session, report_id: str) -> Report:
@@ -86,8 +105,9 @@ async def ask_report(
     # ── deep ────────────────────────────────────────────────────────────────
     from ..errors import ReportNotReady, TooManyAsks
 
-    if report.status in DEEP_BLOCKED_STATUSES:
-        raise ReportNotReady(detail={"status": report.status})
+    if _is_failure_transcript(report):
+        # 只拒"没有正文可问"的那一种；`suggestMode` 是"下一步做什么"，不是命令。
+        raise ReportNotReady(detail={"status": report.status, "suggestMode": "cite"})
     context = ask_context.load_context(
         db, report, payload.contextAskIds, principal
     )

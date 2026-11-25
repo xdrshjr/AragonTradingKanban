@@ -92,8 +92,12 @@ export interface AppShellProps {
   activeInstrument: Instrument | null;
   reports: ReportSummary[];
   reportDetail: ReportDetail | null;
-  agentMode: 'real' | 'mock';
+  /** ★A1′：`'unknown'` = 探测没回来（不是示例模式）。 */
+  agentMode: 'real' | 'mock' | 'unknown';
   degradedReason?: string | null;
+  /** ★A1′-a：中性横幅上的"重新检测"。 */
+  onReprobeCapabilities?: () => void;
+  reprobingCapabilities?: boolean;
   /** ★v9（K2）：端点徽标要读它（`provider/model @ host` + 三态点）。 */
   aragon?: AragonCapability | null;
   onSelectInstrument: (instrumentId: string) => void;
@@ -214,6 +218,8 @@ export function AppShell({
   agentMode,
   degradedReason,
   aragon,
+  onReprobeCapabilities,
+  reprobingCapabilities,
   onSelectInstrument,
   onSelectVersion,
   onTogglePin,
@@ -397,6 +403,8 @@ export function AppShell({
             aragon={aragon}
             onOpenKeyDrawer={canProbe ? () => setKeyDrawerOpen(true) : undefined}
             canProbe={canProbe}
+            onReprobe={onReprobeCapabilities}
+            reprobing={reprobingCapabilities}
           />
           <QuotaChip />
           <ThemeSelect />

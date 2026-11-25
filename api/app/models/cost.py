@@ -21,7 +21,15 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from ..db.base import Base
 
-LEDGER_KINDS = ("run", "ask_deep", "workflow_assist")
+#: 账本 `kind` 的**全集**。它不参与校验（列是普通字符串、没有 CHECK），但它自称"kind 全集"，
+#: 漂移本身就是缺陷：这里曾经只有三值，而实际写入的还有 `workflow_trial`。`tests/test_cost_ledger_kinds.py`
+#: 用 AST 扫 `cost_service.record(kind=…)` 的全部调用点，断言每个字面量都在这个元组里。
+LEDGER_KINDS = (
+    "run",
+    "ask_deep",
+    "workflow_assist",
+    "workflow_trial",
+)
 
 
 class CostLedger(Base):
