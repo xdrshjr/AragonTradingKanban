@@ -3,7 +3,7 @@ import 'server-only';
 import { cookies } from 'next/headers';
 
 import { makeRequest, queryString } from './api';
-import type { BillingOrderList, BillingPlanList } from './types';
+import type { BillingOrderList, BillingPlanKind, BillingPlanList } from './types';
 
 /** 会话 Cookie 的名字（与后端 `aragon_sid` 一致）。 */
 const SESSION_COOKIE = 'aragon_sid';
@@ -24,7 +24,8 @@ const SESSION_COOKIE = 'aragon_sid';
  * * 一律 `no-store`（`makeRequest` 在服务端就是这么做的，RV-6：随主体变化的响应不得进 Data Cache）。
  */
 export interface BillingServerApi {
-  plans: () => Promise<BillingPlanList>;
+  /** `kind` 默认 `plan`：定价页与既有调用点的行为不变；充值页传 `credit`。 */
+  plans: (kind?: BillingPlanKind) => Promise<BillingPlanList>;
   orders: (params?: { limit?: number; before?: string | null }) => Promise<BillingOrderList>;
 }
 
@@ -33,7 +34,8 @@ export async function billingServerApi(): Promise<BillingServerApi> {
   const sid = jar.get(SESSION_COOKIE)?.value;
   const request = makeRequest({ cookie: sid ? `${SESSION_COOKIE}=${sid}` : undefined });
   return {
-    plans: () => request<BillingPlanList>('/billing/plans'),
+    plans: (kind: BillingPlanKind = 'plan') =>
+      request<BillingPlanList>(`/billing/plans${queryString({ kind })}`),
     orders: (params = {}) =>
       request<BillingOrderList>(
         `/billing/orders${queryString({ limit: params.limit ?? 20, before: params.before })}`,

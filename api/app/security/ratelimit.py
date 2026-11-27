@@ -50,7 +50,7 @@ RATE_LIMITS: dict[str, Limit] = {
     "guest.resolve": Limit(60, 30),
     "guest.ask_cite": Limit(60, 20),
     "guest.export": Limit(60, 20),
-    # ── §28 计费域（6 个，终值 23）──────────────────────────────────────────
+    # ── §28 计费域（7 个，终值 24）──────────────────────────────────────────
     # 口径写死（P2-2）：`billing.notify` 按**客户端 IP** 计数（与 `auth.*` 一致）。
     # Zpay 重试序列 0/15/15/30/180/1800x4/3600 秒在同一 IP 上生成 10 次上下，120/min
     # 足够且不会误挡；`billing.notify_global` 是全站兜底，**不按** `out_trade_no` 去重
@@ -58,6 +58,9 @@ RATE_LIMITS: dict[str, Limit] = {
     "billing.order": Limit(60, 10),
     "billing.mock_pay": Limit(60, 20),
     "billing.sync": Limit(60, 6),
+    # 收银台自愈会"页面加载 + 每次重试"都调一次，且多标签页会并发。它**只读且幂等**，
+    # 复用 `billing.sync` 的 60/6 偏紧（P2-4），因此独立一档，与 mock_pay 同量级。
+    "billing.pay_params": Limit(60, 20),
     "billing.notify": Limit(60, 120),
     "billing.notify_global": Limit(60, 600),
     "billing.admin_write": Limit(60, 30),

@@ -22,8 +22,17 @@ ADMIN = "/api/v1/admin/billing"
 
 
 def test_seeded_catalogue_matches_the_required_prices(session) -> None:  # noqa: ANN001
-    """AC-298：`SELECT id, price_cents ORDER BY tier` = free/0, basic/10, pro/20, enterprise/50。"""
-    rows = list(session.execute(select(Plan).order_by(Plan.tier)).scalars())
+    """AC-298：四档**订阅套餐**价格 = free/0, basic/10, pro/20, enterprise/50。
+
+    ★§28.10.5：`plans` 现在同时装订阅套餐与额度包（D-28-20），所以必须按
+    `kind='plan'` 过滤 —— 否则额度包的 10/20/50 分会混进来，让这条"需求原文价格"
+    的断言失去意义（AC-361 覆盖额度包自己的口径）。
+    """
+    rows = list(
+        session.execute(
+            select(Plan).where(Plan.kind == "plan").order_by(Plan.tier)
+        ).scalars()
+    )
     assert [(row.id, row.price_cents) for row in rows] == [
         ("free", 0),
         ("basic", 10),

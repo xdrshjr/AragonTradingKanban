@@ -83,6 +83,7 @@ def _plan_row(plan: Any) -> AdminPlanRow:
     return AdminPlanRow(
         id=plan.id,
         name=plan.name,
+        kind=billing_plans.kind_of(plan),
         tier=int(plan.tier),
         priceCents=int(plan.price_cents),
         periodDays=int(plan.period_days),
@@ -113,14 +114,18 @@ def create_plan(payload: AdminPlanIn, db: DbDep, principal: PrincipalDep) -> Adm
     now = iso()
     from ..models import Plan
 
+    # ★§28.10.3.1 第 1 条：`kind='credit'` 的行 `daily_*_limit` 必须为 0。
+    # 额度包不是订阅，它不该有"每日额度"的含义；非 0 会让一张误单得到一条奇怪的订阅。
+    is_credit = payload.kind == "credit"
     plan = Plan(
         id=plan_id,
         name=payload.name,
+        kind=payload.kind,
         tier=payload.tier,
         price_cents=payload.priceCents,
         period_days=payload.periodDays,
-        daily_report_limit=payload.dailyReportLimit,
-        daily_deep_ask_limit=payload.dailyDeepAskLimit,
+        daily_report_limit=0 if is_credit else payload.dailyReportLimit,
+        daily_deep_ask_limit=0 if is_credit else payload.dailyDeepAskLimit,
         period_grant_report=payload.periodGrantReport,
         period_grant_deep_ask=payload.periodGrantDeepAsk,
         features_json=billing_plans.dumps_features(payload.features),
@@ -130,7 +135,13 @@ def create_plan(payload: AdminPlanIn, db: DbDep, principal: PrincipalDep) -> Adm
         updated_at=now,
     )
     db.add(plan)
-    _audit(db, principal, "billing.plan.create", AuditTarget("plan", plan_id, plan.name), {"tier": plan.tier})
+    _audit(
+        db,
+        principal,
+        "billing.plan.create",
+        AuditTarget("plan", plan_id, plan.name),
+        {"tier": plan.tier, "kind": plan.kind},
+    )
     db.commit()
     return _plan_row(plan)
 

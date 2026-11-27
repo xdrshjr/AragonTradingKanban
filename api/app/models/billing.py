@@ -28,6 +28,9 @@ from ..db.base import Base
 
 #: 四档套餐的排序位。`0` = 免费版（不落订阅表，D-28-4）。
 PLAN_TIERS: tuple[int, ...] = (0, 1, 2, 3)
+#: `plans.kind` 的封闭词表（D-28-20）：`plan` = 订阅套餐，`credit` = 一次性额度包。
+#: 两类商品共用一张表，靠这一列分流；唯一索引因此是 `(kind, tier, name)`。
+PLAN_KINDS: tuple[str, ...] = ("plan", "credit")
 #: 订阅状态机（§28.2.6）。只允许这些值，`CheckConstraint` 是护栏。
 SUBSCRIPTION_STATUSES: tuple[str, ...] = ("pending", "active", "expired", "cancelled", "superseded")
 #: `purchase` = 用户支付产生；`admin_grant` = 管理员直接开。免费版是隐式的，不落行。
@@ -70,6 +73,12 @@ class Plan(Base):
     #: slug，字符集契约 `^[a-z0-9][a-z0-9_-]{0,31}$`（§28.4.1-A / P1-11）。
     id: Mapped[str] = mapped_column(String(32), primary_key=True)
     name: Mapped[str] = mapped_column(String(40), nullable=False)
+    #: `plan` | `credit`（D-28-20）。**归属 M107**：本列必须与迁移 `0014_plan_kind`
+    #: 同一次提交上线。若它先于迁移存在（例如随 M106 提交），`select(plans.*)` 会在
+    #: 迁移跑之前就 `no such column: plans.kind` ⇒ 定价页、下单、权益解析、后台计费全 500，
+    #: 而测试夹具是**从模型**建表的（见 `api/tests/conftest.py`），于是**测试全绿、生产全红**
+    #: （R-28-22）—— 这正是这条约束能用 AC-334b 钉住的理由。
+    kind: Mapped[str] = mapped_column(String(6), nullable=False, default="plan", server_default="plan")
     tier: Mapped[int] = mapped_column(Integer, nullable=False)
     #: **分**，唯一金额表示（D-28-1）。
     price_cents: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
@@ -78,7 +87,12 @@ class Plan(Base):
     daily_deep_ask_limit: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     period_grant_report: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
     period_grant_deep_ask: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
-    #: `["..."]`，v1 仅供前端展示（D-28-6：不按套餐封锁功能）。
+    #: `["..."]`。同一个字段承担两个用途，靠 `cap:` 前缀分开（§28.10.3.1 第 4 条）：
+    #: **只有 `cap:<name>` / `cap:<name>:<int>` 参与授权判定**（`billing_entitlements.
+    #: parse_features`），其余任意字符串都是纯展示文案（中文卖点）。
+    #: 这条规则的存在理由是一次真实的设计事故：若把每项都当能力名，`has_feature('export')`
+    #: 会对所有套餐返回 False，加了闸门就等于全站禁止导出（含付费用户）。
+    #: **改一句定价页文案，不应当改变任何人的授权。**
     features_json: Mapped[str] = mapped_column(Text, nullable=False, default="[]", server_default="[]")
     is_active: Mapped[int] = mapped_column(Integer, nullable=False, default=1, server_default="1")
     sort_order: Mapped[int] = mapped_column(Integer, nullable=False, default=0, server_default="0")
@@ -88,7 +102,10 @@ class Plan(Base):
     __table_args__ = (
         CheckConstraint("price_cents >= 0", name="price_cents"),
         CheckConstraint("period_days >= 1", name="period_days"),
-        Index("ux_plans_tier_name", "tier", "name", unique=True),
+        CheckConstraint(_in_clause("kind", PLAN_KINDS), name="kind"),
+        # `kind` 必须进唯一键：两类商品的 `tier` 各自从 0 起算，只按 `(tier, name)` 唯一
+        # 会让"充值包 tier=1"与"基础版 tier=1"互相排斥（只是名字不同也一样排斥）。
+        Index("ux_plans_kind_tier_name", "kind", "tier", "name", unique=True),
         Index("ix_plans_active_sort", "is_active", "sort_order"),
     )
 

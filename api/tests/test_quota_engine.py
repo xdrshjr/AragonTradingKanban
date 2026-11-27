@@ -600,7 +600,7 @@ def test_start_for_a_user_deducts_in_the_same_transaction_and_stamps_created_by(
 
 
 def test_rejected_starts_do_not_charge_create_a_run_or_a_workspace(world, manager) -> None:  # noqa: ANN001
-    from app.errors import BaseReportMismatch, RunConflict
+    from app.errors import BaseReportMismatch, RunConflict, TooManyRuns
 
     session, instruments, alice, who = world
     runs_dir = Path(get_settings().runs_dir)
@@ -608,15 +608,25 @@ def test_rejected_starts_do_not_charge_create_a_run_or_a_workspace(world, manage
     def workspaces() -> int:
         return len(list(runs_dir.iterdir())) if runs_dir.exists() else 0
 
+    # ★§28.10.3.5（D-28-24）：422 的校验排在并发闸门**之后**（K-6 的优先级链
+    # 409 → 429 → 402 → 422 一字不改），所以必须在"还没有活跃 run"时验它 ——
+    # 否则 free 用户（每用户并发上限 1）会先撞 429，这条断言就测不到 base 校验了。
+    with pytest.raises(BaseReportMismatch):  # 422：base 不属于该标的
+        manager.start(session, instruments[1], actor=who, base_report_id="nope")
+
     manager.start(session, instruments[0], actor=who)
     baseline = (workspaces(), session.execute(select(func.count()).select_from(Run)).scalar_one())
 
     with pytest.raises(RunConflict):  # 409：同标已有运行中
         manager.start(session, instruments[0], actor=who)
-    with pytest.raises(BaseReportMismatch):  # 422：base 不属于该标的
-        manager.start(session, instruments[1], actor=who, base_report_id="nope")
+    # ★AC-355：同一用户已有 1 个活跃 run 时再开（换标的）→ 429，且 `limit == 1`
+    # 是**每用户**上限而不是全站的 2（变更前这里会是 200，因为全局闸门是 2）。
+    with pytest.raises(TooManyRuns) as caught:
+        manager.start(session, instruments[1], actor=who)
+    assert caught.value.status_code == 429
+    assert caught.value.detail["limit"] == 1
 
-    assert len(ledger(session, alice.id)) == 1, "409 / 422 不扣额度"
+    assert len(ledger(session, alice.id)) == 1, "409 / 422 / 429 都不扣额度"
     assert (workspaces(), session.execute(select(func.count()).select_from(Run)).scalar_one()) == baseline
 
 

@@ -225,7 +225,16 @@ def test_me_never_401s_for_a_guest(auth_client) -> None:
     assert response.status_code == 200
     body = response.json()
     assert body["authenticated"] is False and body["user"] is None and body["quota"] is None
-    assert set(body["permissions"]) == {"report.read", "market.read", "search.read", "ask.cite", "export.read"}
+    # ★§28（user-subscription-payment §28.4.3）：guest 增加 `billing.read` ——
+    # 定价页必须游客可看，但 `billing.subscribe` 只授予 user（AC-328c 的第三条断言）。
+    assert set(body["permissions"]) == {
+        "report.read",
+        "market.read",
+        "search.read",
+        "ask.cite",
+        "export.read",
+        "billing.read",
+    }
 
 
 def test_session_list_truncates_ips_and_only_shows_your_own(client_from, make_user, login_as) -> None:

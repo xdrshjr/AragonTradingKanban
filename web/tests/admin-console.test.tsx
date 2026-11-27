@@ -166,6 +166,10 @@ describe('AdminShell', () => {
       '/admin/quota',
       '/admin/workflows',
       '/admin/audit',
+      // ★§28（user-subscription-payment）：计费管理入口。
+      // `admin` 与 `root` 都可见（`admin.billing.manage`）；「网关设置」页签另由
+      // `billing.gateway.manage`（仅 root）在面板内部裁剪，是体验层，不是控制点。
+      '/admin/billing',
       '/admin/settings',
     ]);
     expect(await within(navEl).findByText('4 条待处理')).toBeInTheDocument();

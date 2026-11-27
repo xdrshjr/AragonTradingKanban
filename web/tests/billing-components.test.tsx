@@ -29,6 +29,7 @@ import type {
 const freePlan: BillingPlan = {
   id: 'free',
   name: '免费版',
+  kind: 'plan',
   tier: 0,
   priceCents: 0,
   periodDays: 30,
@@ -43,6 +44,7 @@ const freePlan: BillingPlan = {
 const basicPlan: BillingPlan = {
   id: 'basic',
   name: '基础版',
+  kind: 'plan',
   tier: 1,
   priceCents: 10,
   periodDays: 30,
@@ -57,6 +59,7 @@ const basicPlan: BillingPlan = {
 const proPlan: BillingPlan = {
   id: 'pro',
   name: '高级版',
+  kind: 'plan',
   tier: 2,
   priceCents: 20,
   periodDays: 30,

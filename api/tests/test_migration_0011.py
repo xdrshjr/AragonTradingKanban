@@ -115,7 +115,7 @@ def test_upgrade_downgrade_upgrade_leaves_no_trace(migrated) -> None:  # noqa: A
 
 def test_the_chain_has_one_head_and_no_create_all_in_the_app() -> None:
     script = ScriptDirectory.from_config(_config_for("sqlite://"))
-    assert script.get_heads() == ["0011_workflow_trials_routes"]
+    assert script.get_heads() == ["0014_plan_kind"]
     app_dir = Path(__file__).resolve().parents[1] / "app"
     offenders = [p.name for p in app_dir.rglob("*.py") if "create_all" in p.read_text(encoding="utf-8")]
     assert offenders == []

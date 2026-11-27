@@ -168,3 +168,101 @@ curl -s -i "http://localhost:8000/api/v1/billing/zpay/return?out_trade_no=<某�
 | 7 重复回调 | `test_billing_notify.py::test_duplicate_notify_keeps_two_traces_and_never_rolls_back` |
 | 8 回跳不改状态 | `test_billing_notify.py::test_return_only_redirects_and_never_changes_state` |
 | 9 清扫 | `test_billing_entitlements.py::test_expired_period_falls_back_without_running_the_sweep`、`test_sweep_marks_the_row_expired` |
+
+## 11. 走查十一：套餐能力闸门与充值闭环（§28.10，AC-334~362b）
+
+> 本轮（迭代 2）新增。目标不是"每个按钮能点"，而是验证**四条只能靠肉眼确认的产品承诺**
+> 与**一次有意的产品收紧**（导出需要 basic）。
+> 每条都有对应自动化用例，人工走查只确认产品形态。
+
+### 11.1 导出闸门（★AC-351b：这是一次有意的收紧，必须在此明示）
+
+**自本轮起，导出 HTML / Markdown 需要「基础版」及以上套餐。** 变更前它对**全站**开放。
+
+1. 注册全新用户（免费版）→ 打开任意报告 → 点「导出 HTML」。
+2. **期望**：弹出「当前套餐不含该功能」对话框，正文写明需要 `basic` 及以上，
+   底部两个按钮是「以后再说」/「去升级」。**不允许什么都不发生**
+   （导出是浏览器下载语义，403 不会触发下载失败提示 —— 静默就是最坏的形态）。
+3. 点「去升级」→ 落到 `/pricing`。
+4. 买基础版（模拟支付）→ 回报告再点导出 → **期望**：文件下载成功，`Content-Type` 正确。
+5. 用 root 账号（不订阅）点导出 → **期望**：直接成功（员工短路，AC-353）。
+6. 用 API 令牌 `curl` 导出 → **期望**：成功（令牌不受套餐约束，见 spec 的 I-28-13）。
+
+### 11.2 充值闭环（★G-1：需求原文要的是"订阅**或者充值**"）
+
+1. `/billing` 顶部点「额度充值」→ 落到 `/billing/recharge`。
+2. **期望**：三张额度包卡片（¥0.10 / ¥0.20 / ¥0.50），每张都标「永久有效」，
+   页面顶部是「当前余额」（未充值时显示"还没有充值额度"）。
+3. 买 ¥0.20 的「标准额度包」→ 模拟支付 → 回订阅中心。
+4. **期望**：余额卡显示 **报告 25 / 追问 60**；点「查看明细」出现一行「额度包充值」。
+5. **期望**：套餐徽标**不变**（充值不建订阅，AC-341）。
+6. 定价页底部也有「额度充值」横向入口 —— 两条商品线互相可达。
+
+### 11.3 订单类型不可交叉（★D-28-21：本轮修掉的资损口）
+
+用 `curl`（带用户 Cookie）验证服务端而非 UI：
+
+```bash
+# 拿 0.1 元额度包的 id 当订阅来买 —— 变更前会真的开出一条 30 天订阅
+curl -s -b u.cookies -X POST http://localhost:8000/api/v1/billing/orders \
+  -H 'content-type: application/json' \
+  -d '{"planId":"credit-25","kind":"subscribe"}'
+# 期望：422 plan_not_purchasable，且 subscriptions 表没有新行
+
+# 反过来：拿 pro（grant=50）当额度包买 —— 只有 kind 一致性判断能拦住
+curl -s -b u.cookies -X POST http://localhost:8000/api/v1/billing/orders \
+  -H 'content-type: application/json' \
+  -d '{"planId":"pro","kind":"credit"}'
+# 期望：422 plan_not_purchasable
+```
+
+### 11.4 收银台自愈（D-28-25 / G-6）
+
+1. 把网关切到 `zpay` 并配齐三要素。
+2. 下单 → 在收银台页面**按 F5 刷新**（`sessionStorage` 仍在，但 RSC 直出拿不到参数）。
+3. **期望**：页面自动回源一次 `pay-params`，二维码**仍然显示**（不是一片空白）。
+4. 把那张单的 URL 复制到一个**全新标签页**（`sessionStorage` 为空）打开。
+5. **期望**：仍然显示二维码；若网关拒绝（订单已过期）则显示
+   「当前无法自动取回支付信息，可点『我已完成支付』重试确认」，而不是裸空白。
+
+### 11.5 后台订阅写路径（D-28-23 / G-3）
+
+1. 后台给用户 A 开一张基础版订阅，再给同一用户开第二张（`POST /admin/billing/subscriptions`）→ 409。
+2. 把第一张 `DELETE`（软取消）后，`PATCH` 第二张为 `active` → **期望**：200。
+3. 再 `PATCH` 第一张为 `active` → **期望**：**409 `subscription_conflict`**，
+   `activeId` 指向当前生效的那条（变更前是 500）。
+4. `PATCH` 同一张（本来就 active）为 `active` → **期望**：200（不该 409）。
+5. `PATCH {"periodEnd":"2026-13-45"}` → **期望**：422 `validation_error`，库里 `period_end` 未改。
+6. `PATCH {"periodEnd":"2026-02-31T00:00:00Z"}` → **期望**：422 `invalid_setting`，库里 `period_end` 未改
+   （变更前会静默写成"已过期"，管理员看到 200 以为改成功了）。
+
+### 11.6 对账三金额（D-28-26 / G-5）
+
+1. 造两张已付单（一张 `paid`、一张之后退款）→ 打开后台「计费 → 概览」。
+2. **期望**：出现「毛收入 / 已退款 / 净收入」三张卡，`净 = 毛 − 退`，
+   且「按套餐收入」小表按净额降序。
+3. 退款一单 → **期望**：毛收入**不变**（退款单曾经是收入），已退款增加，净收入减少。
+
+### 11.7 本轮收尾自检清单
+
+- [ ] 免费用户导出被拦，且**弹出了升级引导**（不是静默）
+- [ ] 基础版用户导出成功
+- [ ] root / API 令牌导出成功
+- [ ] `/billing/recharge` 能买到额度包，余额卡立即显示 25 / 60
+- [ ] 充值后套餐徽标不变（额度包不建订阅）
+- [ ] `credit-25` 当订阅买 → 422；`pro` 当额度包买 → 422
+- [ ] 收银台新标签页打开仍能看到二维码（或看到明确的降级说明）
+- [ ] 后台复活冲突订阅 → 409 而不是 500
+- [ ] `periodEnd` 两个坏值分别 422 `validation_error` / `invalid_setting`，且都不落库
+- [ ] 概览页三金额与「按套餐收入」都在，退款后毛收入不变
+
+### 11.8 自动化覆盖对照（本轮新增）
+
+| 走查 | 自动化用例 |
+| --- | --- |
+| 11.1 导出闸门 | `test_billing_features.py`（`test_free_user_export_is_403_with_the_upgrade_target` / `test_basic_user_export_succeeds` / `test_guest_export_is_403_not_500` / `test_admin_without_a_subscription_can_still_export` / `test_an_expired_subscription_falls_back_to_free`）、`test_policy_table.py` 的 `FEATURE_GATED_KEYS` 分支 |
+| 11.2 充值闭环 | `test_billing_features.py::test_balance_reflects_a_credit_purchase`、`test_billing_orders.py::test_credit_purchase_writes_two_bonus_rows` |
+| 11.3 订单类型 | `test_billing_features.py::test_a_credit_pack_cannot_be_bought_as_a_subscription`（+ 三条同类） |
+| 11.4 收银台自愈 | `test_billing_features.py` 的 `pay-params` 组；前端 `CheckoutClient` 的回源分支在 `web/tests/billing-features.test.tsx` |
+| 11.5 后台写路径 | `test_billing_features.py::test_*` 同步覆盖冲突与 `periodEnd` 两条；服务层见 `billing_admin.py` 的 docstring |
+| 11.6 对账 | `admin_stats()` 的 `_revenue_breakdown()`（纯查询，口径写在注释里） |

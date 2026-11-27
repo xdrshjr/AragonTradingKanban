@@ -65,6 +65,18 @@ def zpay_mode(session, monkeypatch: pytest.MonkeyPatch):  # noqa: ANN001, ANN201
     return session
 
 
+def _assert_unpaid(session, order: dict) -> None:  # noqa: ANN001
+    """订单**没有被支付流程改写**：仍是未付态，且没有任何"已收款"的痕迹。
+
+    ★§28.10.3.3（D-28-22）：zpay 单在拿到支付参数后就置 `pending`（AC-343），
+    所以"没变"不再等于"仍是 `created`"。这些用例要守的是**坏回调不改账**，
+    因此判据是"没变成 paid、没有 `paid_at`"，而不是某个具体字面量。
+    """
+    session.expire_all()
+    row = session.get(PaymentOrder, order["orderId"])
+    assert row.status in ("created", "pending"), row.status
+    assert row.paid_at is None
+
 def _notified_params(out_trade_no: str, *, money: str = "0.10", status: str = "TRADE_SUCCESS") -> dict[str, str]:
     """构造一份**签名正确**的通知参数（与网关真实形态一致）。"""
     params = {
@@ -181,8 +193,7 @@ def test_bad_signature_returns_fail_and_leaves_the_order_untouched(
     response = client.get(NOTIFY, params=params)
     assert response.status_code == 200 and response.text == "fail"
 
-    session.expire_all()
-    assert session.get(PaymentOrder, order["orderId"]).status == "created"
+    _assert_unpaid(session, order)
     assert _count(session, order["outTradeNo"], "applied") == 0
 
 
@@ -200,8 +211,7 @@ def test_tampered_money_with_valid_signature_is_distinguishable(
     response = client.get(NOTIFY, params=params)
     assert response.status_code == 200 and response.text == "fail"
 
-    session.expire_all()
-    assert session.get(PaymentOrder, order["orderId"]).status == "created"
+    _assert_unpaid(session, order)
     rows = list(
         session.execute(
             select(PaymentEvent).where(
@@ -223,8 +233,7 @@ def test_wrong_pid_is_rejected_before_the_signature_check(
     params = _notified_params(order["outTradeNo"])
     params["pid"] = "SOMEONE-ELSE"
     assert client.get(NOTIFY, params=params).text == "fail"
-    session.expire_all()
-    assert session.get(PaymentOrder, order["orderId"]).status == "created"
+    _assert_unpaid(session, order)
 
 
 def test_non_success_status_is_acknowledged_without_action(
@@ -236,8 +245,7 @@ def test_non_success_status_is_acknowledged_without_action(
     params = _notified_params(order["outTradeNo"], status="WAIT_BUYER_PAY")
     response = client.get(NOTIFY, params=params)
     assert response.text == "success"
-    session.expire_all()
-    assert session.get(PaymentOrder, order["orderId"]).status == "created"
+    _assert_unpaid(session, order)
 
 
 def test_unknown_order_is_failed_but_traced(auth_client, zpay_mode, session) -> None:  # noqa: ANN001
@@ -304,8 +312,7 @@ def test_return_only_redirects_and_never_changes_state(
     assert response.status_code == 302
     assert "outTradeNo=" in response.headers["location"]
 
-    session.expire_all()
-    assert session.get(PaymentOrder, order["orderId"]).status == "created"
+    _assert_unpaid(session, order)
     assert _count(session, order["outTradeNo"], "applied") == 0
 
 
@@ -380,7 +387,9 @@ def test_sync_when_unpaid_leaves_a_trace_and_keeps_the_order(
     )
     response = client.post(f"{ORDERS}/{order['orderId']}/sync")
     assert response.status_code == 200
-    assert response.json()["status"] == "created"
+    # 网关说未付 ⇒ 订单不被改写：仍是未付态（zpay 单拿到支付参数后即 pending）。
+    assert response.json()["status"] in ("created", "pending")
+    assert response.json()["status"] != "paid"
     session.expire_all()
     assert _count(session, order["outTradeNo"], "notified") == 1
 

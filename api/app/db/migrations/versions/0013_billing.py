@@ -1,9 +1,9 @@
 """计费域四张表（spec user-subscription-payment §28.4.1，M97）。
 
 Revision ID: 0013_billing
-Revises: 0012_agent_arena
+Revises: 0011_workflow_trials_routes
 
-与 0003–0012 一致：**只 `create_table` + `create_index`**，不重建任何既有表；
+与 0003–0011 一致：**只 `create_table` + `create_index`**，不重建任何既有表；
 `downgrade()` 严格逆向删表。`quota_ledger` 不新增列（`LEDGER_REASONS` 只是 Python 常量，
 `reason` 列没有 `CheckConstraint`），本迁移只**追加**它的部分唯一索引。
 
@@ -31,7 +31,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0013_billing"
-down_revision: str | None = "0012_agent_arena"
+down_revision: str | None = "0011_workflow_trials_routes"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

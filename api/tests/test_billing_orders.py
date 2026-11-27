@@ -79,9 +79,9 @@ def test_duplicate_order_within_five_minutes_is_reused(auth_client, make_user, l
 def test_a_credit_order_is_not_reused_as_a_subscription(auth_client, make_user, login_as, session) -> None:  # noqa: ANN001
     """复用只对"同套餐**同类型**"生效：订阅单与充值单是两笔。"""
     _record, client = _buyer(auth_client, make_user, login_as, "reuse_kind")
-    # `pro` 有周期赠送，因此可以当额度包卖。
+    # ★D-28-21：`kind='credit'` 只能买 `kind='credit'` 的商品（否则 0.1 元买到一条订阅）。
     sub = _make_order(client, "pro", "subscribe")
-    credit = _make_order(client, "pro", "credit")
+    credit = _make_order(client, "credit-25", "credit")
     assert credit["outTradeNo"] != sub["outTradeNo"]
     assert credit["reused"] is False
 
@@ -474,7 +474,8 @@ def test_change_to_the_same_plan_becomes_a_renewal(auth_client, make_user, login
 def test_credit_purchase_writes_two_bonus_rows(auth_client, make_user, login_as, session) -> None:  # noqa: ANN001
     """AC-307：`kind='credit'` 支付后 `quota_ledger` 新增**两行**（report + deep_ask，`source='bonus'`）。"""
     _record, client = _buyer(auth_client, make_user, login_as, "creditpay_buyer")
-    order = _make_order(client, "pro", "credit")
+    # 额度包是 `kind='credit'` 的独立商品（D-28-20）：`credit-25` = 25 报告 / 60 追问。
+    order = _make_order(client, "credit-25", "credit")
     assert client.post(f"{ORDERS}/{order['orderId']}/mock-pay").status_code == 200
 
     session.expire_all()
@@ -622,7 +623,7 @@ def test_admin_refund_marks_and_revokes_credit(auth_client, make_user, login_as,
     admin = auth_client.__class__(auth_client.app)
     login_as(admin, make_user("refund_admin", role="admin"))
     record, client = _buyer(auth_client, make_user, login_as, "refund_buyer")
-    order = _make_order(client, "pro", "credit")
+    order = _make_order(client, "credit-25", "credit")
     client.post(f"{ORDERS}/{order['orderId']}/mock-pay")
 
     refunded = admin.post(f"{ADMIN}/orders/{order['orderId']}/refund", json={"reason": "测试退款"})
@@ -696,7 +697,7 @@ def test_admin_subscription_revive_sets_status_active(auth_client, make_user, lo
 
 def test_order_history_is_paginated_newest_first(auth_client, make_user, login_as) -> None:  # noqa: ANN001
     _record, client = _buyer(auth_client, make_user, login_as, "history_buyer")
-    for plan, kind in (("basic", "subscribe"), ("pro", "credit"), ("enterprise", "subscribe")):
+    for plan, kind in (("basic", "subscribe"), ("credit-10", "credit"), ("enterprise", "subscribe")):
         _make_order(client, plan, kind)
     page = client.get(f"{ORDERS}?limit=2").json()
     assert len(page["items"]) == 2 and page["nextCursor"]

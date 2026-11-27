@@ -21,11 +21,12 @@ import { ApiError, api } from '@/lib/api';
 import { isGuest, useMe } from '@/lib/auth';
 import { cn } from '@/lib/cn';
 import { copy } from '@/lib/copy';
-import { triggerDownload, exportFilenameHint } from '@/lib/download';
+import { downloadExport, exportFilenameHint } from '@/lib/download';
 import { isEditableTarget } from '@/lib/keyboard';
 import { DEFAULT_LIBRARY_SCOPE, groupByDay, isScopeTab, libraryHref, type ScopeTab } from '@/lib/library';
 import type { LibraryResponse, ReportLibraryItem } from '@/lib/types';
 
+import { FeatureUpsellDialog } from '../billing/FeatureUpsellDialog';
 import { Button } from '../ui/Button';
 import { Skeleton } from '../ui/Skeleton';
 import { notify } from '../ui/Toast';
@@ -152,11 +153,27 @@ export function ReportLibraryClient({
     [invalidate],
   );
 
-  const exportHtml = useCallback((item: ReportLibraryItem) => {
-    triggerDownload(
+  const [exportDenied, setExportDenied] = useState<{
+    feature: string;
+    planId: string;
+    requiredPlanId: string | null;
+  } | null>(null);
+
+  const exportHtml = useCallback(async (item: ReportLibraryItem) => {
+    // ★§28.10.3.5 (c) / P2-6：导出是**浏览器下载**语义，403 不会触发任何提示。
+    // 先取一次 blob 再看状态码，把"套餐不含导出"变成一条可见的升级引导。
+    const outcome = await downloadExport(
       api.exportUrl(item.report.id, 'html'),
       exportFilenameHint(item.report.title, item.report.version, 'html'),
     );
+    if (outcome.denied) {
+      setExportDenied(outcome.denied);
+      return;
+    }
+    if (outcome.error) {
+      notify.error(outcome.error);
+      return;
+    }
     notify.success(copy.report.exportHtml);
   }, []);
 
@@ -348,6 +365,17 @@ export function ReportLibraryClient({
           </div>
         </div>
       )}
+
+      {/* ★P2-6：报告库的导出同样必须"不静默"——403 不会触发任何下载失败提示。*/}
+      <FeatureUpsellDialog
+        open={exportDenied !== null}
+        onOpenChange={(open) => {
+          if (!open) setExportDenied(null);
+        }}
+        feature={exportDenied?.feature ?? 'export'}
+        planId={exportDenied?.planId ?? 'free'}
+        requiredPlanId={exportDenied?.requiredPlanId ?? null}
+      />
 
       {scope === 'trash' ? (
         <p className="mt-2 rounded-[var(--radius-sm)] border border-[var(--warn)]/30 bg-[var(--warn-weak)] px-2 py-1.5 text-[10.5px] leading-relaxed text-[var(--warn)]">
