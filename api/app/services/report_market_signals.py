@@ -6,8 +6,10 @@ import re
 from collections.abc import Iterator
 from typing import Any
 
+from ..schemas.report import DEPTH_SECTION_IDS
 from .block_text import source_ids_in_text
 from .market_signals import SIGNAL_KEYS
+from .report_evidence.recognize import strip_system_blocks
 
 TITLE = "量价与风险"
 CAPTION = "量价读数｜"
@@ -47,6 +49,12 @@ def model_evidence_document(doc: dict) -> dict:
     if not isinstance(thesis["blocks"], list):
         return doc
     blocks = [block for block in thesis["blocks"] if not _automatic_block(block)]
+    # research-report-depth §10.4：同一个函数也剔除深度章节里的系统块（单一真源）。
+    rest = [
+        {**section, "blocks": strip_system_blocks(section["blocks"], section["id"])}
+        if section.get("id") in DEPTH_SECTION_IDS and isinstance(section.get("blocks"), list) else section
+        for section in rest
+    ]
     return {**doc, "sections": [{**thesis, "blocks": blocks}, *rest]}
 
 

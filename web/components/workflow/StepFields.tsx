@@ -6,7 +6,8 @@ import { Input } from '@/components/ui/Input';
 import { NativeSelect } from '@/components/ui/Select';
 import { Textarea } from '@/components/ui/Textarea';
 import { estimateTurns, scanPlaceholders, sectionCoverage } from '@/lib/workflow/canvasModel';
-import { EFFORTS, FILES, LIMITS, PLACEHOLDERS, ROLES, SECTIONS } from '@/lib/workflow/contract';
+import { copyEvidence } from '@/lib/copy.evidence';
+import { EFFORTS, FILES, LIMITS, OPTIONAL_SECTION_IDS, PLACEHOLDERS, ROLES, SECTIONS } from '@/lib/workflow/contract';
 import { canvasCopy, EFFORT_LABELS, EFFORT_TURNS, ROLE_LABELS } from '@/lib/workflow/copy.canvas';
 import type { Effort, Role, WorkflowDoc, WorkflowNode } from '@/lib/workflow/types';
 
@@ -140,10 +141,16 @@ export function StepFields({ node, doc, disabled, patcher }: FieldsProps) {
           value={node.config.sections ?? []}
           options={SECTIONS.map((section) => {
             const covered = (coverage[section.id]?.length ?? 0) > 0;
+            // 可选章节没有步骤服务是正常的：缺省按默认协议完成，不应显示成"缺口"。
+            const optional = !covered && OPTIONAL_SECTION_IDS.has(section.id);
             return {
               value: section.id,
               label: section.label,
-              status: { ok: covered, text: covered ? canvasCopy.inspector.covered : canvasCopy.inspector.uncovered },
+              status: {
+                ok: covered || optional,
+                text: covered ? canvasCopy.inspector.covered : optional
+                  ? copyEvidence.optionalSection : canvasCopy.inspector.uncovered,
+              },
             };
           })}
           onChange={(sections) => patcher.setConfig({ sections: sections.length === 0 ? null : sections })}

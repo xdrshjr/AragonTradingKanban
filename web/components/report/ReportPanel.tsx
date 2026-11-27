@@ -6,9 +6,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { KEY_METRICS_BLOCK_ID, blockIdOf, parseBlockId, sectionIdOf } from '@/lib/blocks';
 import { copy } from '@/lib/copy';
+import { resolveDimensionTarget } from '@/lib/evidence';
 import { dateTime } from '@/lib/format';
 import { useUiStore } from '@/lib/store';
-import type { ReportDetail, ReportSummary, SourceRef } from '@/lib/types';
+import type { QuantDigestDim, ReportDetail, ReportSummary, SourceRef } from '@/lib/types';
 
 import { Badge } from '../ui/Badge';
 import { EmptyReportState } from './EmptyReportState';
@@ -38,6 +39,15 @@ const ReadingView = dynamic(() => import('./ReadingView').then((module) => modul
  * Lazy for the same reason as everything else here: an unused entry is weight.
  */
 const RangeHint = dynamic(() => import('./RangeHint').then((module) => module.RangeHint), {
+  ssr: false,
+  loading: () => null,
+});
+
+/**
+ * 研报深度化：研判一览条只在报告带 `quality.quant.digest` 时才需要，
+ * 所以它是一个 async chunk —— 老报告（五章）不下载这几 KB（AC-RD-39）。
+ */
+const ReportDigest = dynamic(() => import('./ReportDigest').then((module) => module.ReportDigest), {
   ssr: false,
   loading: () => null,
 });
@@ -267,6 +277,26 @@ export function ReportPanel(props: ReportPanelProps) {
     setActiveSection(id);
   }, [view]);
 
+  /** 研判条的维度 chip：优先定位到该维度所依据的系统表，找不到就只切到对应章节。 */
+  const jumpToDimension = useCallback(
+    (dimension: QuantDigestDim) => {
+      const target = resolveDimensionTarget(dimension, sections);
+      if (!target) return;
+      if (target.blockId) {
+        jumpToBlock(target.blockId, target.sectionId);
+        return;
+      }
+      if (activeSection === 'all' && view === 'tabs') {
+        scrollRef.current
+          ?.querySelector<HTMLElement>(`#sec-${CSS.escape(target.sectionId)}`)
+          ?.scrollIntoView({ block: 'start', behavior: 'smooth' });
+        return;
+      }
+      navigateSection(target.sectionId);
+    },
+    [sections, jumpToBlock, activeSection, view, navigateSection],
+  );
+
   /**
    * When every section is shown, the panel already prints `section.title` as an
    * `<h2>`. A model (and, before this fix, the mock generator) may also start the
@@ -383,6 +413,9 @@ export function ReportPanel(props: ReportPanelProps) {
                   blockId={KEY_METRICS_BLOCK_ID}
                 />
               </div>
+            ) : null}
+            {summary?.quality.quant?.digest ? (
+              <ReportDigest digest={summary.quality.quant.digest} onSelectDimension={jumpToDimension} />
             ) : null}
           </div>
 

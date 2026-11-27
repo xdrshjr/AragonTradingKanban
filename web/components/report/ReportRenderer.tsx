@@ -4,6 +4,7 @@ import { AlertTriangle } from 'lucide-react';
 import dynamic from 'next/dynamic';
 import { memo } from 'react';
 
+import { sectionOfBlockId } from '@/lib/evidence';
 import type { Block, GroundingQuality, SourceRef } from '@/lib/types';
 
 import { RichText } from './CitationChip';
@@ -133,11 +134,11 @@ function BlockView({
         />
       );
     case 'metrics':
-      return <MetricGrid items={block.items} compact quality={quality} blockId={blockId} />;
+      return <MetricGrid items={block.items} compact quality={quality} blockId={blockId} sectionId={sectionOfBlockId(blockId)} />;
     case 'table':
-      return <DataTable block={block} quality={quality} blockId={blockId} />;
+      return <DataTable block={block} quality={quality} blockId={blockId} sectionId={sectionOfBlockId(blockId)} />;
     case 'chart':
-      return <ChartView chart={block.chart} />;
+      return <ChartView chart={block.chart} sectionId={sectionOfBlockId(blockId)} />;
     case 'quote':
       return <QuoteCard text={block.text} attribution={block.attribution} />;
     case 'timeline':

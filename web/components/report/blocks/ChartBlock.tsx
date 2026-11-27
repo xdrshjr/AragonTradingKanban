@@ -1,13 +1,27 @@
 'use client';
 
+import dynamic from 'next/dynamic';
 import { useMemo, useState } from 'react';
 
 import { cn } from '@/lib/cn';
+import { isEvidenceChart } from '@/lib/evidence';
 import { num } from '@/lib/format';
 import type { ChartPayload } from '@/lib/types';
 
+import { EvidenceBadge } from '../EvidenceBadge';
+import {
+  chartDomain, crossesZero, finiteValues, isHindsight, pathSegments, seriesColor,
+  shortSeriesName, spreadLabels,
+} from './chartScales';
+
+/** 价格扇形图：独立 async chunk，不占首屏预算（AC-RD-39）。 */
+const BandChart = dynamic(() => import('./BandChart').then((module) => module.BandChart), {
+  ssr: false,
+  loading: () => <p className="px-2 py-6 text-center text-[11.5px] text-[var(--text-tertiary)]">图表加载中…</p>,
+});
+
 /** 报告图表可切换为数据表，供读者核对每个数据点。 */
-export function ChartView({ chart }: { chart: ChartPayload }) {
+export function ChartView({ chart, sectionId }: { chart: ChartPayload; sectionId?: string | null }) {
   const [showTable, setShowTable] = useState(false);
   const labels = useMemo(() => chart.xAxis.labels ?? [], [chart.xAxis.labels]);
 
@@ -16,16 +30,19 @@ export function ChartView({ chart }: { chart: ChartPayload }) {
       <figcaption className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] px-3 py-1.5">
         <span className="flex min-w-0 items-baseline gap-2">
           <span className="truncate text-[12px] font-medium text-[var(--text-secondary)]">{chart.title}</span>
-          {chart.unit ? <span className="shrink-0 text-[10.5px] text-[var(--text-tertiary])">单位 {chart.unit}</span> : null}
+          {chart.unit ? <span className="shrink-0 text-[10.5px] text-[var(--text-tertiary)]">单位 {chart.unit}</span> : null}
         </span>
-        <button
-          type="button"
-          onClick={() => setShowTable((value) => !value)}
-          aria-expanded={showTable}
-          className="shrink-0 rounded px-1.5 py-0.5 text-[10.5px] text-[var(--text-tertiary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
-        >
-          {showTable ? '看图' : '看数据'}
-        </button>
+        <span className="flex shrink-0 items-center gap-2">
+          {isEvidenceChart(chart, sectionId) ? <EvidenceBadge /> : null}
+          <button
+            type="button"
+            onClick={() => setShowTable((value) => !value)}
+            aria-expanded={showTable}
+            className="shrink-0 rounded px-1.5 py-0.5 text-[10.5px] text-[var(--text-tertiary)] transition-colors hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+          >
+            {showTable ? '看图' : '看数据'}
+          </button>
+        </span>
       </figcaption>
 
       {showTable ? (
@@ -45,6 +62,11 @@ export function ChartView({ chart }: { chart: ChartPayload }) {
   );
 }
 
+const PALETTE = [
+  'var(--accent)', 'var(--info)', 'var(--warn)', 'var(--danger)',
+  'var(--series-violet)', 'var(--series-cyan)',
+];
+
 /**
  * A dependency-free SVG chart.
  *
@@ -52,34 +74,29 @@ export function ChartView({ chart }: { chart: ChartPayload }) {
  * ~80 lines of SVG, and shipping a 400KB chart library for them would blow the
  * performance budget in §11.2 while adding nothing a reader can see. `scatter`
  * and `waterfall` degrade to the table view, which is honest instead of wrong.
+ * `band`（价格扇形图）是单独的 async chunk（`BandChart`），不进首屏。
  */
 function ChartCanvas({ chart, labels }: { chart: ChartPayload; labels: string[] }) {
+  if (chart.kind === 'band') return <BandChart chart={chart} labels={labels} />;
+  const multi = chart.series.length > 1;
   const width = 620;
   const height = 220;
-  const padding = { top: 14, right: 12, bottom: 22, left: 44 };
+  const padding = { top: 14, right: multi && chart.kind !== 'bar' ? 54 : 12, bottom: 22, left: 44 };
   const plotWidth = width - padding.left - padding.right;
   const plotHeight = height - padding.top - padding.bottom;
 
-  const allValues = chart.series.flatMap((series) => series.data.filter((value): value is number => value !== null));
+  const allValues = chart.series.flatMap((series) => finiteValues(series.data));
   if (allValues.length === 0) {
     return <p className="px-2 py-6 text-center text-[11.5px] text-[var(--text-tertiary)]">图表没有可用数据</p>;
   }
 
-  const min = Math.min(...allValues);
-  const max = Math.max(...allValues);
-  const span = max - min || 1;
-  const low = min - span * 0.08;
-  const high = max + span * 0.08;
+  const { low, high } = chartDomain(allValues, chart.kind);
   const length = Math.max(...chart.series.map((series) => series.data.length));
   const step = length > 1 ? plotWidth / (length - 1) : 0;
 
   const x = (index: number) => padding.left + step * index;
   const y = (value: number) => padding.top + plotHeight * (1 - (value - low) / (high - low));
 
-  const palette = [
-    'var(--accent)', 'var(--info)', 'var(--warn)', 'var(--danger)',
-    'var(--series-violet)', 'var(--series-cyan)',
-  ];
   const isBar = chart.kind === 'bar';
   const isArea = chart.kind === 'area';
   const supported = chart.kind === 'line' || chart.kind === 'bar' || chart.kind === 'area';
@@ -89,6 +106,8 @@ function ChartCanvas({ chart, labels }: { chart: ChartPayload; labels: string[] 
   }
 
   const ticks = 4;
+  const signed = isBar && crossesZero(allValues);
+  const zeroY = y(0);
 
   return (
     <svg
@@ -116,6 +135,17 @@ function ChartCanvas({ chart, labels }: { chart: ChartPayload; labels: string[] 
           </g>
         );
       })}
+      {signed ? (
+        <line
+          data-testid="zero-baseline"
+          x1={padding.left}
+          x2={width - padding.right}
+          y1={zeroY}
+          y2={zeroY}
+          stroke="var(--border-strong)"
+          strokeWidth="1"
+        />
+      ) : null}
 
       {labels.length > 0
         ? Array.from({ length: Math.min(6, length) }).map((_, index) => {
@@ -137,43 +167,59 @@ function ChartCanvas({ chart, labels }: { chart: ChartPayload; labels: string[] 
         : null}
 
       {chart.series.map((series, seriesIndex) => {
-        const color = palette[seriesIndex % palette.length];
+        const color = seriesColor(series.name, seriesIndex, PALETTE);
         if (isBar) {
           const barWidth = Math.max(1.5, (plotWidth / Math.max(1, length)) * 0.6);
           return (
             <g key={series.name}>
-              {series.data.map((value, index) =>
-                value === null ? null : (
+              {series.data.map((value, index) => {
+                if (value === null || !Number.isFinite(value)) return null;
+                const top = signed ? Math.min(y(value), zeroY) : y(value);
+                const barHeight = signed
+                  ? Math.abs(y(value) - zeroY)
+                  : Math.max(0, padding.top + plotHeight - y(value));
+                const fill = signed ? (value >= 0 ? 'var(--chart-up)' : 'var(--chart-down)') : color;
+                return (
                   <rect
                     key={index}
                     x={x(index) - barWidth / 2}
-                    y={y(value)}
+                    y={top}
                     width={barWidth}
-                    height={Math.max(0, padding.top + plotHeight - y(value))}
-                    fill={color}
+                    height={barHeight}
+                    fill={fill}
                     opacity="0.85"
                   />
-                ),
-              )}
+                );
+              })}
             </g>
           );
         }
-        const points = series.data
-          .map((value, index) => (value === null ? null : `${x(index).toFixed(1)},${y(value).toFixed(1)}`))
-          .filter((point): point is string => point !== null);
-        if (points.length === 0) return null;
-        const line = `M${points.join(' L')}`;
+        const segments = pathSegments(series.data, x, y);
+        if (segments.length === 0) return null;
+        const baseline = (padding.top + plotHeight).toFixed(1);
         return (
           <g key={series.name}>
-            {isArea ? (
-              <path
-                d={`${line} L${x(series.data.length - 1).toFixed(1)},${(padding.top + plotHeight).toFixed(1)} L${padding.left},${(padding.top + plotHeight).toFixed(1)} Z`}
-                fill={color}
-                opacity="0.16"
-              />
-            ) : null}
-            <path d={line} fill="none" stroke={color} strokeWidth="1.6" strokeLinejoin="round" strokeLinecap="round" />
-            {length <= 24
+            {segments.map((segment) => (
+              <g key={segment.first}>
+                {isArea && !segment.single ? (
+                  <path
+                    d={`${segment.path} L${x(segment.last).toFixed(1)},${baseline} L${x(segment.first).toFixed(1)},${baseline} Z`}
+                    fill={color}
+                    opacity="0.16"
+                  />
+                ) : null}
+                <path
+                  d={segment.path}
+                  fill="none"
+                  stroke={color}
+                  strokeWidth="1.6"
+                  strokeLinejoin="round"
+                  strokeLinecap="round"
+                  strokeDasharray={isHindsight(series.name) ? '4 3' : undefined}
+                />
+              </g>
+            ))}
+            {length <= 24 || segments.some((segment) => segment.single)
               ? series.data.map((value, index) =>
                   value === null ? null : <circle key={index} cx={x(index)} cy={y(value)} r="1.8" fill={color} />,
                 )
@@ -181,7 +227,43 @@ function ChartCanvas({ chart, labels }: { chart: ChartPayload; labels: string[] 
           </g>
         );
       })}
+      {multi && !isBar ? <SeriesTails chart={chart} y={y} right={width - padding.right + 4} /> : null}
     </svg>
+  );
+}
+
+/** 线尾直接标注系列名（不画图例框）；相邻标签至少隔 10px，避免叠字。 */
+function SeriesTails({
+  chart, y, right,
+}: {
+  chart: ChartPayload;
+  y: (value: number) => number;
+  right: number;
+}) {
+  const tails = chart.series
+    .map((series, index) => {
+      let last = -1;
+      series.data.forEach((value, at) => {
+        if (value !== null && Number.isFinite(value)) last = at;
+      });
+      return last < 0 ? null : { name: series.name, index, y: y(series.data[last] as number) };
+    })
+    .filter((tail): tail is { name: string; index: number; y: number } => tail !== null);
+  const spread = spreadLabels(tails.map((tail) => tail.y), 10);
+  return (
+    <g aria-hidden="true">
+      {tails.map((tail, order) => (
+        <text
+          key={tail.name}
+          x={right}
+          y={(spread[order] ?? tail.y) + 3}
+          fontSize="9"
+          fill={seriesColor(tail.name, tail.index, PALETTE)}
+        >
+          {shortSeriesName(tail.name)}
+        </text>
+      ))}
+    </g>
   );
 }
 

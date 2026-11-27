@@ -32,6 +32,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { handleAskScenario } from './ask-scenarios.mjs';
+import { QUANT_QUALITY, withDepthSections } from './depth-sections.mjs';
 
 const HOST = '127.0.0.1';
 const PORT = Number(process.env.FAKE_API_PORT ?? 8010);
@@ -147,7 +148,8 @@ for (const version of [1, 2, 3]) {
   const base = version === 2 ? DOC_V2 : DOC_V1;
   const doc = version === 3 ? JSON.parse(JSON.stringify(DOC_V1)) : base;
   if (version === 3) doc.headline = `${DOC_V1.headline}（第 3 版）`;
-  state.docById.set(docKey(version), doc);
+  // 研报深度化：v2 起是八章（含 band 图与 quality.quant）；v1 保持五章，守住老报告兼容（AC-RD-36）。
+  state.docById.set(docKey(version), version >= 2 ? withDepthSections(doc) : doc);
 }
 
 /* ── 质量 / 引擎（v6 G1 / G4） ─────────────────────────────────────────────── */
@@ -234,6 +236,8 @@ function quality(version) {
       allowTools: ['read_file', 'submit_result'],
       schemaBytes: 1234,
     },
+    // v1 是老报告（五章、无量化记录，**不回填**）；v2 起带 `quality.quant`。
+    ...(version >= 2 ? { quant: QUANT_QUALITY } : {}),
   };
 }
 

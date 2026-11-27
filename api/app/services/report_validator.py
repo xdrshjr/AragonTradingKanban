@@ -26,7 +26,7 @@ import jsonschema
 
 from ..config import get_settings
 from ..logging import get_logger
-from ..schemas.report import BLOCK_TYPES, SECTION_IDS, ReportDoc
+from ..schemas.report import BLOCK_TYPES, ReportDoc
 from .market_signals import VERSION as MARKET_SIGNALS_VERSION
 from .numeric_claims import (
     GroundingReport,
@@ -35,7 +35,9 @@ from .numeric_claims import (
     numbers_in_text,
     snapshot_number_corpus,
 )
-from .report_market_signals import assemble_market_signals, bind_market_source, model_evidence_document
+from .report_evidence.common import has_depth as snapshot_has_depth
+from .report_evidence.sections import ensure_sections as _ensure_sections
+from .report_evidence.stage import bind_and_clamp_sources, run_evidence_stage
 
 logger = get_logger("report_validator")
 
@@ -49,14 +51,6 @@ GROUNDED_THRESHOLD = 0.9
 _numbers_in_text = numbers_in_text
 _canonical_number = canonical_number
 _snapshot_number_corpus = snapshot_number_corpus
-
-SECTION_TITLES = {
-    "thesis": "核心逻辑",
-    "fundamentals": "基本面",
-    "valuation": "估值",
-    "risks": "风险",
-    "catalysts": "催化剂与跟踪项",
-}
 
 MAX_PROVISIONAL_TEXT = 4000
 
@@ -193,6 +187,8 @@ class ValidationOutcome:
     #: report-workflow-graph §3.6.5: `quality.workflow` — built by `workflow_runtime`
     #: (this module may not import it). `None` = the run did not use a workflow.
     workflow: dict[str, Any] | None = None
+    #: research-report-depth §4.5: `quality.quant`；`None` = 五章模式 / 老报告（不回填）。
+    quant: dict[str, Any] | None = None
 
     @property
     def quality(self) -> dict[str, Any]:
@@ -217,6 +213,8 @@ class ValidationOutcome:
             payload["salvage"] = self.salvage.as_payload()
         if self.workflow is not None:
             payload["workflow"] = self.workflow
+        if self.quant is not None:
+            payload["quant"] = self.quant
         # ★v12（S3 / C-48）：`clamp` 与 `prunedBlocks` 同类——**派生**，不新增构造参数。
         # 只在实际收敛过时出现：老报告没有这个键（§22.6.3 的"不回填"），前端按
         # `(q.clamp ?? {count: 0})` 读，于是"没有这个键"不会渲染成"收敛了 0 处"的矛盾。
@@ -295,32 +293,13 @@ def prune_unknown_blocks(doc: dict[str, Any]) -> int:
     return pruned
 
 
-def ensure_sections(doc: dict[str, Any]) -> list[str]:
-    """Guarantee the five canonical sections exist, in order (§5.4 prompt rule 3)."""
-    sections = doc.get("sections")
-    if not isinstance(sections, list):
-        sections = []
-    by_id = {section["id"]: section for section in sections
-             if isinstance(section, dict) and isinstance(section.get("id"), str)}
-    ordered: list[dict[str, Any]] = []
-    missing: list[str] = []
-    for section_id in SECTION_IDS:
-        existing = by_id.get(section_id)
-        if existing is None:
-            missing.append(section_id)
-            ordered.append(
-                {
-                    "id": section_id,
-                    "title": SECTION_TITLES[section_id],
-                    "blocks": [],
-                }
-            )
-        else:
-            existing.setdefault("title", SECTION_TITLES[section_id])
-            existing.setdefault("blocks", [])
-            ordered.append(existing)
-    doc["sections"] = ordered
-    return missing
+def ensure_sections(doc: dict[str, Any], snapshot: dict[str, Any] | None = None) -> list[str]:
+    """Guarantee the canonical sections exist, in order (§5.4 prompt rule 3).
+
+    五章是原行为；`snapshot.quant` 存在（八章闸门）时按 `FULL_SECTION_ORDER` 补全，三个深度
+    章节的空壳不进 `missing`（research-report-depth §10.3）。
+    """
+    return _ensure_sections(doc, depth=snapshot_has_depth(snapshot))
 
 
 def fill_metrics_from_snapshot(doc: dict[str, Any], snapshot: dict[str, Any]) -> bool:
@@ -610,7 +589,7 @@ def normalize_doc(
         if doc["sources"]:
             repairs.append("sources 缺失，已从快照补齐")
 
-    missing = ensure_sections(doc)
+    missing = ensure_sections(doc, None if provisional else snapshot)
     if missing:
         repairs.append(f"缺失章节已补空壳：{', '.join(missing)}")
     pruned = prune_unknown_blocks(doc)
@@ -648,18 +627,6 @@ def normalize_doc(
     if sources is not None:
         doc["sources"] = sources
     return doc, repairs, pruned, missing
-
-
-def _bind_and_clamp_sources(doc: dict, snapshot: dict, repairs: list[str], schema: dict) -> None:
-    count = len(doc["sources"])
-    source_schema = schema["properties"]["sources"]
-    limit = source_schema["maxItems"]
-    bind_market_source(doc, snapshot, repairs, limit)
-    if count > limit:
-        repairs.append(f"{CLAMP_PREFIX} sources {count}→{len(doc['sources'])}")
-    doc["sources"] = _clamp_node(
-        doc["sources"], source_schema, schema["$defs"], "sources", repairs,
-    )
 
 
 def validate_doc(
@@ -706,8 +673,9 @@ def validate_doc(
     # must come out untouched.
     packet = snapshot.get("marketSignals")
     has_signals = not provisional and isinstance(packet, dict) and packet.get("version") == MARKET_SIGNALS_VERSION
+    has_depth = not provisional and snapshot_has_depth(snapshot)
     repaired, repairs, pruned, missing = normalize_doc(
-        copy.deepcopy(doc), snapshot, provisional=provisional, defer_sources=has_signals,
+        copy.deepcopy(doc), snapshot, provisional=provisional, defer_sources=has_signals or has_depth,
     )
     # ★实施发现（I-91）：抢救路径已经裁过一次未知块（`salvage_doc` 内部的
     # `normalize_doc`），那个数字由调用方转交进来，否则 `quality.prunedBlocks` 会归零。
@@ -717,22 +685,11 @@ def validate_doc(
 
     # 构造性正确：直接用当次交付的那份字节，不复用进程级缓存的"真源"。
     schema = json.loads(schema_path.read_text(encoding="utf-8")) if schema_path is not None else load_schema()
-    signal_quality_degraded = False
-    scoring_doc = None
-    if has_signals:
-        scoring_doc = None if mock else model_evidence_document(repaired)
-        try:
-            signal_quality_degraded = assemble_market_signals(repaired, snapshot, repairs)
-            _bind_and_clamp_sources(repaired, snapshot, repairs, schema)
-            # 拼装只扩充了核心逻辑；其它已规范化章节保留原来的收敛记录。
-            thesis = repaired["sections"][0]
-            defs = schema["$defs"]
-            thesis["blocks"] = _clamp_node(
-                thesis["blocks"], defs["section"]["properties"]["blocks"],
-                defs, "sections[0].blocks", repairs,
-            )
-        except (KeyError, ValueError, TypeError) as exc:
-            errors.append(f"量价证据组装失败：{exc}")
+    stage = run_evidence_stage(
+        repaired, snapshot, repairs, schema, _clamp_node, mock=mock, has_signals=has_signals, has_depth=has_depth,
+    )
+    signal_quality_degraded, scoring_doc = stage.degraded, stage.scoring_doc
+    errors.extend(stage.errors)
     try:
         jsonschema.validate(repaired, schema)
     except jsonschema.ValidationError as exc:
@@ -798,6 +755,7 @@ def validate_doc(
         prompt=prompt,
         salvage=salvage,
         workflow=workflow,
+        quant=stage.evidence.quant_quality,
     )
     logger.info(
         "validate grounded=%.3f missing=%s pruned=%s status=%s errors=%s source=%s fact=%s/%s skipped=%s",
@@ -1019,14 +977,17 @@ def salvage_doc(raw: Any, snapshot: dict[str, Any]) -> tuple[dict[str, Any] | No
     )
     packet = snapshot.get("marketSignals")
     has_signals = isinstance(packet, dict) and packet.get("version") == MARKET_SIGNALS_VERSION
+    has_depth = snapshot_has_depth(snapshot)
     repaired, _repairs, _pruned, _missing = normalize_doc(
-        candidate, snapshot, defer_sources=has_signals,
+        candidate, snapshot, defer_sources=has_signals or has_depth,
     )
     # ★v12（S3 / §22.3.4）：`normalize_doc()` 里的 clamp 救回来几处，只有这里知道。
     # 不数出来，"抢救后仍不合 schema"与"抢救后截了 3 处"在界面上长得一模一样。
     try:
-        if has_signals:
-            _bind_and_clamp_sources(repaired, snapshot, _repairs, schema)
+        if has_signals or has_depth:
+            bind_and_clamp_sources(
+                repaired, snapshot, _repairs, schema, _clamp_node, has_signals=has_signals, has_depth=has_depth,
+            )
         report.clamped = len(clamp_payload(_repairs)["fields"])
         jsonschema.validate(repaired, schema)
         ReportDoc.model_validate(repaired)
@@ -1038,7 +999,7 @@ def salvage_doc(raw: Any, snapshot: dict[str, Any]) -> tuple[dict[str, Any] | No
 
     report.used = (
         report.droppedKeys + report.droppedSections + report.droppedBlocks > 0
-        or (has_signals and repaired != raw)
+        or ((has_signals or has_depth) and repaired != raw)
     )
     # 理由去重并截断（`as_payload()` 只放前 5 条）。
     report.reasons = list(dict.fromkeys(reason for reason in report.reasons if reason))

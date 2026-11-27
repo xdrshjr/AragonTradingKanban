@@ -39,12 +39,39 @@ function isProtected(pathname: string): boolean {
   return PROTECTED_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));
 }
 
+/**
+ * 对外 origin（用于**发给浏览器**的绝对 URL）。
+ *
+ * ★为什么不能用 `request.nextUrl.clone()`：standalone 模式下 Next 用自身绑定地址
+ * （`HOSTNAME=127.0.0.1 PORT=3000`）构造 `nextUrl`，于是 `redirect()` 会把用户送到
+ * `https://localhost:3000/login` —— 浏览器解析到**用户自己的**本机端口，页面直接打不开。
+ * 生产实测：`/account`、`/admin/*`、`/arena` 全部 307 到 localhost。
+ *
+ * 反过来 rewrite 不受影响：它是服务端内部跳转，不把 URL 交给浏览器。但**协议**仍必须
+ * 纠正为 http（见 `blockWeChat()`），否则 Next 会对着明文端口做 TLS 握手。
+ */
+function publicOrigin(request: NextRequest): string {
+  const forwardedHost = request.headers.get('x-forwarded-host');
+  const host = forwardedHost?.split(',')[0]?.trim() || request.headers.get('host');
+  if (!host) return request.nextUrl.origin;
+  // nginx 的 `proxy_set_header X-Forwarded-Proto $scheme` 给的是 https；
+  // 直连本机调试时没有这个头，回落 nextUrl 的协议（http）。
+  const proto = request.headers.get('x-forwarded-proto')?.split(',')[0]?.trim();
+  return `${proto || request.nextUrl.protocol.replace(':', '')}://${host}`;
+}
+
 /** 微信内置浏览器 → rewrite 到拦截页；保留 pathname 作为关掉开关后的落点（query 一律丢掉，D-7）。 */
 function blockWeChat(request: NextRequest): NextResponse {
   const target = request.nextUrl.clone();
   target.pathname = WECHAT_BLOCK_PATH;
   target.search = '';
   target.searchParams.set('from', request.nextUrl.pathname);
+  // ★必须把协议改回 http：standalone 绑定的是明文 127.0.0.1:3000，而 `nextUrl` 继承
+  //   了 nginx 传进来的 https，于是 rewrite 目标变成 `https://localhost:3000/...`。
+  //   Next 判定为跨源、改用自代理，对着明文端口做 TLS 握手 ⇒
+  //   `EPROTO ... wrong version number` ⇒ 微信用户看到 500 而不是拦截页。
+  //   实测（2026-11-27）：wechatBlockEnabled=true 时微信 UA 打开首页返回 500。
+  target.protocol = 'http:';
 
   const response = NextResponse.rewrite(target);
   response.headers.set(GUARD_HEADER, GUARD_WECHAT);
@@ -86,9 +113,9 @@ export function middleware(request: NextRequest) {
 
   // ③ 以下保持既有逻辑不变（E-6）：无 Cookie 的 /admin、/account → 307 /login?next=
   if (!hasSession && isProtected(pathname)) {
-    const target = request.nextUrl.clone();
-    target.pathname = '/login';
-    target.search = '';
+    // ★必须用 publicOrigin 拼绝对 URL：`nextUrl.clone()` 会把 standalone 的绑定地址
+    //   （127.0.0.1:3000）泄漏给浏览器，用户被送去自己的 localhost。
+    const target = new URL('/login', publicOrigin(request));
     target.searchParams.set('next', safeNext(`${pathname}${search}`, '/'));
     const redirect = NextResponse.redirect(target);
     redirect.headers.set(VIEWER_HEADER, 'guest');

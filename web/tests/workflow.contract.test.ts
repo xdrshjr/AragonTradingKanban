@@ -9,6 +9,7 @@ import {
   ID_RE,
   LIMITS,
   NODE_KINDS,
+  OPTIONAL_SECTION_IDS,
   PLACEHOLDERS,
   RESERVED_IDS,
   ROLES,
@@ -31,7 +32,16 @@ describe('contracts/workflow.json 的前端读取', () => {
     expect(NODE_KINDS).toEqual(['start', 'step', 'gate', 'note', 'end']);
     expect(ROLES).toEqual(['data', 'analysis', 'synthesis', 'review', 'custom']);
     expect(EFFORTS).toEqual(['light', 'normal', 'deep']);
-    expect(SECTIONS.map((s) => s.id)).toEqual(['thesis', 'fundamentals', 'valuation', 'risks', 'catalysts']);
+    // 八章：原五章必需，新增三章为可选（缺省按默认协议完成，AC-RD-34）。
+    expect(SECTIONS.map((s) => s.id)).toEqual([
+      'thesis', 'news', 'fundamentals', 'technicals', 'valuation', 'outlook', 'risks', 'catalysts',
+    ]);
+    expect(SECTIONS.filter((s) => !s.optional).map((s) => s.id)).toEqual([
+      'thesis', 'fundamentals', 'valuation', 'risks', 'catalysts',
+    ]);
+    expect([...OPTIONAL_SECTION_IDS].sort()).toEqual(['news', 'outlook', 'technicals']);
+    expect(SECTIONS.find((s) => s.id === 'valuation')?.label).toBe('估值与相对位置');
+    expect(FILES.map((f) => f.name)).toEqual(expect.arrayContaining(['news.md', 'quant.md']));
     expect(FILES.map((f) => f.name)).toContain('bars.csv');
     expect(PLACEHOLDERS).toContain('instrument.symbol');
     expect(BUILTIN_TEMPLATE_ID).toBe('wf_builtin_standard');

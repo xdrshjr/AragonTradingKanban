@@ -24,12 +24,13 @@ from ..config import get_settings
 from ..logging import get_logger
 from ..models import Instrument
 from ..schemas.bars import range_to_epoch
-from . import indicators
+from . import depth_runtime, indicators
 from .market_data import cache, series_validation
 from .market_data.base import BarRow, FundamentalPeriod, ProviderError, QuoteRow, SourceRef, _session_date
 from .market_data.registry import get_registry
 from .market_signals import VERSION as MARKET_SIGNALS_VERSION
 from .market_signals import build_market_snapshot
+from .prompt_flags import depth_flags
 
 logger = get_logger("snapshot")
 
@@ -51,6 +52,8 @@ class SnapshotBundle:
     sources: list[SourceRef]
     warnings: list[str] = field(default_factory=list)
     source: str = "synthetic"
+    #: research-report-depth：资讯与量化产物（`QUANT_ENABLED=0` 时为 `None`）。
+    depth: depth_runtime.DepthArtifacts | None = None
 
     @property
     def stale(self) -> bool:
@@ -135,9 +138,28 @@ async def build_snapshot(
     *,
     force: bool = False,
 ) -> SnapshotBundle:
-    """Fetch (cache-first) bars, quote and fundamentals, then compute metrics."""
-    registry = get_registry()
+    """Fetch (cache-first) bars, quote and fundamentals, then compute metrics.
+
+    资讯抓取与行情 / 财务并发（§5.9）；量化在线程里算，晚于日线就绪（§2.1）。
+    """
     now = datetime.now(UTC)
+    news_task = depth_runtime.start_news(instrument, now, force)
+    try:
+        bundle = await _build_core_snapshot(session, instrument, force, now)
+        bundle.depth = await depth_runtime.attach_depth(
+            session, instrument, bundle.snapshot, bundle.bars, news_task,
+        )
+    except BaseException:
+        if news_task is not None and not news_task.done():
+            news_task.cancel()
+        raise
+    return bundle
+
+
+async def _build_core_snapshot(
+    session: Session, instrument: Instrument, force: bool, now: datetime,
+) -> SnapshotBundle:
+    registry = get_registry()
     bounds = (range_to_epoch("3y", now=now), now)
     history = await _load_daily_history(session, instrument, force, bounds)
     bars, source, used_cache = history.rows, history.source, history.cached
@@ -471,6 +493,8 @@ def render_prompt(
         as_of_local=as_of,
         timeframe_label=timeframe_label,
         has_market_signals=_has_market_signals(snapshot),
+        # research-report-depth §9.3：为假时整段不渲染，prompt.md 与未启用量化时逐字节相同。
+        **depth_flags(snapshot),
         data_warnings=(snapshot.get("dataQuality") or {}).get("warnings") or [],
         # ★v14（U3 / §23.3.4b）：空串 ⇒ 模板里的 `{% if base_digest %}` 整段不渲染，
         # **不留占位符痕迹**（`prompt.md` 与没有 base 的版本逐字节相同）。
@@ -532,8 +556,10 @@ def write_snapshot_files(
     """
     workspace.mkdir(parents=True, exist_ok=True)
     (workspace / "snapshot.json").write_text(
-        json.dumps(bundle.snapshot, ensure_ascii=False, indent=2, default=_json_safe), encoding="utf-8"
+        json.dumps(depth_runtime.disk_snapshot(bundle.snapshot), ensure_ascii=False, indent=2, default=_json_safe),
+        encoding="utf-8",
     )
+    depth_runtime.write_depth_files(workspace, bundle.depth)
     instrument = bundle.snapshot["instrument"]
     market = instrument["market"] if _has_market_signals(bundle.snapshot) else None
     write_bars_csv(workspace / "bars.csv", bundle.bars, market=market)

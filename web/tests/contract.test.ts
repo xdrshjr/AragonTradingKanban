@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
+import { EVIDENCE_CONTRACT } from '@/lib/evidence';
 import { BLOCK_TYPES } from '@/lib/types';
+import type { ChartKind, ReportQualityQuant } from '@/lib/types';
 import type {
   BudgetState,
   Comparability,
@@ -264,4 +266,33 @@ describe('v6 mirror fields', () => {
       ['blockId', 'kind', 'matchKind', 'overlapDays', 'sectionId', 'sectionTitle', 'text'].sort(),
     );
   });
+
+  // ── 研报深度化（AC-RD-30 / AC-RD-33）────────────────────────────────────
+
+  it('chart.kind 枚举与后端 schema 逐值一致（含 band）', () => {
+    const chartPayload = (schema.$defs?.chartPayload ?? {}) as JsonSchemaNode;
+    const backend = (chartPayload.properties?.kind?.enum ?? []) as string[];
+    const frontend: ChartKind[] = ['line', 'bar', 'area', 'scatter', 'waterfall', 'band'];
+    expect([...backend].sort()).toEqual([...frontend].sort());
+  });
+
+  it('contracts/report_evidence.json：前端读到的字段与契约自洽', () => {
+    expect(EVIDENCE_CONTRACT.version).toBe(1);
+    expect(Object.keys(EVIDENCE_CONTRACT.sections).sort()).toEqual(['news', 'outlook', 'technicals']);
+    for (const spec of Object.values(EVIDENCE_CONTRACT.interpretations)) {
+      expect(Object.keys(EVIDENCE_CONTRACT.sections)).toContain(spec.section);
+      expect(spec.maxChars).toBeGreaterThan(0);
+    }
+    expect(EVIDENCE_CONTRACT.falsifiers.heading).toBe('证伪条件');
+    expect(EVIDENCE_CONTRACT.forbidden).toContain('稳赚');
+    for (const labels of Object.values(EVIDENCE_CONTRACT.metricsLabels)) expect(labels).toHaveLength(4);
+    // 每个指标标签 ≤ 32 字符（schema 的 `metric.value` 上限同量级），避免契约把前端撑爆。
+    for (const label of Object.values(EVIDENCE_CONTRACT.metricsLabels).flat()) expect(label.length).toBeLessThanOrEqual(12);
+  });
+
+  it('ReportQualityQuant 的必填键只有 version / status（老报告无此键，不回填）', () => {
+    const minimal: ReportQualityQuant = { version: 'quant/v1', status: 'ok' };
+    expect(Object.keys(minimal).sort()).toEqual(['status', 'version']);
+  });
 });
+

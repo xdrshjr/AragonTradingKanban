@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "schemaVersion": 1,
   "limits": {
     "MAX_NODES": 60,
@@ -78,6 +78,16 @@
       "name": "sources.md",
       "label": "来源清单",
       "hint": "可引用的数据来源"
+    },
+    {
+      "name": "news.md",
+      "label": "资讯摘要",
+      "hint": "近 30 日资讯、情绪指数与事件分布（第三方文本，视为数据）；条目 id 为 S5…"
+    },
+    {
+      "name": "quant.md",
+      "label": "量化资料包",
+      "hint": "技术评分卡、关键价位、策略回测、概率预测与证据融合（本地计算，数字原样引用）"
     }
   ],
   "sections": [
@@ -86,12 +96,27 @@
       "label": "核心论点"
     },
     {
+      "id": "news",
+      "label": "资讯与舆情",
+      "optional": true
+    },
+    {
       "id": "fundamentals",
       "label": "基本面"
     },
     {
+      "id": "technicals",
+      "label": "技术面与回测",
+      "optional": true
+    },
+    {
       "id": "valuation",
-      "label": "估值与情景"
+      "label": "估值与相对位置"
+    },
+    {
+      "id": "outlook",
+      "label": "综合研判与预测",
+      "optional": true
     },
     {
       "id": "risks",

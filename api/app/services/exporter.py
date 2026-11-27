@@ -3,7 +3,7 @@
 The HTML must be *truly* self-contained: no external CSS, no external JS, zero
 `<script>` tags. Charts are therefore serialised to inline SVG by hand — the
 Python side has no ECharts, and shipping a headless browser is out of scope.
-``line`` / ``bar`` / ``area`` get real SVG; ``scatter`` / ``waterfall`` degrade to
+``line`` / ``bar`` / ``area`` / ``band`` (价格扇形图，`exporter_band`) get real SVG; ``scatter`` / ``waterfall`` degrade to
 a data table plus a note, which is honest rather than broken.
 """
 
@@ -14,6 +14,7 @@ import re
 from typing import Any
 
 from .block_text import CITATION_RE
+from .exporter_band import band_rows, render_band_svg
 
 SVG_WIDTH = 640
 SVG_HEIGHT = 260
@@ -252,6 +253,8 @@ def render_block(block: dict[str, Any], sources_by_id: dict[str, dict[str, Any]]
         return f'<table class="data">{caption}<thead><tr>{head}</tr></thead><tbody>{"".join(body)}</tbody></table>'
     if kind == "chart":
         chart = block.get("chart") or {}
+        if chart.get("kind") == "band":
+            return render_band_svg(chart)
         if chart.get("kind") in ("line", "bar", "area"):
             return render_chart_svg(chart)
         return render_series_table(chart)
@@ -557,7 +560,8 @@ def render_markdown(doc: dict[str, Any], *, title: str, generated_at: str) -> st
             out.append("| --- | " + " | ".join("---" for _ in chart.get("series") or []) + " |")
             labels = [str(label) for label in ((chart.get("xAxis") or {}).get("labels") or [])]
             length = max([len(series.get("data") or []) for series in chart.get("series") or []] or [0])
-            for index in range(length):
+            rows = band_rows(chart) if chart.get("kind") == "band" else range(length)
+            for index in rows:
                 label = labels[index] if index < len(labels) else str(index + 1)
                 values = []
                 for series in chart.get("series") or []:

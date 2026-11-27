@@ -6,7 +6,7 @@ I-1 的教训：真实 CLI 的 `--result-schema` 深度上限是 12，且 `--ref
 
 本文件里的 `schema_depth()` 是从 `tests/test_report_schema.py` **原样复制**的
 （不 import，避免测试之间互相依赖导致漏跑时静默失效）：标量算 1 层，逐层 +1。
-同一份算法给出的实测值：ask schema = 7 层 / 913 B；report_doc schema = 11 层 / 18,392 B。
+同一份算法给出的实测值：ask schema = 7 层 / 913 B；report_doc schema = 11 层 / 18,412 B。
 
 同时把 AC-42 的姊妹守卫放这里：`metric.polarity` 加进 `report_doc.schema.json` 之后，
 AC-24（≤ 60,000 B / 深度 ≤ 12）与 AC-28（≤ 8）都必须仍然是绿的。

@@ -64,6 +64,10 @@ BUDGET_TIGHT_RATIO: float = _C["budgetTightRatio"]
 FILES: tuple[str, ...] = tuple(f["name"] for f in _C["files"])
 SECTIONS: tuple[str, ...] = tuple(s["id"] for s in _C["sections"])
 SECTION_LABELS: dict[str, str] = {s["id"]: s["label"] for s in _C["sections"]}
+#: research-report-depth §9.5：`optional` 的章节（news / technicals / outlook）由系统与默认协议保证，
+#: 流程不覆盖它们不算缺口——否则所有既有自定义流程都会报 `section_not_covered`。
+REQUIRED_SECTIONS: tuple[str, ...] = tuple(s["id"] for s in _C["sections"] if not s.get("optional"))
+OPTIONAL_SECTIONS: tuple[str, ...] = tuple(s["id"] for s in _C["sections"] if s.get("optional"))
 FILE_LABELS: dict[str, str] = {f["name"]: f["label"] for f in _C["files"]}
 PLACEHOLDERS: tuple[str, ...] = tuple(_C["placeholders"])
 RESERVED_IDS: frozenset[str] = frozenset(_C["reservedIds"])

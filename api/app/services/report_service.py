@@ -117,6 +117,7 @@ def summarize(
             # and `comparability.same` becomes null rather than a guess).
             grounding=quality_payload.get("grounding"),
             engine=quality_payload.get("engine"),
+            quant=quality_payload.get("quant"),
         ),
         provider=report.provider,
         model=report.model,

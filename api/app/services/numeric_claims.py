@@ -482,6 +482,11 @@ def _precisions(scaled: float) -> tuple[int, ...]:
     return tuple(allowed)
 
 
+#: research-report-depth §9.1：绘图数据（净值曲线、扇形图）不是事实——数百个点一旦都进语料，
+#: 任何碰巧相等的数字都会“被接地”，稀释接地判据。遍历时跳过任何名为 `plot` 的子树。
+NON_FACT_KEYS = ("plot",)
+
+
 def snapshot_number_corpus(snapshot: Mapping[str, Any]) -> dict[str, Provenance]:
     """快照里出现过的每个数字的每一种**合法**写法 → 它来自哪个字段。
 
@@ -507,6 +512,8 @@ def snapshot_number_corpus(snapshot: Mapping[str, Any]) -> dict[str, Provenance]
                     corpus.setdefault(key, provenance)
         elif isinstance(value, Mapping):
             for key, item in value.items():
+                if key in NON_FACT_KEYS:
+                    continue
                 add(item, f"{path}.{key}" if path else str(key))
         elif isinstance(value, (list, tuple)):
             for index, item in enumerate(value):

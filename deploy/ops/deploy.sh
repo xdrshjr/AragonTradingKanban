@@ -66,7 +66,8 @@ if [ "$DO_SRC" = "1" ] && [ -f "$TMP/aragon-src.tar.gz" ]; then
       --exclude='./api/data' --exclude='./api/data/*' \
       --exclude='./api/workspace' --exclude='./api/workspace/*' \
       --exclude='./api/.venv' --exclude='./api/.venv/*' \
-      --exclude='./.aragon-home' --exclude='./.aragon-home/*'
+      --exclude='./.aragon-home' --exclude='./.aragon-home/*' \
+      --exclude='./.env' --exclude='./api/.env'
 
   # 硬校验：解包后数据指纹必须与发布前一致。
   if [ -f "$BK/db-fingerprint.txt" ]; then

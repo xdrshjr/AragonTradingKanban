@@ -364,3 +364,20 @@ test('章节全部与全文均可打印跨页报告', async ({ page }, testInfo)
     await page.emulateMedia({ media: 'screen' });
   }
 });
+
+test('研判 Tab：能看到扇形图、情景表与研判一览条（研报深度化）', async ({ page }) => {
+  await page.goto('/CN:600519.SH');
+  const report = page.getByRole('region', { name: '投研报告' });
+  // 最新版是八章：研判一览条在报告头下方，维度 chip 可聚焦。
+  await expect(report.getByTestId('report-digest')).toBeVisible();
+  const tab = report.getByRole('tab', { name: '综合研判与预测' });
+  await tab.scrollIntoViewIfNeeded();
+  await tab.click();
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
+  await expect(report.getByTestId('band-chart')).toBeVisible();
+  await expect(report.getByRole('img', { name: /价格扇形图/ })).toBeVisible();
+  await expect(report.getByText('渠道改革按节奏兑现。')).toBeVisible();
+  // 窄栏不横向溢出（报告区只有右区的约 60%）。
+  const overflow = await page.evaluate(() => document.body.scrollWidth - window.innerWidth);
+  expect(overflow).toBeLessThanOrEqual(1);
+});

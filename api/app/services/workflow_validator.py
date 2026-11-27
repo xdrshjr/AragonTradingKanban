@@ -297,7 +297,8 @@ def _check_coverage(analysis: Analysis, blank: bool) -> list[ValidationIssue]:
         return []
     live = [n for n in steps if n.id in analysis.reachable] if analysis.starts else steps
     covered = {s for n in live for s in (n.config.get("sections") or [])}
-    return [_error("section_not_covered", "graph", section=s) for s in C.SECTIONS if s not in covered]
+    # optional 章节（news / technicals / outlook）按默认协议完成，不要求流程覆盖（research-report-depth §9.5）。
+    return [_error("section_not_covered", "graph", section=s) for s in C.REQUIRED_SECTIONS if s not in covered]
 
 
 def _check_policy(doc: WorkflowDoc, ceilings: Ceilings) -> list[ValidationIssue]:

@@ -30,7 +30,7 @@ STAGE_ORDER: tuple[str, ...] = tuple(stage.value for stage in RunStage)
 #: `run.stage` payload and the overlay's progress bar.
 STAGE_BOUNDS: dict[str, tuple[int, str]] = {
     "resolve": (5, "解析标的"),
-    "snapshot": (15, "抓取行情与财务"),
+    "snapshot": (15, "抓取行情、财务与资讯"),
     "prepare": (20, "组装资料与提示词"),
     "research": (70, "AI 研究与撰写"),
     "validate": (85, "结构校验与接地检查"),

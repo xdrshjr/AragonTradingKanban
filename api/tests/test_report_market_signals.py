@@ -13,6 +13,7 @@ import pytest
 
 from app.agent.mock_runner import MOCK_CALLOUT, build_mock_document
 from app.errors import Unavailable
+from app.services import depth_runtime
 from app.services import snapshot as snapshot_service
 from app.services.market_data import cache
 from app.services.market_data.base import BarRow, BarsResult, ProviderUnavailable
@@ -357,7 +358,8 @@ def test_workspace_freezes_local_dates_raw_numbers_and_template(session, instrum
     snapshot_service.write_snapshot_files(bundle, tmp_path, tmp_path / "system.md")
     snapshot = json.loads((tmp_path / "snapshot.json").read_text("utf-8"))
     packet = snapshot["marketSignals"]
-    assert snapshot == bundle.snapshot
+    # 落盘视图是**有意**缩水的：剔除 news/quant 与 S4+ 来源（spec §899，8 KB 预算）。
+    assert snapshot == depth_runtime.disk_snapshot(bundle.snapshot)
     assert packet["effectiveAdjust"] == "auto" and packet["source"] == "yfinance"
     assert [s["publisher"] for s in snapshot["sources"] if s["id"] == "S2"] == ["yfinance"]
     with (tmp_path / "bars.csv").open(encoding="utf-8", newline="") as stream:

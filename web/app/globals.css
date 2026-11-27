@@ -694,6 +694,31 @@ button {
   .report-actions { margin-inline-start: auto; }
   .report-outline { display: block; }
 }
+/* 研报深度化：系统事实表的宽表粘性首列 / 横向滚动渐隐，章节 Tab 的短标签（容器宽度驱动，非视口）。 */
+.evidence-wide-table [data-sticky='true'] {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--bg-surface-1);
+}
+.table-fade {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 22px;
+  pointer-events: none;
+}
+.table-fade-right { right: 0; background: linear-gradient(to left, var(--bg-surface-1), transparent); }
+.table-fade-left { left: 0; background: linear-gradient(to right, var(--bg-surface-1), transparent); }
+.tab-short { display: none; }
+@container report (max-width: 520px) {
+  .tab-full { display: none; }
+  .tab-short { display: inline; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .report-tabs [role='tab'], .report-digest * { transition: none !important; }
+}
+
 @media print {
   :root[data-theme] {
     color-scheme: light !important;

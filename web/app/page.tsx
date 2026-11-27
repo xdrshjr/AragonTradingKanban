@@ -8,6 +8,7 @@ import { UserMenu } from '@/components/auth/UserMenu';
 import { BrandMark } from '@/components/ui/BrandMark';
 import { ThemeSelect } from '@/components/ui/ThemeSelect';
 import { copy } from '@/lib/copy';
+import { copyBilling } from '@/lib/copy.billing';
 import { serverApi } from '@/lib/serverApi';
 import type { LibraryResponse, WatchlistEntry } from '@/lib/types';
 
@@ -80,6 +81,12 @@ export default async function LandingPage() {
             </span>
           </Link>
           <div className="flex min-w-0 flex-wrap items-center gap-3">
+            <Link
+              href="/pricing"
+              className="text-[11.5px] text-[var(--text-secondary)] underline-offset-2 hover:text-[var(--text-primary)] hover:underline"
+            >
+              {copyBilling.nav.pricing}
+            </Link>
             <Link
               href="/reports"
               className="text-[11.5px] text-[var(--text-secondary)] underline-offset-2 hover:text-[var(--text-primary)] hover:underline"

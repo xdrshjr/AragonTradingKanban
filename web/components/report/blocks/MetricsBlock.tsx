@@ -1,11 +1,13 @@
 'use client';
 
 import { cn } from '@/lib/cn';
+import { isEvidenceMetrics } from '@/lib/evidence';
 import { deltaArrow, num } from '@/lib/format';
 import { ungroundedValues, normalizeNumberToken } from '@/lib/grounding';
 import type { GroundingQuality, Metric, Tone } from '@/lib/types';
 
 import { CitationChip } from '../CitationChip';
+import { EvidenceBadge } from '../EvidenceBadge';
 import { GroundingDot } from '../GroundingDot';
 
 const TONE_CLASS: Record<string, string> = {
@@ -28,6 +30,7 @@ export function MetricGrid({
   className,
   quality,
   blockId,
+  sectionId,
 }: {
   items: Metric[];
   columns?: number;
@@ -37,10 +40,13 @@ export function MetricGrid({
   quality?: GroundingQuality | null;
   /** ★v6：块的派生 id（`lib/blocks.ts`），用于把样本索引到这个块上。 */
   blockId?: string | null;
+  /** 所在章节 id：深度章里由系统写入的指标卡（契约白名单标签）带「系统计算」角标。 */
+  sectionId?: string | null;
 }) {
   if (items.length === 0) return null;
   const missing = ungroundedValues(quality, blockId);
-  return (
+  const evidence = isEvidenceMetrics(items, sectionId);
+  const grid = (
     <div
       className={cn('grid gap-px overflow-hidden rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--border-subtle)]', className)}
       style={{ gridTemplateColumns: `repeat(${Math.min(columns, Math.max(2, items.length))}, minmax(0, 1fr))` }}
@@ -84,6 +90,15 @@ export function MetricGrid({
           </div>
         );
       })}
+    </div>
+  );
+  if (!evidence) return grid;
+  return (
+    <div className="space-y-1" data-testid="evidence-metrics">
+      {grid}
+      <div className="flex justify-end">
+        <EvidenceBadge />
+      </div>
     </div>
   );
 }

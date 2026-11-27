@@ -41,9 +41,15 @@ def test_enums_match_the_pydantic_literals() -> None:
     assert set(C.EFFORT_WEIGHTS) == set(C.EFFORTS)
 
 
-def test_five_sections_and_four_files() -> None:
-    assert C.SECTIONS == ("thesis", "fundamentals", "valuation", "risks", "catalysts")
-    assert C.FILES == ("snapshot.json", "bars.csv", "fundamentals.md", "sources.md")
+def test_eight_sections_three_of_them_optional_and_six_files() -> None:
+    """research-report-depth §9.5：核心五章必须被覆盖，news / technicals / outlook 为可选章节。"""
+    assert C.SECTIONS == (
+        "thesis", "news", "fundamentals", "technicals", "valuation", "outlook", "risks", "catalysts",
+    )
+    assert C.REQUIRED_SECTIONS == ("thesis", "fundamentals", "valuation", "risks", "catalysts")
+    assert C.OPTIONAL_SECTIONS == ("news", "technicals", "outlook")
+    assert C.SECTION_LABELS["valuation"] == "估值与相对位置"
+    assert C.FILES == ("snapshot.json", "bars.csv", "fundamentals.md", "sources.md", "news.md", "quant.md")
     assert set(C.SECTION_LABELS) == set(C.SECTIONS)
 
 

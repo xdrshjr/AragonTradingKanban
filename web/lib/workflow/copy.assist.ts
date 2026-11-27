@@ -30,7 +30,7 @@ export const assistCopy = {
   chipPrompts: {
     layout: '请整理一下画布布局',
     criteria: '请为所有缺少完成标准的步骤补全完成标准',
-    coverage: '请检查五个章节是否都被步骤覆盖，缺的请补上',
+    coverage: '请检查必需章节是否都被步骤覆盖（资讯、技术面与回测、综合研判为可选），缺的请补上',
     restructure: '请按卖方研报的常规流程帮我重排这条研究流程',
   },
   quickActions: {
@@ -44,7 +44,7 @@ export const assistCopy = {
   quickPrompts: {
     review: '请评审这个流程，指出问题并给出可采纳的建议。',
     optimize: '请结合 evidence.json 指出被频繁跳过 / 常失败的步骤，并给出可采纳的修改。',
-    coverage: '请检查五个章节是否都被步骤覆盖，缺的请补上',
+    coverage: '请检查必需章节是否都被步骤覆盖（资讯、技术面与回测、综合研判为可选），缺的请补上',
     simplify: '请精简这条流程：合并重复或很少被用到的步骤',
   },
   finding: {

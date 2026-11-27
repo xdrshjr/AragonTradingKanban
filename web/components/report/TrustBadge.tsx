@@ -6,12 +6,14 @@ import { useCallback, useId, useMemo, useRef, useState } from 'react';
 import { ReportPopover } from './ReportPopover';
 import { cn } from '@/lib/cn';
 import { copy, fill } from '@/lib/copy';
+import { copyEvidence } from '@/lib/copy.evidence';
 import { jumpHref, missingCounts, sampleCoverage, trustState, trustText, type TrustState } from '@/lib/grounding';
 import type {
   GroundingQuality,
   GroundingSample,
   QualityClamp,
   QualitySalvage,
+  ReportQualityQuant,
 } from '@/lib/types';
 
 /**
@@ -44,6 +46,11 @@ export interface TrustBadgeProps {
    */
   clamp?: QualityClamp | null;
   salvage?: QualitySalvage | null;
+  /**
+   * 研报深度化：`quality.quant.interpretation`。回退为系统汇总的解读块数要和"未接地 N 条"
+   * 出现在同一个抽屉里（读者有权知道哪几处不是模型原文）。老报告无此键 ⇒ 不渲染这一行。
+   */
+  quant?: ReportQualityQuant | null;
   /** 深链目标 (`?report=`) —— 样本按钮带上它，右键"在新标签打开"才不会丢版本。 */
   reportId: string;
   /** 点样本时回调：由 `ReportPanel` 负责滚动 + 高亮（组件自己不动 DOM）。 */
@@ -58,7 +65,7 @@ const TONE: Record<Exclude<TrustState['kind'], 'absent'>, string> = {
   missing: 'border-[var(--warn)]/40 text-[var(--warn)] bg-[var(--warn-weak)]',
 };
 
-export function TrustBadge({ quality, reportId, onJump, clamp, salvage }: TrustBadgeProps) {
+export function TrustBadge({ quality, reportId, onJump, clamp, salvage, quant }: TrustBadgeProps) {
   const [open, setOpen] = useState(false);
   const panelId = useId();
   const trigger = useRef<HTMLButtonElement>(null);
@@ -116,6 +123,9 @@ export function TrustBadge({ quality, reportId, onJump, clamp, salvage }: TrustB
   if (salvage?.how) {
     notes.push(fill(copy.trust.rescued, { how: salvage.how === 'json_repaired' ? '正文（补齐括号）' : '正文' }));
   }
+
+  const fallbackBlocks = Object.values(quant?.interpretation ?? {}).filter((origin) => origin === 'fallback').length;
+  if (fallbackBlocks > 0) notes.push(copyEvidence.quality.fallbackBlocks(fallbackBlocks));
 
   const expandable = samples.length > 0 || notes.length > 0;
 

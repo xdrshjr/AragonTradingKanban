@@ -1,0 +1,2784 @@
+{
+ "full": {
+  "instrument": {
+   "symbol": "600519.SH",
+   "name": "贵州茅台",
+   "market": "CN",
+   "currency": "CNY",
+   "sector": "食品饮料",
+   "tz": "Asia/Shanghai"
+  },
+  "asOf": "2026-11-24T08:00:00Z",
+  "quote": {
+   "last": 1725.4,
+   "changePct": 1.24,
+   "prevClose": 1704.3,
+   "volume": 3120000
+  },
+  "performance": {
+   "ret1w": 2.1,
+   "ret1m": -3.4,
+   "ret3m": 6.8,
+   "ret1y": 12.3,
+   "maxDrawdown1y": -18.2,
+   "volAnnualized": 24.6
+  },
+  "valuation": {
+   "peTtm": null,
+   "pePercentile3y": null,
+   "pb": null,
+   "marketCap": null,
+   "proxy": true
+  },
+  "financials": [
+   {
+    "period": "2026Q3",
+    "revenue": 123456000000.0,
+    "revenueYoY": 15.2,
+    "netProfit": 60800000000.0,
+    "netProfitYoY": 16.1,
+    "ocf": 58200000000.0,
+    "grossMargin": 91.3,
+    "netMargin": 49.2
+   }
+  ],
+  "technicals": {
+   "ma5": 1710.2,
+   "ma20": 1690.7,
+   "ma60": 1640.4,
+   "rsi14": 58.3,
+   "macd": 12.4
+  },
+  "peers": [],
+  "sources": [
+   {
+    "id": "S1",
+    "title": "贵州茅台 行情与估值快照",
+    "publisher": "akshare",
+    "publishedAt": "2026-11-24"
+   },
+   {
+    "id": "S2",
+    "title": "贵州茅台 日线数据（近 3 年）",
+    "publisher": "akshare",
+    "publishedAt": "2026-11-24"
+   },
+   {
+    "id": "S3",
+    "title": "贵州茅台 财务摘要（近 1 期）",
+    "publisher": "akshare 财报",
+    "publishedAt": "2026-11-24"
+   },
+   {
+    "id": "S4",
+    "title": "本地量化计算：技术指标 / 回测 / 概率预测（方法 quant/v1，基于 S2 日线）",
+    "publisher": "Aragon 本地计算",
+    "publishedAt": "2026-11-24"
+   },
+   {
+    "id": "S5",
+    "title": "公司发布三季报：净利润同比增长 15.0%",
+    "publisher": "上交所",
+    "publishedAt": "2026-11-20",
+    "url": "https://example.com/n/s5"
+   },
+   {
+    "id": "S6",
+    "title": "机构上调目标价并维持买入评级",
+    "publisher": "证券时报",
+    "publishedAt": "2026-11-18",
+    "url": "https://example.com/n/s6"
+   },
+   {
+    "id": "S7",
+    "title": "控股股东拟增持公司股份",
+    "publisher": "证券时报",
+    "publishedAt": "2026-11-12",
+    "url": "https://example.com/n/s7"
+   }
+  ],
+  "dataQuality": {
+   "source": "akshare",
+   "barsCount": 742,
+   "lastBarTs": 1795334400,
+   "stale": false,
+   "warnings": []
+  },
+  "news": {
+   "version": "news/v1",
+   "status": "ok",
+   "reason": null,
+   "source": "akshare",
+   "demo": false,
+   "fusion": true,
+   "stats": {
+    "fetched": 36,
+    "kept": 24,
+    "dropped": 3,
+    "flagged": 1,
+    "si": 0.18,
+    "nEff": 9.4,
+    "n7": 8,
+    "baselineRatio": 1.6,
+    "announcementShare": 21.0,
+    "eventTypes": 3
+   },
+   "events": [
+    {
+     "id": "earnings",
+     "label": "业绩",
+     "count": 5,
+     "avgSentiment": 0.31
+    },
+    {
+     "id": "holdings",
+     "label": "增减持",
+     "count": 4,
+     "avgSentiment": 0.22
+    },
+    {
+     "id": "rating",
+     "label": "机构评级",
+     "count": 3,
+     "avgSentiment": 0.1
+    }
+   ],
+   "items": [
+    {
+     "id": "S5",
+     "date": "2026-11-20",
+     "title": "公司发布三季报：净利润同比增长 15.0%",
+     "summary": "",
+     "publisher": "上交所",
+     "kind": "announcement",
+     "event": "业绩",
+     "eventId": "earnings",
+     "sentiment": 0.6,
+     "url": "https://example.com/n/s5"
+    },
+    {
+     "id": "S6",
+     "date": "2026-11-18",
+     "title": "机构上调目标价并维持买入评级",
+     "summary": "",
+     "publisher": "证券时报",
+     "kind": "research",
+     "event": "机构评级",
+     "eventId": "rating",
+     "sentiment": 0.4,
+     "url": "https://example.com/n/s6"
+    },
+    {
+     "id": "S7",
+     "date": "2026-11-12",
+     "title": "控股股东拟增持公司股份",
+     "summary": "",
+     "publisher": "证券时报",
+     "kind": "news",
+     "event": "增减持",
+     "eventId": "holdings",
+     "sentiment": 0.5,
+     "url": "https://example.com/n/s7"
+    }
+   ],
+   "plot": {
+    "daily": [
+     {
+      "date": "2026-11-18",
+      "si": 0.4
+     },
+     {
+      "date": "2026-11-19",
+      "si": null
+     },
+     {
+      "date": "2026-11-20",
+      "si": 0.6
+     }
+    ]
+   }
+  },
+  "quant": {
+   "version": "quant/v1",
+   "status": "ok",
+   "inputs": {
+    "bars": 742,
+    "lastBar": "2026-11-24",
+    "adjust": "qfq",
+    "source": "akshare"
+   },
+   "facts": {
+    "tech": {
+     "score": 0.79,
+     "label": "偏多",
+     "dims": [
+      {
+       "id": "trend",
+       "label": "趋势",
+       "weight": 0.35,
+       "score": 1.0,
+       "direction": "偏多",
+       "reading": "收盘较 MA60 高 5.2%，MA20>MA60>MA120，ADX14=27.4"
+      },
+      {
+       "id": "momentum",
+       "label": "动量",
+       "weight": 0.25,
+       "score": 0.67,
+       "direction": "偏多",
+       "reading": "RSI14=58.3，MACD 柱为正且上升，ROC20=+4.1%"
+      },
+      {
+       "id": "volume",
+       "label": "量能",
+       "weight": 0.25,
+       "score": 0.5,
+       "direction": "偏多",
+       "reading": "CMF20=0.06，OBV20 比率=0.08"
+      },
+      {
+       "id": "position",
+       "label": "位置",
+       "weight": 0.15,
+       "score": 1.0,
+       "direction": "偏多",
+       "reading": "收盘突破前 20 日高点 1,702.50"
+      }
+     ],
+     "volatility": {
+      "atrPct": 1.9,
+      "atrPctile": 62,
+      "bandwidthPctile": 71,
+      "vol20": 24.6,
+      "squeeze": false,
+      "reading": "ATR 占比 1.9%（250 日 62 分位），布林带宽 71 分位，20 日年化波动 24.6%"
+     },
+     "adx": 27.4,
+     "rsi14": 58.3,
+     "momentumFlag": null
+    },
+    "levels": [
+     {
+      "kind": "resistance",
+      "price": 1850.0,
+      "basis": "high52w",
+      "touches": null,
+      "distPct": 7.2
+     },
+     {
+      "kind": "resistance",
+      "price": 1780.0,
+      "basis": "swing",
+      "touches": 4,
+      "distPct": 3.2
+     },
+     {
+      "kind": "support",
+      "price": 1702.5,
+      "basis": "swing",
+      "touches": 3,
+      "distPct": -1.3
+     },
+     {
+      "kind": "support",
+      "price": 1655.0,
+      "basis": "ma60",
+      "touches": null,
+      "distPct": -4.1
+     }
+    ],
+    "signals": [
+     {
+      "date": "2026-11-24",
+      "kind": "new_high",
+      "direction": "bull",
+      "text": "2026-11-24 收盘创 20 日新高"
+     },
+     {
+      "date": "2026-11-20",
+      "kind": "ma_cross",
+      "direction": "bull",
+      "text": "2026-11-20 MA20 上穿 MA60（金叉）"
+     }
+    ],
+    "backtest": {
+     "status": "ok",
+     "minBars": 450,
+     "window": {
+      "start": "2024-02-14",
+      "end": "2026-11-24",
+      "days": 552,
+      "warmup": 190,
+      "isDays": 386,
+      "oosDays": 166
+     },
+     "trials": 18,
+     "strategies": [
+      {
+       "id": "ma_cross",
+       "name": "双均线趋势",
+       "cumRet": 21.6,
+       "cagr": 9.8,
+       "vol": 18.2,
+       "sharpe": 0.71,
+       "sortino": 1.02,
+       "maxDd": -14.2,
+       "calmar": 0.69,
+       "trades": 7,
+       "openTrade": true,
+       "winRate": 57.1,
+       "profitFactor": 1.8,
+       "avgHold": 38.0,
+       "exposure": 61.0,
+       "turnover": 4.1,
+       "isSharpe": 0.88,
+       "oosSharpe": 0.42,
+       "robust": 0.67,
+       "psr": 0.78,
+       "dsr": 0.61,
+       "grade": "C",
+       "oosFailed": false,
+       "state": "long",
+       "since": "2026-11-20",
+       "daysInState": 3
+      },
+      {
+       "id": "macd_trend",
+       "name": "MACD 趋势",
+       "cumRet": 27.3,
+       "cagr": 12.4,
+       "vol": 18.2,
+       "sharpe": 0.88,
+       "sortino": 1.02,
+       "maxDd": -11.3,
+       "calmar": 0.69,
+       "trades": 9,
+       "openTrade": true,
+       "winRate": 57.1,
+       "profitFactor": 1.8,
+       "avgHold": 38.0,
+       "exposure": 61.0,
+       "turnover": 4.1,
+       "isSharpe": 0.88,
+       "oosSharpe": 0.55,
+       "robust": 1.0,
+       "psr": 0.78,
+       "dsr": 0.93,
+       "grade": "A",
+       "oosFailed": false,
+       "state": "long",
+       "since": "2026-11-20",
+       "daysInState": 3
+      },
+      {
+       "id": "rsi_revert",
+       "name": "RSI 均值回归",
+       "cumRet": 6.8,
+       "cagr": 3.1,
+       "vol": 18.2,
+       "sharpe": 0.35,
+       "sortino": 1.02,
+       "maxDd": -9.6,
+       "calmar": 0.69,
+       "trades": 11,
+       "openTrade": false,
+       "winRate": 57.1,
+       "profitFactor": 1.8,
+       "avgHold": 38.0,
+       "exposure": 61.0,
+       "turnover": 4.1,
+       "isSharpe": 0.88,
+       "oosSharpe": -0.1,
+       "robust": 0.33,
+       "psr": 0.78,
+       "dsr": 0.2,
+       "grade": "D",
+       "oosFailed": true,
+       "state": "flat",
+       "since": "2026-11-20",
+       "daysInState": 3
+      },
+      {
+       "id": "boll_revert",
+       "name": "布林均值回归",
+       "cumRet": 11.4,
+       "cagr": 5.2,
+       "vol": 18.2,
+       "sharpe": 0.52,
+       "sortino": 1.02,
+       "maxDd": -10.1,
+       "calmar": 0.69,
+       "trades": 8,
+       "openTrade": false,
+       "winRate": 57.1,
+       "profitFactor": 1.8,
+       "avgHold": 38.0,
+       "exposure": 61.0,
+       "turnover": 4.1,
+       "isSharpe": 0.88,
+       "oosSharpe": 0.31,
+       "robust": 0.67,
+       "psr": 0.78,
+       "dsr": 0.7,
+       "grade": "B",
+       "oosFailed": false,
+       "state": "flat",
+       "since": "2026-11-20",
+       "daysInState": 3
+      },
+      {
+       "id": "donchian_break",
+       "name": "通道突破",
+       "cumRet": 18.5,
+       "cagr": 8.4,
+       "vol": 18.2,
+       "sharpe": 0.66,
+       "sortino": 1.02,
+       "maxDd": -13.0,
+       "calmar": 0.69,
+       "trades": 6,
+       "openTrade": true,
+       "winRate": 57.1,
+       "profitFactor": 1.8,
+       "avgHold": 38.0,
+       "exposure": 61.0,
+       "turnover": 4.1,
+       "isSharpe": 0.88,
+       "oosSharpe": 0.4,
+       "robust": 0.67,
+       "psr": 0.78,
+       "dsr": 0.55,
+       "grade": "C",
+       "oosFailed": false,
+       "state": "long",
+       "since": "2026-11-20",
+       "daysInState": 3
+      },
+      {
+       "id": "tsmom",
+       "name": "时间序列动量",
+       "cumRet": 16.9,
+       "cagr": 7.7,
+       "vol": 18.2,
+       "sharpe": 0.6,
+       "sortino": 1.02,
+       "maxDd": -15.2,
+       "calmar": 0.69,
+       "trades": 3,
+       "openTrade": true,
+       "winRate": 57.1,
+       "profitFactor": 1.8,
+       "avgHold": 38.0,
+       "exposure": 61.0,
+       "turnover": 4.1,
+       "isSharpe": 0.88,
+       "oosSharpe": 0.2,
+       "robust": 0.67,
+       "psr": 0.78,
+       "dsr": 0.5,
+       "grade": "C",
+       "oosFailed": false,
+       "state": "long",
+       "since": "2026-11-20",
+       "daysInState": 3
+      }
+     ],
+     "benchmark": {
+      "cumRet": 15.0,
+      "cagr": 7.1,
+      "vol": 20.0,
+      "sharpe": 0.46,
+      "maxDd": -27.8
+     },
+     "ensemble": {
+      "cumRet": 17.0,
+      "cagr": 8.4,
+      "vol": 12.0,
+      "sharpe": 0.78,
+      "maxDd": -12.1,
+      "oosSharpe": 0.51,
+      "consensusLong": 4,
+      "consensusTotal": 6
+     },
+     "bestInSample": "macd_trend",
+     "grade": "mixed"
+    },
+    "assumptions": {
+     "market": "CN",
+     "commissionBp": 3,
+     "stampBp": 5,
+     "slippageBp": 5,
+     "limitPct": 9.8,
+     "warmup": 190,
+     "evalMin": 252,
+     "isShare": 70,
+     "oosShare": 30,
+     "trials": 18,
+     "paramGroups": 3,
+     "strategyCount": 6,
+     "gradeDsrA": 0.9,
+     "gradePsrB": 0.9,
+     "gradeTradesA": 8,
+     "gradeTradesB": 5,
+     "gradeRobustA": 0.67,
+     "paths": 3000,
+     "alpha": 0.07,
+     "beta": 0.91,
+     "horizons": [
+      5,
+      21,
+      63,
+      126
+     ],
+     "calibrationOrigins": 48,
+     "costsCheckedOn": "2026-11-25"
+    },
+    "forecast": {
+     "method": "FHS-GARCH(1,1)",
+     "paths": 3000,
+     "seed": 2894113057,
+     "s0": 1725.4,
+     "sigmaAnnual": 24.6,
+     "shortHistory": false,
+     "driftWarning": false,
+     "horizons": [
+      {
+       "h": 5,
+       "label": "1周",
+       "p5": 1611.87,
+       "p10": 1637.06,
+       "p25": 1678.88,
+       "p50": 1725.4,
+       "p75": 1771.92,
+       "p90": 1813.74,
+       "p95": 1838.93,
+       "pUp": 50.1,
+       "eRet": 0.1,
+       "var95": 6.6,
+       "cvar95": 8.2,
+       "touchUp10": 2.5,
+       "touchDn10": 1.4166666666666667
+      },
+      {
+       "h": 21,
+       "label": "1月",
+       "p5": 1512.53,
+       "p10": 1559.76,
+       "p25": 1638.18,
+       "p50": 1725.4,
+       "p75": 1812.62,
+       "p90": 1891.04,
+       "p95": 1938.27,
+       "pUp": 50.1,
+       "eRet": 0.1,
+       "var95": 12.3,
+       "cvar95": 15.4,
+       "touchUp10": 4.1,
+       "touchDn10": 2.75
+      },
+      {
+       "h": 63,
+       "label": "3月",
+       "p5": 1356.42,
+       "p10": 1438.29,
+       "p25": 1574.22,
+       "p50": 1725.4,
+       "p75": 1876.58,
+       "p90": 2012.51,
+       "p95": 2094.38,
+       "pUp": 50.1,
+       "eRet": 0.1,
+       "var95": 21.4,
+       "cvar95": 26.8,
+       "touchUp10": 8.3,
+       "touchDn10": 6.25
+      },
+      {
+       "h": 126,
+       "label": "6月",
+       "p5": 1200.32,
+       "p10": 1316.83,
+       "p25": 1510.26,
+       "p50": 1725.4,
+       "p75": 1940.54,
+       "p90": 2133.97,
+       "p95": 2250.48,
+       "pUp": 50.1,
+       "eRet": 0.1,
+       "var95": 30.4,
+       "cvar95": 38.1,
+       "touchUp10": 14.6,
+       "touchDn10": 11.5
+      }
+     ]
+    },
+    "ladder": [
+     {
+      "d": 30,
+      "price": 2243.02,
+      "pEnd": 1.0,
+      "pTouch": 24.0
+     },
+     {
+      "d": 20,
+      "price": 2070.48,
+      "pEnd": 10.0,
+      "pTouch": 46.0
+     },
+     {
+      "d": 15,
+      "price": 1984.21,
+      "pEnd": 20.0,
+      "pTouch": 57.0
+     },
+     {
+      "d": 10,
+      "price": 1897.94,
+      "pEnd": 30.0,
+      "pTouch": 68.0
+     },
+     {
+      "d": 5,
+      "price": 1811.67,
+      "pEnd": 40.0,
+      "pTouch": 79.0
+     },
+     {
+      "d": -5,
+      "price": 1639.13,
+      "pEnd": 39.5,
+      "pTouch": 79.0
+     },
+     {
+      "d": -10,
+      "price": 1552.86,
+      "pEnd": 29.0,
+      "pTouch": 68.0
+     },
+     {
+      "d": -15,
+      "price": 1466.59,
+      "pEnd": 18.5,
+      "pTouch": 57.0
+     },
+     {
+      "d": -20,
+      "price": 1380.32,
+      "pEnd": 8.0,
+      "pTouch": 46.0
+     },
+     {
+      "d": -30,
+      "price": 1207.78,
+      "pEnd": 1.0,
+      "pTouch": 24.0
+     }
+    ],
+    "calibration": {
+     "status": "ok",
+     "h": 21,
+     "origins": 48,
+     "cover80": 77.0,
+     "cover50": 52.0,
+     "verdict": "well",
+     "text": "校准良好"
+    },
+    "fusion": {
+     "dims": [
+      {
+       "id": "fundamentals",
+       "label": "基本面",
+       "weight": 0.3,
+       "score": 1.2,
+       "available": true,
+       "basis": "营收与净利同比均值 15.7%，经营现金流与利润匹配"
+      },
+      {
+       "id": "valuation",
+       "label": "估值",
+       "weight": 0.15,
+       "score": null,
+       "available": false,
+       "basis": "数据不足：快照缺少市盈率分位"
+      },
+      {
+       "id": "technicals",
+       "label": "技术面",
+       "weight": 0.25,
+       "score": 0.79,
+       "available": true,
+       "basis": "技术评分卡综合 0.79"
+      },
+      {
+       "id": "strategy",
+       "label": "策略共识",
+       "weight": 0.1,
+       "score": 0.67,
+       "available": true,
+       "basis": "6 条策略中 4 条当前为多"
+      },
+      {
+       "id": "news",
+       "label": "资讯情绪",
+       "weight": 0.2,
+       "score": 0.3,
+       "available": true,
+       "basis": "情绪指数 0.18"
+      }
+     ],
+     "score": 0.81,
+     "coverage": 85.0,
+     "dispersion": 0.34,
+     "lean": "buy",
+     "suggestedConviction": 2
+    },
+    "scenario": {
+     "horizon": 126,
+     "bear": {
+      "price": 1316.83,
+      "probability": 0.21,
+      "probabilityPct": 21.0,
+      "quantile": "P10"
+     },
+     "base": {
+      "price": 1725.4,
+      "probability": 0.5,
+      "probabilityPct": 50.0,
+      "quantile": "P50"
+     },
+     "bull": {
+      "price": 2133.97,
+      "probability": 0.29,
+      "probabilityPct": 29.0,
+      "quantile": "P90"
+     },
+     "weightedPrice": 1758.09,
+     "weightedPct": 1.0
+    },
+    "ledger": {
+     "rows": [
+      {
+       "originDate": "2026-11-24",
+       "originPrice": 1725.4,
+       "h": 5,
+       "q": {
+        "p5": 1611.87,
+        "p25": 1678.88,
+        "p50": 1725.4,
+        "p75": 1771.92,
+        "p95": 1838.93
+       }
+      },
+      {
+       "originDate": "2026-11-24",
+       "originPrice": 1725.4,
+       "h": 21,
+       "q": {
+        "p5": 1512.53,
+        "p25": 1638.18,
+        "p50": 1725.4,
+        "p75": 1812.62,
+        "p95": 1938.27
+       }
+      },
+      {
+       "originDate": "2026-11-24",
+       "originPrice": 1725.4,
+       "h": 63,
+       "q": {
+        "p5": 1356.42,
+        "p25": 1574.22,
+        "p50": 1725.4,
+        "p75": 1876.58,
+        "p95": 2094.38
+       }
+      },
+      {
+       "originDate": "2026-11-24",
+       "originPrice": 1725.4,
+       "h": 126,
+       "q": {
+        "p5": 1200.32,
+        "p25": 1510.26,
+        "p50": 1725.4,
+        "p75": 1940.54,
+        "p95": 2250.48
+       }
+      }
+     ],
+     "review": [
+      {
+       "version": 3,
+       "originDate": "2026-10-20",
+       "h": 21,
+       "p50": 1690.0,
+       "p5": 1560.0,
+       "p95": 1830.0,
+       "actual": 1712.0,
+       "bucket": "P25-P75",
+       "hit50": true,
+       "hit90": true,
+       "dueDate": "2026-11-19"
+      }
+     ],
+     "summary": null
+    }
+   },
+   "plot": {
+    "equity": {
+     "labels": [
+      "2024-02-14",
+      "2025-06-30",
+      "2026-11-24"
+     ],
+     "series": [
+      {
+       "name": "买入持有",
+       "data": [
+        1.0,
+        1.05,
+        1.15
+       ]
+      },
+      {
+       "name": "等权组合",
+       "data": [
+        1.0,
+        1.08,
+        1.17
+       ]
+      },
+      {
+       "name": "样本内最优（事后挑选，仅作参照）",
+       "data": [
+        1.0,
+        1.1,
+        1.3
+       ]
+      }
+     ]
+    },
+    "drawdown": {
+     "labels": [
+      "2024-02-14",
+      "2025-06-30",
+      "2026-11-24"
+     ],
+     "series": [
+      {
+       "name": "买入持有",
+       "data": [
+        0.0,
+        -5.0,
+        -2.0
+       ]
+      },
+      {
+       "name": "等权组合",
+       "data": [
+        0.0,
+        -2.0,
+        -1.0
+       ]
+      }
+     ]
+    },
+    "fan": {
+     "history": {
+      "labels": [
+       "11-20",
+       "11-21",
+       "11-24"
+      ],
+      "close": [
+       1700.0,
+       1710.0,
+       1725.4
+      ]
+     },
+     "future": {
+      "steps": [
+       0,
+       5,
+       21,
+       63,
+       126
+      ],
+      "labels": [
+       "T+0",
+       "T+5",
+       "T+21",
+       "T+63",
+       "T+126"
+      ],
+      "p5": [
+       1725.4,
+       1611.87,
+       1512.53,
+       1356.42,
+       1200.32
+      ],
+      "p25": [
+       1725.4,
+       1678.88,
+       1638.18,
+       1574.22,
+       1510.26
+      ],
+      "p50": [
+       1725.4,
+       1725.4,
+       1725.4,
+       1725.4,
+       1725.4
+      ],
+      "p75": [
+       1725.4,
+       1771.92,
+       1812.62,
+       1876.58,
+       1940.54
+      ],
+      "p95": [
+       1725.4,
+       1838.93,
+       1938.27,
+       2094.38,
+       2250.48
+      ]
+     }
+    }
+   }
+  }
+ },
+ "no_news": {
+  "instrument": {
+   "symbol": "600519.SH",
+   "name": "贵州茅台",
+   "market": "CN",
+   "currency": "CNY",
+   "sector": "食品饮料",
+   "tz": "Asia/Shanghai"
+  },
+  "asOf": "2026-11-24T08:00:00Z",
+  "quote": {
+   "last": 1725.4,
+   "changePct": 1.24,
+   "prevClose": 1704.3,
+   "volume": 3120000
+  },
+  "performance": {
+   "ret1w": 2.1,
+   "ret1m": -3.4,
+   "ret3m": 6.8,
+   "ret1y": 12.3,
+   "maxDrawdown1y": -18.2,
+   "volAnnualized": 24.6
+  },
+  "valuation": {
+   "peTtm": null,
+   "pePercentile3y": null,
+   "pb": null,
+   "marketCap": null,
+   "proxy": true
+  },
+  "financials": [
+   {
+    "period": "2026Q3",
+    "revenue": 123456000000.0,
+    "revenueYoY": 15.2,
+    "netProfit": 60800000000.0,
+    "netProfitYoY": 16.1,
+    "ocf": 58200000000.0,
+    "grossMargin": 91.3,
+    "netMargin": 49.2
+   }
+  ],
+  "technicals": {
+   "ma5": 1710.2,
+   "ma20": 1690.7,
+   "ma60": 1640.4,
+   "rsi14": 58.3,
+   "macd": 12.4
+  },
+  "peers": [],
+  "sources": [
+   {
+    "id": "S1",
+    "title": "贵州茅台 行情与估值快照",
+    "publisher": "akshare",
+    "publishedAt": "2026-11-24"
+   },
+   {
+    "id": "S2",
+    "title": "贵州茅台 日线数据（近 3 年）",
+    "publisher": "akshare",
+    "publishedAt": "2026-11-24"
+   },
+   {
+    "id": "S3",
+    "title": "贵州茅台 财务摘要（近 1 期）",
+    "publisher": "akshare 财报",
+    "publishedAt": "2026-11-24"
+   },
+   {
+    "id": "S4",
+    "title": "本地量化计算：技术指标 / 回测 / 概率预测（方法 quant/v1，基于 S2 日线）",
+    "publisher": "Aragon 本地计算",
+    "publishedAt": "2026-11-24"
+   }
+  ],
+  "dataQuality": {
+   "source": "akshare",
+   "barsCount": 742,
+   "lastBarTs": 1795334400,
+   "stale": false,
+   "warnings": []
+  },
+  "news": {
+   "version": "news/v1",
+   "status": "unavailable",
+   "reason": "no_data",
+   "source": null,
+   "demo": false,
+   "fusion": false,
+   "stats": {
+    "fetched": 0,
+    "kept": 0,
+    "dropped": 0,
+    "flagged": 0,
+    "si": 0.0,
+    "nEff": 0.0,
+    "n7": 0,
+    "baselineRatio": null,
+    "announcementShare": null,
+    "eventTypes": 0
+   },
+   "events": [],
+   "items": [],
+   "plot": {
+    "daily": []
+   }
+  },
+  "quant": {
+   "version": "quant/v1",
+   "status": "partial",
+   "inputs": {
+    "bars": 742,
+    "lastBar": "2026-11-24",
+    "adjust": "qfq",
+    "source": "akshare"
+   },
+   "facts": {
+    "tech": {
+     "score": 0.79,
+     "label": "偏多",
+     "dims": [
+      {
+       "id": "trend",
+       "label": "趋势",
+       "weight": 0.35,
+       "score": 1.0,
+       "direction": "偏多",
+       "reading": "收盘较 MA60 高 5.2%，MA20>MA60>MA120，ADX14=27.4"
+      },
+      {
+       "id": "momentum",
+       "label": "动量",
+       "weight": 0.25,
+       "score": 0.67,
+       "direction": "偏多",
+       "reading": "RSI14=58.3，MACD 柱为正且上升，ROC20=+4.1%"
+      },
+      {
+       "id": "volume",
+       "label": "量能",
+       "weight": 0.25,
+       "score": 0.5,
+       "direction": "偏多",
+       "reading": "CMF20=0.06，OBV20 比率=0.08"
+      },
+      {
+       "id": "position",
+       "label": "位置",
+       "weight": 0.15,
+       "score": 1.0,
+       "direction": "偏多",
+       "reading": "收盘突破前 20 日高点 1,702.50"
+      }
+     ],
+     "volatility": {
+      "atrPct": 1.9,
+      "atrPctile": 62,
+      "bandwidthPctile": 71,
+      "vol20": 24.6,
+      "squeeze": false,
+      "reading": "ATR 占比 1.9%（250 日 62 分位），布林带宽 71 分位，20 日年化波动 24.6%"
+     },
+     "adx": 27.4,
+     "rsi14": 58.3,
+     "momentumFlag": null
+    },
+    "levels": [
+     {
+      "kind": "resistance",
+      "price": 1850.0,
+      "basis": "high52w",
+      "touches": null,
+      "distPct": 7.2
+     },
+     {
+      "kind": "resistance",
+      "price": 1780.0,
+      "basis": "swing",
+      "touches": 4,
+      "distPct": 3.2
+     },
+     {
+      "kind": "support",
+      "price": 1702.5,
+      "basis": "swing",
+      "touches": 3,
+      "distPct": -1.3
+     },
+     {
+      "kind": "support",
+      "price": 1655.0,
+      "basis": "ma60",
+      "touches": null,
+      "distPct": -4.1
+     }
+    ],
+    "signals": [
+     {
+      "date": "2026-11-24",
+      "kind": "new_high",
+      "direction": "bull",
+      "text": "2026-11-24 收盘创 20 日新高"
+     },
+     {
+      "date": "2026-11-20",
+      "kind": "ma_cross",
+      "direction": "bull",
+      "text": "2026-11-20 MA20 上穿 MA60（金叉）"
+     }
+    ],
+    "backtest": {
+     "status": "ok",
+     "minBars": 450,
+     "window": {
+      "start": "2024-02-14",
+      "end": "2026-11-24",
+      "days": 552,
+      "warmup": 190,
+      "isDays": 386,
+      "oosDays": 166
+     },
+     "trials": 18,
+     "strategies": [
+      {
+       "id": "ma_cross",
+       "name": "双均线趋势",
+       "cumRet": 21.6,
+       "cagr": 9.8,
+       "vol": 18.2,
+       "sharpe": 0.71,
+       "sortino": 1.02,
+       "maxDd": -14.2,
+       "calmar": 0.69,
+       "trades": 7,
+       "openTrade": true,
+       "winRate": 57.1,
+       "profitFactor": 1.8,
+       "avgHold": 38.0,
+       "exposure": 61.0,
+       "turnover": 4.1,
+       "isSharpe": 0.88,
+       "oosSharpe": 0.42,
+       "robust": 0.67,
+       "psr": 0.78,
+       "dsr": 0.61,
+       "grade": "C",
+       "oosFailed": false,
+       "state": "long",
+       "since": "2026-11-20",
+       "daysInState": 3
+      },
+      {
+       "id": "macd_trend",
+       "name": "MACD 趋势",
+       "cumRet": 27.3,
+       "cagr": 12.4,
+       "vol": 18.2,
+       "sharpe": 0.88,
+       "sortino": 1.02,
+       "maxDd": -11.3,
+       "calmar": 0.69,
+       "trades": 9,
+       "openTrade": true,
+       "winRate": 57.1,
+       "profitFactor": 1.8,
+       "avgHold": 38.0,
+       "exposure": 61.0,
+       "turnover": 4.1,
+       "isSharpe": 0.88,
+       "oosSharpe": 0.55,
+       "robust": 1.0,
+       "psr": 0.78,
+       "dsr": 0.93,
+       "grade": "A",
+       "oosFailed": false,
+       "state": "long",
+       "since": "2026-11-20",
+       "daysInState": 3
+      },
+      {
+       "id": "rsi_revert",
+       "name": "RSI 均值回归",
+       "cumRet": 6.8,
+       "cagr": 3.1,
+       "vol": 18.2,
+       "sharpe": 0.35,
+       "sortino": 1.02,
+       "maxDd": -9.6,
+       "calmar": 0.69,
+       "trades": 11,
+       "openTrade": false,
+       "winRate": 57.1,
+       "profitFactor": 1.8,
+       "avgHold": 38.0,
+       "exposure": 61.0,
+       "turnover": 4.1,
+       "isSharpe": 0.88,
+       "oosSharpe": -0.1,
+       "robust": 0.33,
+       "psr": 0.78,
+       "dsr": 0.2,
+       "grade": "D",
+       "oosFailed": true,
+       "state": "flat",
+       "since": "2026-11-20",
+       "daysInState": 3
+      },
+      {
+       "id": "boll_revert",
+       "name": "布林均值回归",
+       "cumRet": 11.4,
+       "cagr": 5.2,
+       "vol": 18.2,
+       "sharpe": 0.52,
+       "sortino": 1.02,
+       "maxDd": -10.1,
+       "calmar": 0.69,
+       "trades": 8,
+       "openTrade": false,
+       "winRate": 57.1,
+       "profitFactor": 1.8,
+       "avgHold": 38.0,
+       "exposure": 61.0,
+       "turnover": 4.1,
+       "isSharpe": 0.88,
+       "oosSharpe": 0.31,
+       "robust": 0.67,
+       "psr": 0.78,
+       "dsr": 0.7,
+       "grade": "B",
+       "oosFailed": false,
+       "state": "flat",
+       "since": "2026-11-20",
+       "daysInState": 3
+      },
+      {
+       "id": "donchian_break",
+       "name": "通道突破",
+       "cumRet": 18.5,
+       "cagr": 8.4,
+       "vol": 18.2,
+       "sharpe": 0.66,
+       "sortino": 1.02,
+       "maxDd": -13.0,
+       "calmar": 0.69,
+       "trades": 6,
+       "openTrade": true,
+       "winRate": 57.1,
+       "profitFactor": 1.8,
+       "avgHold": 38.0,
+       "exposure": 61.0,
+       "turnover": 4.1,
+       "isSharpe": 0.88,
+       "oosSharpe": 0.4,
+       "robust": 0.67,
+       "psr": 0.78,
+       "dsr": 0.55,
+       "grade": "C",
+       "oosFailed": false,
+       "state": "long",
+       "since": "2026-11-20",
+       "daysInState": 3
+      },
+      {
+       "id": "tsmom",
+       "name": "时间序列动量",
+       "cumRet": 16.9,
+       "cagr": 7.7,
+       "vol": 18.2,
+       "sharpe": 0.6,
+       "sortino": 1.02,
+       "maxDd": -15.2,
+       "calmar": 0.69,
+       "trades": 3,
+       "openTrade": true,
+       "winRate": 57.1,
+       "profitFactor": 1.8,
+       "avgHold": 38.0,
+       "exposure": 61.0,
+       "turnover": 4.1,
+       "isSharpe": 0.88,
+       "oosSharpe": 0.2,
+       "robust": 0.67,
+       "psr": 0.78,
+       "dsr": 0.5,
+       "grade": "C",
+       "oosFailed": false,
+       "state": "long",
+       "since": "2026-11-20",
+       "daysInState": 3
+      }
+     ],
+     "benchmark": {
+      "cumRet": 15.0,
+      "cagr": 7.1,
+      "vol": 20.0,
+      "sharpe": 0.46,
+      "maxDd": -27.8
+     },
+     "ensemble": {
+      "cumRet": 17.0,
+      "cagr": 8.4,
+      "vol": 12.0,
+      "sharpe": 0.78,
+      "maxDd": -12.1,
+      "oosSharpe": 0.51,
+      "consensusLong": 4,
+      "consensusTotal": 6
+     },
+     "bestInSample": "macd_trend",
+     "grade": "mixed"
+    },
+    "assumptions": {
+     "market": "CN",
+     "commissionBp": 3,
+     "stampBp": 5,
+     "slippageBp": 5,
+     "limitPct": 9.8,
+     "warmup": 190,
+     "evalMin": 252,
+     "isShare": 70,
+     "oosShare": 30,
+     "trials": 18,
+     "paramGroups": 3,
+     "strategyCount": 6,
+     "gradeDsrA": 0.9,
+     "gradePsrB": 0.9,
+     "gradeTradesA": 8,
+     "gradeTradesB": 5,
+     "gradeRobustA": 0.67,
+     "paths": 3000,
+     "alpha": 0.07,
+     "beta": 0.91,
+     "horizons": [
+      5,
+      21,
+      63,
+      126
+     ],
+     "calibrationOrigins": 48,
+     "costsCheckedOn": "2026-11-25"
+    },
+    "forecast": {
+     "method": "FHS-GARCH(1,1)",
+     "paths": 3000,
+     "seed": 2894113057,
+     "s0": 1725.4,
+     "sigmaAnnual": 24.6,
+     "shortHistory": false,
+     "driftWarning": false,
+     "horizons": [
+      {
+       "h": 5,
+       "label": "1周",
+       "p5": 1611.87,
+       "p10": 1637.06,
+       "p25": 1678.88,
+       "p50": 1725.4,
+       "p75": 1771.92,
+       "p90": 1813.74,
+       "p95": 1838.93,
+       "pUp": 50.1,
+       "eRet": 0.1,
+       "var95": 6.6,
+       "cvar95": 8.2,
+       "touchUp10": 2.5,
+       "touchDn10": 1.4166666666666667
+      },
+      {
+       "h": 21,
+       "label": "1月",
+       "p5": 1512.53,
+       "p10": 1559.76,
+       "p25": 1638.18,
+       "p50": 1725.4,
+       "p75": 1812.62,
+       "p90": 1891.04,
+       "p95": 1938.27,
+       "pUp": 50.1,
+       "eRet": 0.1,
+       "var95": 12.3,
+       "cvar95": 15.4,
+       "touchUp10": 4.1,
+       "touchDn10": 2.75
+      },
+      {
+       "h": 63,
+       "label": "3月",
+       "p5": 1356.42,
+       "p10": 1438.29,
+       "p25": 1574.22,
+       "p50": 1725.4,
+       "p75": 1876.58,
+       "p90": 2012.51,
+       "p95": 2094.38,
+       "pUp": 50.1,
+       "eRet": 0.1,
+       "var95": 21.4,
+       "cvar95": 26.8,
+       "touchUp10": 8.3,
+       "touchDn10": 6.25
+      },
+      {
+       "h": 126,
+       "label": "6月",
+       "p5": 1200.32,
+       "p10": 1316.83,
+       "p25": 1510.26,
+       "p50": 1725.4,
+       "p75": 1940.54,
+       "p90": 2133.97,
+       "p95": 2250.48,
+       "pUp": 50.1,
+       "eRet": 0.1,
+       "var95": 30.4,
+       "cvar95": 38.1,
+       "touchUp10": 14.6,
+       "touchDn10": 11.5
+      }
+     ]
+    },
+    "ladder": [
+     {
+      "d": 30,
+      "price": 2243.02,
+      "pEnd": 1.0,
+      "pTouch": 24.0
+     },
+     {
+      "d": 20,
+      "price": 2070.48,
+      "pEnd": 10.0,
+      "pTouch": 46.0
+     },
+     {
+      "d": 15,
+      "price": 1984.21,
+      "pEnd": 20.0,
+      "pTouch": 57.0
+     },
+     {
+      "d": 10,
+      "price": 1897.94,
+      "pEnd": 30.0,
+      "pTouch": 68.0
+     },
+     {
+      "d": 5,
+      "price": 1811.67,
+      "pEnd": 40.0,
+      "pTouch": 79.0
+     },
+     {
+      "d": -5,
+      "price": 1639.13,
+      "pEnd": 39.5,
+      "pTouch": 79.0
+     },
+     {
+      "d": -10,
+      "price": 1552.86,
+      "pEnd": 29.0,
+      "pTouch": 68.0
+     },
+     {
+      "d": -15,
+      "price": 1466.59,
+      "pEnd": 18.5,
+      "pTouch": 57.0
+     },
+     {
+      "d": -20,
+      "price": 1380.32,
+      "pEnd": 8.0,
+      "pTouch": 46.0
+     },
+     {
+      "d": -30,
+      "price": 1207.78,
+      "pEnd": 1.0,
+      "pTouch": 24.0
+     }
+    ],
+    "calibration": {
+     "status": "ok",
+     "h": 21,
+     "origins": 48,
+     "cover80": 77.0,
+     "cover50": 52.0,
+     "verdict": "well",
+     "text": "校准良好"
+    },
+    "fusion": {
+     "dims": [
+      {
+       "id": "fundamentals",
+       "label": "基本面",
+       "weight": 0.3,
+       "score": 1.2,
+       "available": true,
+       "basis": "营收与净利同比均值 15.7%，经营现金流与利润匹配"
+      },
+      {
+       "id": "valuation",
+       "label": "估值",
+       "weight": 0.15,
+       "score": null,
+       "available": false,
+       "basis": "数据不足：快照缺少市盈率分位"
+      },
+      {
+       "id": "technicals",
+       "label": "技术面",
+       "weight": 0.25,
+       "score": 0.79,
+       "available": true,
+       "basis": "技术评分卡综合 0.79"
+      },
+      {
+       "id": "strategy",
+       "label": "策略共识",
+       "weight": 0.1,
+       "score": 0.67,
+       "available": true,
+       "basis": "6 条策略中 4 条当前为多"
+      },
+      {
+       "id": "news",
+       "label": "资讯情绪",
+       "weight": 0.2,
+       "score": null,
+       "available": false,
+       "basis": "数据不足：本次未获得资讯"
+      }
+     ],
+     "score": 0.96,
+     "coverage": 65.0,
+     "dispersion": 0.23,
+     "lean": "buy",
+     "suggestedConviction": 2
+    },
+    "scenario": {
+     "horizon": 126,
+     "bear": {
+      "price": 1316.83,
+      "probability": 0.21,
+      "probabilityPct": 21.0,
+      "quantile": "P10"
+     },
+     "base": {
+      "price": 1725.4,
+      "probability": 0.5,
+      "probabilityPct": 50.0,
+      "quantile": "P50"
+     },
+     "bull": {
+      "price": 2133.97,
+      "probability": 0.29,
+      "probabilityPct": 29.0,
+      "quantile": "P90"
+     },
+     "weightedPrice": 1758.09,
+     "weightedPct": 1.0
+    },
+    "ledger": {
+     "rows": [
+      {
+       "originDate": "2026-11-24",
+       "originPrice": 1725.4,
+       "h": 5,
+       "q": {
+        "p5": 1611.87,
+        "p25": 1678.88,
+        "p50": 1725.4,
+        "p75": 1771.92,
+        "p95": 1838.93
+       }
+      },
+      {
+       "originDate": "2026-11-24",
+       "originPrice": 1725.4,
+       "h": 21,
+       "q": {
+        "p5": 1512.53,
+        "p25": 1638.18,
+        "p50": 1725.4,
+        "p75": 1812.62,
+        "p95": 1938.27
+       }
+      },
+      {
+       "originDate": "2026-11-24",
+       "originPrice": 1725.4,
+       "h": 63,
+       "q": {
+        "p5": 1356.42,
+        "p25": 1574.22,
+        "p50": 1725.4,
+        "p75": 1876.58,
+        "p95": 2094.38
+       }
+      },
+      {
+       "originDate": "2026-11-24",
+       "originPrice": 1725.4,
+       "h": 126,
+       "q": {
+        "p5": 1200.32,
+        "p25": 1510.26,
+        "p50": 1725.4,
+        "p75": 1940.54,
+        "p95": 2250.48
+       }
+      }
+     ],
+     "review": [
+      {
+       "version": 3,
+       "originDate": "2026-10-20",
+       "h": 21,
+       "p50": 1690.0,
+       "p5": 1560.0,
+       "p95": 1830.0,
+       "actual": 1712.0,
+       "bucket": "P25-P75",
+       "hit50": true,
+       "hit90": true,
+       "dueDate": "2026-11-19"
+      }
+     ],
+     "summary": null
+    }
+   },
+   "plot": {
+    "equity": {
+     "labels": [
+      "2024-02-14",
+      "2025-06-30",
+      "2026-11-24"
+     ],
+     "series": [
+      {
+       "name": "买入持有",
+       "data": [
+        1.0,
+        1.05,
+        1.15
+       ]
+      },
+      {
+       "name": "等权组合",
+       "data": [
+        1.0,
+        1.08,
+        1.17
+       ]
+      },
+      {
+       "name": "样本内最优（事后挑选，仅作参照）",
+       "data": [
+        1.0,
+        1.1,
+        1.3
+       ]
+      }
+     ]
+    },
+    "drawdown": {
+     "labels": [
+      "2024-02-14",
+      "2025-06-30",
+      "2026-11-24"
+     ],
+     "series": [
+      {
+       "name": "买入持有",
+       "data": [
+        0.0,
+        -5.0,
+        -2.0
+       ]
+      },
+      {
+       "name": "等权组合",
+       "data": [
+        0.0,
+        -2.0,
+        -1.0
+       ]
+      }
+     ]
+    },
+    "fan": {
+     "history": {
+      "labels": [
+       "11-20",
+       "11-21",
+       "11-24"
+      ],
+      "close": [
+       1700.0,
+       1710.0,
+       1725.4
+      ]
+     },
+     "future": {
+      "steps": [
+       0,
+       5,
+       21,
+       63,
+       126
+      ],
+      "labels": [
+       "T+0",
+       "T+5",
+       "T+21",
+       "T+63",
+       "T+126"
+      ],
+      "p5": [
+       1725.4,
+       1611.87,
+       1512.53,
+       1356.42,
+       1200.32
+      ],
+      "p25": [
+       1725.4,
+       1678.88,
+       1638.18,
+       1574.22,
+       1510.26
+      ],
+      "p50": [
+       1725.4,
+       1725.4,
+       1725.4,
+       1725.4,
+       1725.4
+      ],
+      "p75": [
+       1725.4,
+       1771.92,
+       1812.62,
+       1876.58,
+       1940.54
+      ],
+      "p95": [
+       1725.4,
+       1838.93,
+       1938.27,
+       2094.38,
+       2250.48
+      ]
+     }
+    }
+   }
+  }
+ },
+ "short_history": {
+  "instrument": {
+   "symbol": "600519.SH",
+   "name": "贵州茅台",
+   "market": "CN",
+   "currency": "CNY",
+   "sector": "食品饮料",
+   "tz": "Asia/Shanghai"
+  },
+  "asOf": "2026-11-24T08:00:00Z",
+  "quote": {
+   "last": 1725.4,
+   "changePct": 1.24,
+   "prevClose": 1704.3,
+   "volume": 3120000
+  },
+  "performance": {
+   "ret1w": 2.1,
+   "ret1m": -3.4,
+   "ret3m": 6.8,
+   "ret1y": 12.3,
+   "maxDrawdown1y": -18.2,
+   "volAnnualized": 24.6
+  },
+  "valuation": {
+   "peTtm": null,
+   "pePercentile3y": null,
+   "pb": null,
+   "marketCap": null,
+   "proxy": true
+  },
+  "financials": [
+   {
+    "period": "2026Q3",
+    "revenue": 123456000000.0,
+    "revenueYoY": 15.2,
+    "netProfit": 60800000000.0,
+    "netProfitYoY": 16.1,
+    "ocf": 58200000000.0,
+    "grossMargin": 91.3,
+    "netMargin": 49.2
+   }
+  ],
+  "technicals": {
+   "ma5": 1710.2,
+   "ma20": 1690.7,
+   "ma60": 1640.4,
+   "rsi14": 58.3,
+   "macd": 12.4
+  },
+  "peers": [],
+  "sources": [
+   {
+    "id": "S1",
+    "title": "贵州茅台 行情与估值快照",
+    "publisher": "akshare",
+    "publishedAt": "2026-11-24"
+   },
+   {
+    "id": "S2",
+    "title": "贵州茅台 日线数据（近 3 年）",
+    "publisher": "akshare",
+    "publishedAt": "2026-11-24"
+   },
+   {
+    "id": "S3",
+    "title": "贵州茅台 财务摘要（近 1 期）",
+    "publisher": "akshare 财报",
+    "publishedAt": "2026-11-24"
+   },
+   {
+    "id": "S4",
+    "title": "本地量化计算：技术指标 / 回测 / 概率预测（方法 quant/v1，基于 S2 日线）",
+    "publisher": "Aragon 本地计算",
+    "publishedAt": "2026-11-24"
+   },
+   {
+    "id": "S5",
+    "title": "公司发布三季报：净利润同比增长 15.0%",
+    "publisher": "上交所",
+    "publishedAt": "2026-11-20",
+    "url": "https://example.com/n/s5"
+   },
+   {
+    "id": "S6",
+    "title": "机构上调目标价并维持买入评级",
+    "publisher": "证券时报",
+    "publishedAt": "2026-11-18",
+    "url": "https://example.com/n/s6"
+   },
+   {
+    "id": "S7",
+    "title": "控股股东拟增持公司股份",
+    "publisher": "证券时报",
+    "publishedAt": "2026-11-12",
+    "url": "https://example.com/n/s7"
+   }
+  ],
+  "dataQuality": {
+   "source": "akshare",
+   "barsCount": 742,
+   "lastBarTs": 1795334400,
+   "stale": false,
+   "warnings": []
+  },
+  "news": {
+   "version": "news/v1",
+   "status": "ok",
+   "reason": null,
+   "source": "akshare",
+   "demo": false,
+   "fusion": true,
+   "stats": {
+    "fetched": 36,
+    "kept": 24,
+    "dropped": 3,
+    "flagged": 1,
+    "si": 0.18,
+    "nEff": 9.4,
+    "n7": 8,
+    "baselineRatio": 1.6,
+    "announcementShare": 21.0,
+    "eventTypes": 3
+   },
+   "events": [
+    {
+     "id": "earnings",
+     "label": "业绩",
+     "count": 5,
+     "avgSentiment": 0.31
+    },
+    {
+     "id": "holdings",
+     "label": "增减持",
+     "count": 4,
+     "avgSentiment": 0.22
+    },
+    {
+     "id": "rating",
+     "label": "机构评级",
+     "count": 3,
+     "avgSentiment": 0.1
+    }
+   ],
+   "items": [
+    {
+     "id": "S5",
+     "date": "2026-11-20",
+     "title": "公司发布三季报：净利润同比增长 15.0%",
+     "summary": "",
+     "publisher": "上交所",
+     "kind": "announcement",
+     "event": "业绩",
+     "eventId": "earnings",
+     "sentiment": 0.6,
+     "url": "https://example.com/n/s5"
+    },
+    {
+     "id": "S6",
+     "date": "2026-11-18",
+     "title": "机构上调目标价并维持买入评级",
+     "summary": "",
+     "publisher": "证券时报",
+     "kind": "research",
+     "event": "机构评级",
+     "eventId": "rating",
+     "sentiment": 0.4,
+     "url": "https://example.com/n/s6"
+    },
+    {
+     "id": "S7",
+     "date": "2026-11-12",
+     "title": "控股股东拟增持公司股份",
+     "summary": "",
+     "publisher": "证券时报",
+     "kind": "news",
+     "event": "增减持",
+     "eventId": "holdings",
+     "sentiment": 0.5,
+     "url": "https://example.com/n/s7"
+    }
+   ],
+   "plot": {
+    "daily": [
+     {
+      "date": "2026-11-18",
+      "si": 0.4
+     },
+     {
+      "date": "2026-11-19",
+      "si": null
+     },
+     {
+      "date": "2026-11-20",
+      "si": 0.6
+     }
+    ]
+   }
+  },
+  "quant": {
+   "version": "quant/v1",
+   "status": "partial",
+   "inputs": {
+    "bars": 320,
+    "lastBar": "2026-11-24",
+    "adjust": "qfq",
+    "source": "akshare"
+   },
+   "facts": {
+    "tech": {
+     "score": 0.79,
+     "label": "偏多",
+     "dims": [
+      {
+       "id": "trend",
+       "label": "趋势",
+       "weight": 0.35,
+       "score": 1.0,
+       "direction": "偏多",
+       "reading": "收盘较 MA60 高 5.2%，MA20>MA60>MA120，ADX14=27.4"
+      },
+      {
+       "id": "momentum",
+       "label": "动量",
+       "weight": 0.25,
+       "score": 0.67,
+       "direction": "偏多",
+       "reading": "RSI14=58.3，MACD 柱为正且上升，ROC20=+4.1%"
+      },
+      {
+       "id": "volume",
+       "label": "量能",
+       "weight": 0.25,
+       "score": 0.5,
+       "direction": "偏多",
+       "reading": "CMF20=0.06，OBV20 比率=0.08"
+      },
+      {
+       "id": "position",
+       "label": "位置",
+       "weight": 0.15,
+       "score": 1.0,
+       "direction": "偏多",
+       "reading": "收盘突破前 20 日高点 1,702.50"
+      }
+     ],
+     "volatility": {
+      "atrPct": 1.9,
+      "atrPctile": 62,
+      "bandwidthPctile": 71,
+      "vol20": 24.6,
+      "squeeze": false,
+      "reading": "ATR 占比 1.9%（250 日 62 分位），布林带宽 71 分位，20 日年化波动 24.6%"
+     },
+     "adx": 27.4,
+     "rsi14": 58.3,
+     "momentumFlag": null
+    },
+    "levels": [
+     {
+      "kind": "resistance",
+      "price": 1850.0,
+      "basis": "high52w",
+      "touches": null,
+      "distPct": 7.2
+     },
+     {
+      "kind": "resistance",
+      "price": 1780.0,
+      "basis": "swing",
+      "touches": 4,
+      "distPct": 3.2
+     },
+     {
+      "kind": "support",
+      "price": 1702.5,
+      "basis": "swing",
+      "touches": 3,
+      "distPct": -1.3
+     },
+     {
+      "kind": "support",
+      "price": 1655.0,
+      "basis": "ma60",
+      "touches": null,
+      "distPct": -4.1
+     }
+    ],
+    "signals": [
+     {
+      "date": "2026-11-24",
+      "kind": "new_high",
+      "direction": "bull",
+      "text": "2026-11-24 收盘创 20 日新高"
+     },
+     {
+      "date": "2026-11-20",
+      "kind": "ma_cross",
+      "direction": "bull",
+      "text": "2026-11-20 MA20 上穿 MA60（金叉）"
+     }
+    ],
+    "backtest": {
+     "status": "insufficient",
+     "minBars": 450,
+     "bars": 320
+    },
+    "assumptions": {
+     "market": "CN",
+     "commissionBp": 3,
+     "stampBp": 5,
+     "slippageBp": 5,
+     "limitPct": 9.8,
+     "warmup": 190,
+     "evalMin": 252,
+     "isShare": 70,
+     "oosShare": 30,
+     "trials": 18,
+     "paramGroups": 3,
+     "strategyCount": 6,
+     "gradeDsrA": 0.9,
+     "gradePsrB": 0.9,
+     "gradeTradesA": 8,
+     "gradeTradesB": 5,
+     "gradeRobustA": 0.67,
+     "paths": 3000,
+     "alpha": 0.07,
+     "beta": 0.91,
+     "horizons": [
+      5,
+      21,
+      63,
+      126
+     ],
+     "calibrationOrigins": 48,
+     "costsCheckedOn": "2026-11-25"
+    },
+    "forecast": {
+     "method": "FHS-GARCH(1,1)",
+     "paths": 3000,
+     "seed": 2894113057,
+     "s0": 1725.4,
+     "sigmaAnnual": 24.6,
+     "shortHistory": false,
+     "driftWarning": false,
+     "horizons": [
+      {
+       "h": 5,
+       "label": "1周",
+       "p5": 1611.87,
+       "p10": 1637.06,
+       "p25": 1678.88,
+       "p50": 1725.4,
+       "p75": 1771.92,
+       "p90": 1813.74,
+       "p95": 1838.93,
+       "pUp": 50.1,
+       "eRet": 0.1,
+       "var95": 6.6,
+       "cvar95": 8.2,
+       "touchUp10": 2.5,
+       "touchDn10": 1.4166666666666667
+      },
+      {
+       "h": 21,
+       "label": "1月",
+       "p5": 1512.53,
+       "p10": 1559.76,
+       "p25": 1638.18,
+       "p50": 1725.4,
+       "p75": 1812.62,
+       "p90": 1891.04,
+       "p95": 1938.27,
+       "pUp": 50.1,
+       "eRet": 0.1,
+       "var95": 12.3,
+       "cvar95": 15.4,
+       "touchUp10": 4.1,
+       "touchDn10": 2.75
+      },
+      {
+       "h": 63,
+       "label": "3月",
+       "p5": 1356.42,
+       "p10": 1438.29,
+       "p25": 1574.22,
+       "p50": 1725.4,
+       "p75": 1876.58,
+       "p90": 2012.51,
+       "p95": 2094.38,
+       "pUp": 50.1,
+       "eRet": 0.1,
+       "var95": 21.4,
+       "cvar95": 26.8,
+       "touchUp10": 8.3,
+       "touchDn10": 6.25
+      },
+      {
+       "h": 126,
+       "label": "6月",
+       "p5": 1200.32,
+       "p10": 1316.83,
+       "p25": 1510.26,
+       "p50": 1725.4,
+       "p75": 1940.54,
+       "p90": 2133.97,
+       "p95": 2250.48,
+       "pUp": 50.1,
+       "eRet": 0.1,
+       "var95": 30.4,
+       "cvar95": 38.1,
+       "touchUp10": 14.6,
+       "touchDn10": 11.5
+      }
+     ]
+    },
+    "ladder": [
+     {
+      "d": 30,
+      "price": 2243.02,
+      "pEnd": 1.0,
+      "pTouch": 24.0
+     },
+     {
+      "d": 20,
+      "price": 2070.48,
+      "pEnd": 10.0,
+      "pTouch": 46.0
+     },
+     {
+      "d": 15,
+      "price": 1984.21,
+      "pEnd": 20.0,
+      "pTouch": 57.0
+     },
+     {
+      "d": 10,
+      "price": 1897.94,
+      "pEnd": 30.0,
+      "pTouch": 68.0
+     },
+     {
+      "d": 5,
+      "price": 1811.67,
+      "pEnd": 40.0,
+      "pTouch": 79.0
+     },
+     {
+      "d": -5,
+      "price": 1639.13,
+      "pEnd": 39.5,
+      "pTouch": 79.0
+     },
+     {
+      "d": -10,
+      "price": 1552.86,
+      "pEnd": 29.0,
+      "pTouch": 68.0
+     },
+     {
+      "d": -15,
+      "price": 1466.59,
+      "pEnd": 18.5,
+      "pTouch": 57.0
+     },
+     {
+      "d": -20,
+      "price": 1380.32,
+      "pEnd": 8.0,
+      "pTouch": 46.0
+     },
+     {
+      "d": -30,
+      "price": 1207.78,
+      "pEnd": 1.0,
+      "pTouch": 24.0
+     }
+    ],
+    "calibration": {
+     "status": "ok",
+     "h": 21,
+     "origins": 48,
+     "cover80": 77.0,
+     "cover50": 52.0,
+     "verdict": "well",
+     "text": "校准良好"
+    },
+    "fusion": {
+     "dims": [
+      {
+       "id": "fundamentals",
+       "label": "基本面",
+       "weight": 0.3,
+       "score": 1.2,
+       "available": true,
+       "basis": "营收与净利同比均值 15.7%，经营现金流与利润匹配"
+      },
+      {
+       "id": "valuation",
+       "label": "估值",
+       "weight": 0.15,
+       "score": null,
+       "available": false,
+       "basis": "数据不足：快照缺少市盈率分位"
+      },
+      {
+       "id": "technicals",
+       "label": "技术面",
+       "weight": 0.25,
+       "score": 0.79,
+       "available": true,
+       "basis": "技术评分卡综合 0.79"
+      },
+      {
+       "id": "strategy",
+       "label": "策略共识",
+       "weight": 0.1,
+       "score": null,
+       "available": false,
+       "basis": "数据不足：历史不足，未回测"
+      },
+      {
+       "id": "news",
+       "label": "资讯情绪",
+       "weight": 0.2,
+       "score": 0.3,
+       "available": true,
+       "basis": "情绪指数 0.18"
+      }
+     ],
+     "score": 0.82,
+     "coverage": 75.0,
+     "dispersion": 0.36,
+     "lean": "buy",
+     "suggestedConviction": 2
+    },
+    "scenario": {
+     "horizon": 126,
+     "bear": {
+      "price": 1316.83,
+      "probability": 0.21,
+      "probabilityPct": 21.0,
+      "quantile": "P10"
+     },
+     "base": {
+      "price": 1725.4,
+      "probability": 0.5,
+      "probabilityPct": 50.0,
+      "quantile": "P50"
+     },
+     "bull": {
+      "price": 2133.97,
+      "probability": 0.29,
+      "probabilityPct": 29.0,
+      "quantile": "P90"
+     },
+     "weightedPrice": 1758.09,
+     "weightedPct": 1.0
+    },
+    "ledger": {
+     "rows": [
+      {
+       "originDate": "2026-11-24",
+       "originPrice": 1725.4,
+       "h": 5,
+       "q": {
+        "p5": 1611.87,
+        "p25": 1678.88,
+        "p50": 1725.4,
+        "p75": 1771.92,
+        "p95": 1838.93
+       }
+      },
+      {
+       "originDate": "2026-11-24",
+       "originPrice": 1725.4,
+       "h": 21,
+       "q": {
+        "p5": 1512.53,
+        "p25": 1638.18,
+        "p50": 1725.4,
+        "p75": 1812.62,
+        "p95": 1938.27
+       }
+      },
+      {
+       "originDate": "2026-11-24",
+       "originPrice": 1725.4,
+       "h": 63,
+       "q": {
+        "p5": 1356.42,
+        "p25": 1574.22,
+        "p50": 1725.4,
+        "p75": 1876.58,
+        "p95": 2094.38
+       }
+      },
+      {
+       "originDate": "2026-11-24",
+       "originPrice": 1725.4,
+       "h": 126,
+       "q": {
+        "p5": 1200.32,
+        "p25": 1510.26,
+        "p50": 1725.4,
+        "p75": 1940.54,
+        "p95": 2250.48
+       }
+      }
+     ],
+     "review": [
+      {
+       "version": 3,
+       "originDate": "2026-10-20",
+       "h": 21,
+       "p50": 1690.0,
+       "p5": 1560.0,
+       "p95": 1830.0,
+       "actual": 1712.0,
+       "bucket": "P25-P75",
+       "hit50": true,
+       "hit90": true,
+       "dueDate": "2026-11-19"
+      }
+     ],
+     "summary": null
+    }
+   },
+   "plot": {
+    "equity": {
+     "labels": [
+      "2024-02-14",
+      "2025-06-30",
+      "2026-11-24"
+     ],
+     "series": [
+      {
+       "name": "买入持有",
+       "data": [
+        1.0,
+        1.05,
+        1.15
+       ]
+      },
+      {
+       "name": "等权组合",
+       "data": [
+        1.0,
+        1.08,
+        1.17
+       ]
+      },
+      {
+       "name": "样本内最优（事后挑选，仅作参照）",
+       "data": [
+        1.0,
+        1.1,
+        1.3
+       ]
+      }
+     ]
+    },
+    "drawdown": {
+     "labels": [
+      "2024-02-14",
+      "2025-06-30",
+      "2026-11-24"
+     ],
+     "series": [
+      {
+       "name": "买入持有",
+       "data": [
+        0.0,
+        -5.0,
+        -2.0
+       ]
+      },
+      {
+       "name": "等权组合",
+       "data": [
+        0.0,
+        -2.0,
+        -1.0
+       ]
+      }
+     ]
+    },
+    "fan": {
+     "history": {
+      "labels": [
+       "11-20",
+       "11-21",
+       "11-24"
+      ],
+      "close": [
+       1700.0,
+       1710.0,
+       1725.4
+      ]
+     },
+     "future": {
+      "steps": [
+       0,
+       5,
+       21,
+       63,
+       126
+      ],
+      "labels": [
+       "T+0",
+       "T+5",
+       "T+21",
+       "T+63",
+       "T+126"
+      ],
+      "p5": [
+       1725.4,
+       1611.87,
+       1512.53,
+       1356.42,
+       1200.32
+      ],
+      "p25": [
+       1725.4,
+       1678.88,
+       1638.18,
+       1574.22,
+       1510.26
+      ],
+      "p50": [
+       1725.4,
+       1725.4,
+       1725.4,
+       1725.4,
+       1725.4
+      ],
+      "p75": [
+       1725.4,
+       1771.92,
+       1812.62,
+       1876.58,
+       1940.54
+      ],
+      "p95": [
+       1725.4,
+       1838.93,
+       1938.27,
+       2094.38,
+       2250.48
+      ]
+     }
+    }
+   }
+  }
+ },
+ "unavailable": {
+  "instrument": {
+   "symbol": "600519.SH",
+   "name": "贵州茅台",
+   "market": "CN",
+   "currency": "CNY",
+   "sector": "食品饮料",
+   "tz": "Asia/Shanghai"
+  },
+  "asOf": "2026-11-24T08:00:00Z",
+  "quote": {
+   "last": 1725.4,
+   "changePct": 1.24,
+   "prevClose": 1704.3,
+   "volume": 3120000
+  },
+  "performance": {
+   "ret1w": 2.1,
+   "ret1m": -3.4,
+   "ret3m": 6.8,
+   "ret1y": 12.3,
+   "maxDrawdown1y": -18.2,
+   "volAnnualized": 24.6
+  },
+  "valuation": {
+   "peTtm": null,
+   "pePercentile3y": null,
+   "pb": null,
+   "marketCap": null,
+   "proxy": true
+  },
+  "financials": [
+   {
+    "period": "2026Q3",
+    "revenue": 123456000000.0,
+    "revenueYoY": 15.2,
+    "netProfit": 60800000000.0,
+    "netProfitYoY": 16.1,
+    "ocf": 58200000000.0,
+    "grossMargin": 91.3,
+    "netMargin": 49.2
+   }
+  ],
+  "technicals": {
+   "ma5": 1710.2,
+   "ma20": 1690.7,
+   "ma60": 1640.4,
+   "rsi14": 58.3,
+   "macd": 12.4
+  },
+  "peers": [],
+  "sources": [
+   {
+    "id": "S1",
+    "title": "贵州茅台 行情与估值快照",
+    "publisher": "akshare",
+    "publishedAt": "2026-11-24"
+   },
+   {
+    "id": "S2",
+    "title": "贵州茅台 日线数据（近 3 年）",
+    "publisher": "akshare",
+    "publishedAt": "2026-11-24"
+   },
+   {
+    "id": "S3",
+    "title": "贵州茅台 财务摘要（近 1 期）",
+    "publisher": "akshare 财报",
+    "publishedAt": "2026-11-24"
+   },
+   {
+    "id": "S4",
+    "title": "本地量化计算：技术指标 / 回测 / 概率预测（方法 quant/v1，基于 S2 日线）",
+    "publisher": "Aragon 本地计算",
+    "publishedAt": "2026-11-24"
+   },
+   {
+    "id": "S5",
+    "title": "公司发布三季报：净利润同比增长 15.0%",
+    "publisher": "上交所",
+    "publishedAt": "2026-11-20",
+    "url": "https://example.com/n/s5"
+   },
+   {
+    "id": "S6",
+    "title": "机构上调目标价并维持买入评级",
+    "publisher": "证券时报",
+    "publishedAt": "2026-11-18",
+    "url": "https://example.com/n/s6"
+   },
+   {
+    "id": "S7",
+    "title": "控股股东拟增持公司股份",
+    "publisher": "证券时报",
+    "publishedAt": "2026-11-12",
+    "url": "https://example.com/n/s7"
+   }
+  ],
+  "dataQuality": {
+   "source": "akshare",
+   "barsCount": 742,
+   "lastBarTs": 1795334400,
+   "stale": false,
+   "warnings": []
+  },
+  "news": {
+   "version": "news/v1",
+   "status": "ok",
+   "reason": null,
+   "source": "akshare",
+   "demo": false,
+   "fusion": true,
+   "stats": {
+    "fetched": 36,
+    "kept": 24,
+    "dropped": 3,
+    "flagged": 1,
+    "si": 0.18,
+    "nEff": 9.4,
+    "n7": 8,
+    "baselineRatio": 1.6,
+    "announcementShare": 21.0,
+    "eventTypes": 3
+   },
+   "events": [
+    {
+     "id": "earnings",
+     "label": "业绩",
+     "count": 5,
+     "avgSentiment": 0.31
+    },
+    {
+     "id": "holdings",
+     "label": "增减持",
+     "count": 4,
+     "avgSentiment": 0.22
+    },
+    {
+     "id": "rating",
+     "label": "机构评级",
+     "count": 3,
+     "avgSentiment": 0.1
+    }
+   ],
+   "items": [
+    {
+     "id": "S5",
+     "date": "2026-11-20",
+     "title": "公司发布三季报：净利润同比增长 15.0%",
+     "summary": "",
+     "publisher": "上交所",
+     "kind": "announcement",
+     "event": "业绩",
+     "eventId": "earnings",
+     "sentiment": 0.6,
+     "url": "https://example.com/n/s5"
+    },
+    {
+     "id": "S6",
+     "date": "2026-11-18",
+     "title": "机构上调目标价并维持买入评级",
+     "summary": "",
+     "publisher": "证券时报",
+     "kind": "research",
+     "event": "机构评级",
+     "eventId": "rating",
+     "sentiment": 0.4,
+     "url": "https://example.com/n/s6"
+    },
+    {
+     "id": "S7",
+     "date": "2026-11-12",
+     "title": "控股股东拟增持公司股份",
+     "summary": "",
+     "publisher": "证券时报",
+     "kind": "news",
+     "event": "增减持",
+     "eventId": "holdings",
+     "sentiment": 0.5,
+     "url": "https://example.com/n/s7"
+    }
+   ],
+   "plot": {
+    "daily": [
+     {
+      "date": "2026-11-18",
+      "si": 0.4
+     },
+     {
+      "date": "2026-11-19",
+      "si": null
+     },
+     {
+      "date": "2026-11-20",
+      "si": 0.6
+     }
+    ]
+   }
+  },
+  "quant": {
+   "version": "quant/v1",
+   "status": "unavailable",
+   "reason": "error",
+   "inputs": {
+    "bars": 742,
+    "lastBar": "2026-11-24",
+    "adjust": "qfq",
+    "source": "akshare"
+   },
+   "facts": {},
+   "plot": {}
+  }
+ }
+}

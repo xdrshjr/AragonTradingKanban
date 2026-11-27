@@ -68,6 +68,22 @@ class BarRow:
 
 
 @dataclass(slots=True)
+class NewsRow:
+    """One raw headline from a provider (research-report-depth §5.1).
+
+    Raw on purpose: sanitising, de-duplication and sentiment live in `services/news`,
+    so a provider only has to say what the upstream said.
+    """
+
+    title: str
+    published_at: int  # epoch seconds, UTC
+    publisher: str = ""
+    summary: str = ""
+    url: str | None = None
+    kind: str = "news"  # news | announcement | research
+
+
+@dataclass(slots=True)
 class BarsResult:
     bars: list[BarRow]
     source: str
@@ -215,3 +231,6 @@ class MarketDataProvider(Protocol):
     def quote(self, symbol: str) -> QuoteRow: ...
 
     def fundamentals(self, symbol: str, periods: int) -> list[FundamentalPeriod]: ...
+
+    # `news(symbol, limit, since_ts) -> list[NewsRow]` is optional and deliberately not part of
+    # this protocol: the registry only asks providers that implement it.

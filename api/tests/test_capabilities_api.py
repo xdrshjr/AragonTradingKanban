@@ -248,14 +248,14 @@ def test_schema_bytes_and_sha1_come_from_the_real_file(capability_client) -> Non
     """AC-129（★v12 / V11-P2-6）：`/capabilities` 里任何声称 schema 字节的地方都必须是**真源**。
 
     为什么要盯这么一个数字：上一轮的 spec 把 `19,295 B` 写进了记录，而那是
-    `read_text` + `write_text` 的 **CRLF 副本**；真源是 **18,392 B / sha1 `7a93509904b4`**。
+    `read_text` + `write_text` 的 **CRLF 副本**；真源是 **18,412 B / sha1 `71714ac42819`**。
     一个字节数漂移意味着「预算闸门在量一份不存在的文件」，而闸门又是
     「这份报告能不能被生成」的判据。
 
     三条断言，一条比一条强：
     1. 两个字段存在（它们不在的话，界面上那一行就会是空的）；
     2. `schemaSha1` 与 `report_validator.schema_sha1()` **相等**（同一份实现，不是两份副本）；
-    3. 数值就是今天的真源：**18,392 B**、sha1 前缀 `7a93509904b4`。schema 真的变了而
+    3. 数值就是今天的真源：**18,412 B**、sha1 前缀 `71714ac42819`。schema 真的变了而
        这条没跟着改，它就会红——那正是我们要的：“口径变了必须说出来”。
     """
     from app.services import report_validator
@@ -269,8 +269,8 @@ def test_schema_bytes_and_sha1_come_from_the_real_file(capability_client) -> Non
     source = (get_settings().schemas_dir / "report_doc.schema.json").read_bytes()
     assert schema["bytes"] == len(source), f"应报 {len(source)} B，实报 {schema['bytes']} B"
     # 真源的今天（E-118）：不是「一个大致合理的数」，而是一份可重算的快照。
-    assert len(source) == 18_392
-    assert report_validator.schema_sha1() == "7a93509904b4"
+    assert len(source) == 18_412
+    assert report_validator.schema_sha1() == "71714ac42819"
 
 
 def test_aragon_payload_carries_the_loop_facts(capability_client) -> None:

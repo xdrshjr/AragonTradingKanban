@@ -5,7 +5,10 @@ import { join, resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 
 import { blockIdOf, blockIds, parseBlockId, sectionIdOf } from '@/lib/blocks';
+import { sectionOfBlockId } from '@/lib/evidence';
 import type { Block, ReportDoc } from '@/lib/types';
+
+import { depthDetail } from './depthHarness';
 
 /**
  * AC-41（必过门槛）：块 id 规则单源。
@@ -312,3 +315,29 @@ describe('AC-41: 与后端 golden 的 (blockId → 文本 sha1) 完全一致', (
     expect(true).toBe(true);
   });
 });
+
+describe('八章文档的块 id（研报深度化 §12.7）', () => {
+  const doc = depthDetail().doc as unknown as ReportDoc;
+
+  it('新章节沿用 `<sectionId>#<0 基下标>`，旧章节的 id 不受新章节插入影响', () => {
+    const ids = blockIds(doc).map((item) => item.blockId);
+    expect(ids).toContain('news#0');
+    expect(ids).toContain('news#1');
+    expect(ids).toContain('technicals#1');
+    expect(ids).toContain('outlook#0');
+    // 老文档深链：thesis / fundamentals 的下标与五章时代一致。
+    expect(ids).toContain('thesis#0');
+    expect(ids).toContain('fundamentals#0');
+  });
+
+  it('往返：parse / sectionIdOf / sectionOfBlockId 对新章节一致', () => {
+    for (const id of ['news#3', 'technicals#11', 'outlook#0']) {
+      const parsed = parseBlockId(id);
+      expect(parsed).not.toBeNull();
+      expect(blockIdOf(parsed!.sectionId, parsed!.index)).toBe(id);
+      expect(sectionIdOf(id)).toBe(parsed!.sectionId);
+      expect(sectionOfBlockId(id)).toBe(parsed!.sectionId);
+    }
+  });
+});
+

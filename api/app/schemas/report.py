@@ -18,7 +18,7 @@ Stance = Literal["buy", "hold", "sell", "watch"]
 Severity = Literal["low", "medium", "high"]
 Tone = Literal["info", "warn", "insight"]
 CalloutTone = Literal["info", "warn", "insight"]
-ChartKind = Literal["line", "bar", "area", "scatter", "waterfall"]
+ChartKind = Literal["line", "bar", "area", "scatter", "waterfall", "band"]
 ScenarioName = Literal["bear", "base", "bull"]
 
 
@@ -403,6 +403,28 @@ class WorkflowQuality(BaseModel):
     unknownMarkers: int = 0
 
 
+class QuantQuality(BaseModel):
+    """research-report-depth §4.5：`quality.quant` —— 量化证据的质量记录（落 `reports.quality_json`，无迁移）。
+
+    老报告 / `QUANT_ENABLED=0` 的报告没有这个键（不回填）；前端一律按 `(q.quant ?? null)` 读。
+    所有子对象都是宽松字典：它们是**记录**不是契约，字段随 `quant/vN` 演进而不破坏读路径。
+    """
+
+    version: str = "quant/v1"
+    status: Literal["ok", "partial", "unavailable"] = "ok"
+    computedMs: int | None = None
+    inputs: dict[str, Any] = Field(default_factory=dict)
+    news: dict[str, Any] | None = None
+    backtest: dict[str, Any] | None = None
+    forecast: dict[str, Any] | None = None
+    composite: dict[str, Any] | None = None
+    interpretation: dict[str, str] = Field(default_factory=dict)
+    ratingConflict: dict[str, Any] | None = None
+    digest: dict[str, Any] | None = None
+    levels: list[dict[str, Any]] = Field(default_factory=list)
+    ledger: list[dict[str, Any]] = Field(default_factory=list)
+
+
 class ReportQuality(BaseModel):
     groundedRatio: float = 1.0
     missingSections: list[str] = Field(default_factory=list)
@@ -426,6 +448,8 @@ class ReportQuality(BaseModel):
     clamp: ClampQuality | None = None
     #: report-workflow-graph: absent on reports made before the feature / with `workflow.enabled=0`.
     workflow: WorkflowQuality | None = None
+    #: research-report-depth §4.5：absent on reports made before the feature / `QUANT_ENABLED=0`.
+    quant: QuantQuality | None = None
 
 
 class ReportSummary(BaseModel):
@@ -580,4 +604,11 @@ QUALITY_STATUS_EQUIVALENT = {
     "provisional": "provisional",
 }
 
-SECTION_IDS = ("thesis", "fundamentals", "valuation", "risks", "catalysts")
+#: research-report-depth §3.1：核心五章（模型拥有）+ 深度三章（系统拥有事实块）。
+#: `SECTION_IDS` 保留为核心五章的别名，旧 import 与旧测试不动。
+CORE_SECTION_IDS = ("thesis", "fundamentals", "valuation", "risks", "catalysts")
+SECTION_IDS = CORE_SECTION_IDS
+DEPTH_SECTION_IDS = ("news", "technicals", "outlook")
+FULL_SECTION_ORDER = (
+    "thesis", "news", "fundamentals", "technicals", "valuation", "outlook", "risks", "catalysts",
+)

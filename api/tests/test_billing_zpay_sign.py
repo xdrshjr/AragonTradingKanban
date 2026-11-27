@@ -290,10 +290,19 @@ class _FakeGateway(BaseHTTPRequestHandler):
     last_query: dict = {}
     #: 置真时返回非 JSON（测"不可解析"分支）。
     garbage: bool = False
+    #: 置真时把 JSON **再包一层字符串**（真实 zpayz.cn 的行为，2026-11-27 实测）。
+    double_encode: bool = False
 
     def do_GET(self) -> None:  # noqa: N802 - stdlib signature
         type(self).last_query = {k: v[0] for k, v in parse_qs(urlparse(self.path).query).items()}
-        body = b"<html>not json</html>" if type(self).garbage else json.dumps(type(self).payload).encode()
+        if type(self).garbage:
+            body = b"<html>not json</html>"
+        else:
+            encoded = json.dumps(type(self).payload)
+            if type(self).double_encode:
+                # 外层是字符串字面量：'{"code":1,...}' —— 需要二次 json.loads。
+                encoded = json.dumps(encoded)
+            body = encoded.encode()
         self.send_response(200)
         self.send_header("Content-Type", "application/json")
         self.send_header("Content-Length", str(len(body)))
@@ -315,6 +324,7 @@ def fake_zpay():
     thread.start()
     _FakeGateway.payload = {"status": 0}
     _FakeGateway.garbage = False
+    _FakeGateway.double_encode = False
     try:
         yield f"http://127.0.0.1:{server.server_port}"
     finally:
@@ -364,6 +374,19 @@ def test_query_unparsable_response_is_a_provider_error(fake_zpay) -> None:  # no
     with pytest.raises(ProviderError):
         _provider(fake_zpay).query("AT1")
 
+
+def test_query_accepts_double_encoded_payload(fake_zpay) -> None:  # noqa: ANN001
+    """★真实网关会把整个 JSON 再包一层字符串（2026-11-27 实测）。
+
+    只解一层会拿到 `str`，于是下单与查单**全部**误判为 `unparsable_response`
+    —— 配置完全正确时真实支付也 100% 失败。
+    """
+    _FakeGateway.double_encode = True
+    _FakeGateway.payload = {"code": 1, "status": 1, "money": "0.50", 'trade_no': 'T9'}
+    result = _provider(fake_zpay).query("AT1")
+    assert result.paid is True
+    assert result.paid_cents == 50
+    assert result.provider_trade_no == "T9"
 
 def test_query_unreachable_is_a_provider_error() -> None:
     """端口 1 必然拒连：验证重试后抛 `ProviderError` 且耗时可接受。"""

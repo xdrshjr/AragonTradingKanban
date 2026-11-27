@@ -1,0 +1,108 @@
+{
+  "version": 1,
+  "sections": {
+    "news": {
+      "title": "资讯与舆情",
+      "short": "资讯"
+    },
+    "technicals": {
+      "title": "技术面与回测",
+      "short": "技术"
+    },
+    "outlook": {
+      "title": "综合研判与预测",
+      "short": "研判"
+    }
+  },
+  "interpretations": {
+    "news": {
+      "section": "news",
+      "tone": "insight",
+      "title": "资讯解读",
+      "maxChars": 600
+    },
+    "technicals": {
+      "section": "technicals",
+      "tone": "insight",
+      "title": "技术面解读",
+      "maxChars": 500
+    },
+    "backtest": {
+      "section": "technicals",
+      "tone": "insight",
+      "title": "回测解读",
+      "maxChars": 500
+    },
+    "outlook": {
+      "section": "outlook",
+      "tone": "insight",
+      "title": "综合研判",
+      "maxChars": 600
+    }
+  },
+  "falsifiers": {
+    "section": "outlook",
+    "heading": "证伪条件",
+    "minItems": 3,
+    "maxItems": 5
+  },
+  "systemCallouts": {
+    "demoNews": "示例资讯",
+    "noNews": "本次未获得资讯",
+    "noBacktest": "历史不足，未回测",
+    "calibration": "预测区间校准偏离",
+    "ratingConflict": "评级与量化证据背离",
+    "quantUnavailable": "本次量化计算未完成",
+    "shortHistory": "历史不足，技术面与预测未计算"
+  },
+  "forbidden": [
+    "稳赚",
+    "必涨",
+    "必跌",
+    "保证收益",
+    "无风险",
+    "一定上涨",
+    "一定下跌",
+    "百分之百",
+    "100%确定"
+  ],
+  "captionPrefix": "系统计算｜",
+  "captions": {
+    "newsEvents": "系统计算｜事件分布",
+    "scorecard": "系统计算｜技术评分卡",
+    "levels": "系统计算｜关键价位",
+    "perf": "系统计算｜策略绩效",
+    "assumptions": "系统计算｜回测假设与口径",
+    "fusion": "系统计算｜证据融合",
+    "forecast": "系统计算｜概率预测",
+    "ladder": "系统计算｜目标空间对照",
+    "calibration": "系统计算｜预测校准",
+    "ledger": "系统计算｜上期预测复盘"
+  },
+  "metricsLabels": {
+    "news": [
+      "情绪指数",
+      "近7日资讯",
+      "公告占比",
+      "事件类型数"
+    ],
+    "technicals": [
+      "技术评分",
+      "趋势强度",
+      "策略共识",
+      "回测判级"
+    ],
+    "outlook": [
+      "综合评分",
+      "证据覆盖",
+      "分歧度",
+      "3月80%区间"
+    ]
+  },
+  "systemHeadings": {
+    "timeline": "要点时间线",
+    "signals": "近期信号",
+    "backtest": "策略回测"
+  },
+  "scenarioNotePrefix": "分位情景｜"
+}

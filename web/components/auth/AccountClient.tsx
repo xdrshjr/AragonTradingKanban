@@ -7,6 +7,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 
 import { api } from '@/lib/api';
+import { billingApi } from '@/lib/billing';
 import { ME_QUERY_KEY, useAuthActions, useAuthUi, useCan, useMe, useMeActions } from '@/lib/auth';
 import { describeAuthError } from '@/lib/authErrorText';
 import { cn } from '@/lib/cn';
@@ -214,6 +215,87 @@ function RequestsList() {
   );
 }
 
+/* ── 订阅与余额 ───────────────────────────────────────────────────────────── */
+
+/**
+ * ★付费入口卡（此前 `/account` 上完全没有付费信息）。
+ *
+ * 两个查询各自独立失败：套餐读不到时余额仍可显示，反之亦然——不能让一次 500
+ * 把整张卡变成错误态，那等于把「买」这件事藏起来。
+ */
+function BillingCard() {
+  const entitlement = useQuery({
+    queryKey: ['billing', 'me'],
+    queryFn: () => billingApi.me(),
+    staleTime: 15_000,
+  });
+  const balance = useQuery({
+    queryKey: ['billing', 'balance'],
+    queryFn: () => billingApi.balance(),
+    staleTime: 15_000,
+  });
+
+  const plan = entitlement.data;
+  const days = plan?.daysLeft;
+  const statusLabel = plan ? (t.billingStatuses[plan.status] ?? plan.status) : null;
+
+  return (
+    <Card
+      title={t.billingTitle}
+      aside={
+        <Link
+          href="/billing"
+          className="text-[11.5px] text-[var(--accent)] underline-offset-2 hover:underline"
+        >
+          {t.billingManage} →
+        </Link>
+      }
+    >
+      {entitlement.isPending ? (
+        <Skeleton className="h-16 w-full" />
+      ) : entitlement.isError || !plan ? (
+        <p className="text-[12px] text-[var(--text-tertiary)]">{t.billingUnavailable}</p>
+      ) : (
+        <div className="space-y-2">
+          <dl className="space-y-0.5 text-[12px] text-[var(--text-secondary)]">
+            <Row label={t.billingPlanLabel}>
+              <span className="font-medium text-[var(--text-primary)]">{plan.planName}</span>
+            </Row>
+            <Row label={t.billingStatusLabel}>
+              {statusLabel}
+              {typeof days === 'number' && days > 0
+                ? ` · ${fill(t.billingDaysLeft, { days })}`
+                : null}
+            </Row>
+            <Row label={t.billingBalanceLabel}>
+              {balance.isPending
+                ? '—'
+                : `${t.resource.report} ${balance.data?.report ?? 0} · ${t.resource.deep_ask} ${balance.data?.deepAsk ?? 0}`}
+            </Row>
+          </dl>
+          {plan.status === 'active' || plan.status === 'cancelled' ? (
+            <p className="text-[11.5px] text-[var(--text-tertiary)]">{t.billingExpireHint}</p>
+          ) : null}
+          <div className="flex flex-wrap gap-2 pt-0.5">
+            <Link
+              href="/pricing"
+              className="inline-flex h-8 items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--accent)]/30 bg-[var(--accent-weak)] px-3 text-[12.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent)]/20"
+            >
+              {t.billingUpgrade}
+            </Link>
+            <Link
+              href="/billing/recharge"
+              className="inline-flex h-8 items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--border-strong)] px-3 text-[12.5px] text-[var(--text-secondary)] transition-colors hover:text-[var(--text-primary)]"
+            >
+              {t.billingRecharge}
+            </Link>
+          </div>
+        </div>
+      )}
+    </Card>
+  );
+}
+
 function Overview({ user }: { user: AuthUser }) {
   const me = useMe();
   const mayRequest = useCan('quota.request');
@@ -222,6 +304,7 @@ function Overview({ user }: { user: AuthUser }) {
     <div className="grid gap-3 md:grid-cols-2">
       <ProfileCard user={user} />
       <div className="space-y-3">
+        <BillingCard />
         <Card title={t.quotaTitle}>
           {quota ? (
             <div className="space-y-4">

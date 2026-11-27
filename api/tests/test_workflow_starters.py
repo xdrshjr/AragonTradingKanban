@@ -102,7 +102,7 @@ def test_risk_first_orders_risk_before_thesis_and_valuation() -> None:
     title_of = {item.key: item.title for item in plan.items}
     order = [title_of[key] for level in plan.levels for key in level]
     assert order.index("风险与反向论证") < order.index("风险独立复核") < order.index("论点与基本面")
-    assert order.index("论点与基本面") < order.index("估值与情景")
+    assert order.index("论点与基本面") < order.index("估值与相对位置")
 
 
 def test_starter_docs_are_deterministic_and_independent_per_call() -> None:
