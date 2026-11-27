@@ -18,4 +18,12 @@ export const adminKeys = {
   workflowDefault: ['admin', 'workflows', 'default-summary'] as const,
   workflowRouting: ['admin', 'workflows', 'routing'] as const,
   workflowStarters: ['admin', 'workflows', 'starters'] as const,
+  /** §28 计费域：五个页签各用一条 key，改完只需作废自己那一条。 */
+  billingOverview: ['admin', 'billing', 'overview'] as const,
+  billingPlans: ['admin', 'billing', 'plans'] as const,
+  billingSubscriptions: (filters: Record<string, string | null | undefined>) =>
+    ['admin', 'billing', 'subscriptions', filters] as const,
+  billingOrders: (filters: Record<string, string | null | undefined>) =>
+    ['admin', 'billing', 'orders', filters] as const,
+  billingSettings: ['admin', 'billing', 'settings'] as const,
 };

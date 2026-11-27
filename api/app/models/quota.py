@@ -35,7 +35,16 @@ LEDGER_REASONS = (
     "request_approved",
     "signup_bonus",
     "invite_bonus",
+    # §28.4.1-E：计费域的两条发放理由。加值**不需要**重建表 —— `reason` 是
+    # `String(20)` 且没有 `CheckConstraint`（只约束 `resource`/`source`），
+    # `credit_purchase` 15 字符放得下。
+    "plan_grant",
+    "credit_purchase",
 )
+#: 计费发放理由：这两条由 `ux_quota_purchase_reason` 保证同一 `ref_id` 只发一次。
+#: 注意 `source` 的选择是分开的（§28.4.1-E / P1-14）：充值写 `bonus`（跨天保留），
+#: 周期赠送写 `daily`（随 `day_key` 翻页失效，不会跨周期累加）。
+PURCHASE_REASONS = ("plan_grant", "credit_purchase")
 
 
 class QuotaLedger(Base):
@@ -66,6 +75,18 @@ class QuotaLedger(Base):
             unique=True,
             sqlite_where=text("reason IN ('run','run_refund','ask','ask_refund')"),
             postgresql_where=text("reason IN ('run','run_refund','ask','ask_refund')"),
+        ),
+        # §28.4.1-E：防重复发放。与迁移 `0013_billing` 里的索引**同名同谓词** ——
+        # 两边不一致时测试建表（conftest 的建表助手）与 Alembic（生产迁移）会造出两个
+        # 语义不同的索引，那是最难查的一类回归。
+        Index(
+            "ux_quota_purchase_reason",
+            "ref_id",
+            "reason",
+            "resource",
+            unique=True,
+            sqlite_where=text("reason IN ('plan_grant','credit_purchase')"),
+            postgresql_where=text("reason IN ('plan_grant','credit_purchase')"),
         ),
     )
 

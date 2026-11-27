@@ -29,6 +29,8 @@ export const copyAdmin = {
     audit: '审计日志',
     settings: '系统设置',
     workflows: '研究流程',
+    /** §28：计费管理（套餐 / 订阅 / 订单 / 网关）。 */
+    billing: '计费',
     pendingBadge: '{n} 条待处理',
   },
   /** 共用原语（ConfirmDialog / RoleBadge / StatusDot）用到的通用词。 */

@@ -36,9 +36,12 @@ from .errors import AppError, register_exception_handlers
 from .logging import configure_logging, get_logger, request_id_var
 from .routers import (
     admin,
+    admin_billing,
     agent,
     asks,
     auth,
+    billing,
+    billing_zpay,
     capabilities,
     cost,
     health,
@@ -102,7 +105,12 @@ CAPABILITY_RETRY_SECONDS = 10.0
 REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 
 #: 带身份的响应族：`Cache-Control: private, no-store`（§24.3.2(a)）。
-_PRIVATE_PREFIXES = ("/api/v1/auth", "/api/v1/admin", "/api/v1/watchlist", "/api/v1/me")
+_PRIVATE_PREFIXES = (
+    "/api/v1/auth",
+    "/api/v1/admin",
+    "/api/v1/watchlist",
+    "/api/v1/me",
+)
 
 
 def assert_single_worker() -> None:
@@ -163,6 +171,10 @@ async def _sweep_loop() -> None:
             _purge_audit_if_due()
             # ★v16（RV-Y14）：`purge_dead` 最多一次删 10 000 行——不能直接跑在事件循环线程上。
             await asyncio.to_thread(_purge_sessions_if_due)
+            # §28 计费清扫（过期订单 / 到期订阅 / 漏单补偿 / 孤儿兜底）。
+            # **必须** to_thread：它是同步 DB 代码，跑在事件循环线程上会卡住 SSE 心跳
+            # 与 run 推进（§25 RV-Y14 的教训）。异常不外抛：一轮清扫失败不该杀死循环。
+            await asyncio.to_thread(_sweep_billing_once)
             _reconcile_quota_refunds()
         except asyncio.CancelledError:  # pragma: no cover - shutdown
             raise
@@ -260,6 +272,24 @@ def _purge_sessions_if_due() -> None:
         session_service.purge_dead(session)
     except Exception:  # pragma: no cover - 清理失败不影响服务
         logger.exception("会话清理失败（不影响任何读路径）")
+        session.rollback()
+    finally:
+        session.close()
+
+
+def _sweep_billing_once() -> None:
+    """§28：计费清扫，自己开关 `SessionLocal()`（由 `asyncio.to_thread` 调用）。
+
+    四步全幂等：过期订单 → 到期订阅 → 漏单补偿 → 孤儿兜底。永不抛 ——
+    清理是后台事务，失败只记日志（与 `_purge_trash_once` 同纪律）。
+    """
+    from .services import billing_service
+
+    session = SessionLocal()
+    try:
+        billing_service.sweep_once(session)
+    except Exception:  # pragma: no cover - 清扫失败不影响任何读路径
+        logger.exception("计费清扫失败（不影响任何读路径）")
         session.rollback()
     finally:
         session.close()
@@ -500,7 +530,11 @@ def create_app() -> FastAPI:
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
-        expose_headers=["Content-Disposition", "X-Request-Id", "X-Export-Truncated"],
+        expose_headers=[
+            "Content-Disposition",
+            "X-Request-Id",
+            "X-Export-Truncated",
+        ],
     )
 
     register_exception_handlers(app)
@@ -531,6 +565,11 @@ def create_app() -> FastAPI:
     app.include_router(me.router, prefix=api_prefix, dependencies=gated)
     # ★v15（M50）：管理后台。每条路由都在策略表里有 `admin.*` 权限；对象级矩阵在 `admin_user_service`。
     app.include_router(admin.router, prefix=api_prefix, dependencies=gated)
+    # §28 计费域：用户侧 / 网关回调 / 后台。
+    # `billing_zpay` 是两条 `public` 路由（网关自己是调用方，没有 Cookie）。
+    app.include_router(billing.router, prefix=api_prefix, dependencies=gated)
+    app.include_router(billing_zpay.router, prefix=api_prefix, dependencies=gated)
+    app.include_router(admin_billing.router, prefix=api_prefix, dependencies=gated)
     # 研究流程图：先挂助手路由，使字面量 `/assists/…` 先于 `/{id}/…` 匹配。
     app.include_router(workflows_assist.router, prefix=api_prefix, dependencies=gated)
     # 迭代 2：`/starters`、`/routing` 同为字面量路径，必须先于 `workflows.router` 的 `/{template_id}`。

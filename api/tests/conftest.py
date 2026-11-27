@@ -113,6 +113,39 @@ def _drop_all(test_engine) -> None:  # noqa: ANN001
         connection.exec_driver_sql("PRAGMA foreign_keys=ON")
 
 
+def _seed_billing_plans(connection) -> None:  # noqa: ANN001
+    """Seed the four plan rows the migration would have inserted (user-subscription-payment §28.1.2).
+
+    `create_all` builds the tables but runs **no** migration, so without this every test that
+    needs `basic`/`pro` would see an empty catalogue. The values come from
+    `services.billing_plans.BUILTIN_PLANS` — the same constants the fallback path uses —
+    so there is exactly one source for them (a second hard-coded copy here would drift).
+    """
+    from app.services.billing_plans import BUILTIN_PLANS, dumps_features
+
+    now = "2026-01-01T00:00:00Z"
+    rows = [
+        {
+            "id": plan.id,
+            "name": plan.name,
+            "tier": plan.tier,
+            "price_cents": plan.price_cents,
+            "period_days": plan.period_days,
+            "daily_report_limit": plan.daily_report_limit,
+            "daily_deep_ask_limit": plan.daily_deep_ask_limit,
+            "period_grant_report": plan.period_grant_report,
+            "period_grant_deep_ask": plan.period_grant_deep_ask,
+            "features_json": dumps_features(list(plan.features)),
+            "is_active": 1,
+            "sort_order": plan.tier,
+            "created_at": now,
+            "updated_at": now,
+        }
+        for plan in BUILTIN_PLANS.values()
+    ]
+    connection.execute(Base.metadata.tables["plans"].insert(), rows)
+
+
 @pytest.fixture()
 def engine():
     """A fresh schema per test — `create_all` is a test-only convenience.
@@ -129,6 +162,7 @@ def engine():
         drop_fts_schema(connection)  # virtual tables are invisible to drop_all
         Base.metadata.create_all(connection)
         ensure_fts_schema(connection)
+        _seed_billing_plans(connection)
     yield test_engine
     with test_engine.begin() as connection:
         drop_fts_schema(connection)

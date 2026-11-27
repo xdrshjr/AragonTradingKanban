@@ -51,6 +51,19 @@ ACTIONS: tuple[str, ...] = (
     "user.enable",
     "user.delete",
     "user.unlock",
+    # ── §28 计费域（附录 C，10 条）──────────────────────────────────────────
+    # 用户侧支付**不写** audit_log：它高频，且已有 `payment_events` 作为可追溯账本。
+    # 只有**管理员动作**写审计 —— 否则审计表会被支付事件淹没。
+    "billing.subscription.create",
+    "billing.subscription.update",
+    "billing.subscription.cancel",
+    "billing.order.mark_paid",
+    "billing.order.refund",
+    "billing.plan.create",
+    "billing.plan.update",
+    "billing.plan.delete",
+    "billing.gateway.update",
+    "billing.orders.toggle",
     "quota.grant",
     "quota.limit.set",
     "quota.request.create",

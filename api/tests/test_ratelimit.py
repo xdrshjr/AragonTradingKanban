@@ -32,6 +32,46 @@ def test_the_table_matches_the_spec() -> None:
     assert RATE_LIMITS["guest.export"] == Limit(60, 20)
 
 
+def test_billing_scopes_are_registered() -> None:
+    """§28.3.4：新增 6 个 scope，全表终值 23 且无重复。
+
+    ★评审 I-28-8：这条断言的意义不只是"数字对不对"。`billing.notify` 与
+    `billing.notify_global` 曾**定义了却无人引用** —— 而网关回调是全站唯一
+    无 Cookie、无鉴权的写路径（每次调用立刻 commit 一行 `payment_events`），
+    少了限速就等于把它免费开放给匿名者刷库。表里少一个键或 `policy.py` 少一处
+    `rate=` 都不会有任何报错，所以必须双向锁死。
+    """
+    billing = {
+        "billing.order": Limit(60, 10),
+        "billing.mock_pay": Limit(60, 20),
+        "billing.sync": Limit(60, 6),
+        "billing.notify": Limit(60, 120),
+        "billing.notify_global": Limit(60, 600),
+        "billing.admin_write": Limit(60, 30),
+    }
+    for scope, limit in billing.items():
+        assert RATE_LIMITS[scope] == limit, scope
+    # 23 = 旧 17 + 计费 6（spec §28.3.4 的 ★v2 终值）。
+    assert len(RATE_LIMITS) == 23
+    assert list(RATE_LIMITS) == list(dict.fromkeys(RATE_LIMITS)), "scope 名不得重复"
+
+
+def test_every_policy_rate_scope_exists() -> None:
+    """`policy.py` 里 `rate=` 引用的每个 scope 都必须在 `RATE_LIMITS` 中。
+
+    反方向的死 scope（定义了却没人用）也要挡：那是"以为限了、其实没限"的经典形态。
+    """
+    from app.security.policy import POLICIES
+
+    used = {rule.rate for rule in POLICIES.values() if getattr(rule, "rate", None)}
+    missing = sorted(used - set(RATE_LIMITS))
+    assert missing == [], f"policy 引用了未定义的 scope：{missing}"
+
+    # 计费域的六个 scope 必须真的被策略表引用（不能只是常量）。
+    for scope in ("billing.order", "billing.mock_pay", "billing.sync", "billing.notify", "billing.admin_write"):
+        assert scope in used, f"{scope} 定义了却没有策略引用"
+
+
 def test_allows_up_to_the_limit_then_refuses(limiter: SlidingWindowLimiter) -> None:
     decisions = [limiter.hit("auth.login", "1.2.3.4").allowed for _ in range(11)]
     assert decisions == [True] * 10 + [False]

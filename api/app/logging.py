@@ -42,18 +42,23 @@ _REDACT_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(
         r"""(?ix)
         (\b(?:password|passwd|pwd|currentPassword|newPassword|aragon_sid|session[_-]?(?:token|id)?|
-              token|secret|api[_-]?key|captchaAnswer|captcha_answer|recovery[_-]?key)\b["']?\s*[=:]\s*)
+              token|secret|api[_-]?key|captchaAnswer|captcha_answer|recovery[_-]?key|
+              zpay[_-]?key|zpay[_-]?pid|sign)\b["']?\s*[=:]\s*)
         ("[^"]*"|'[^']*'|[^\s,;&"'}]+)
         """
     ),
     # `Authorization: Bearer xxx` / `Bearer xxx` / `Set-Cookie: aragon_sid=xxx`
     re.compile(r"(?i)(\bBearer\s+)([A-Za-z0-9._~+/=-]+)"),
+    # §28：Zpay 查单 URL 的参数名就是**裸** `key=`（`api.php?act=order&pid=&key=&out_trade_no=`）。
+    # 上面那条模式只认 `api_key` / `zpay_key`，盖不住它 —— 漏这一条就等于把商户密钥打印出来。
+    re.compile(r"(?i)([?&]key=)([^&\s\"'}]+)"),
 )
 REDACTED = "***"
 #: A structured-log (`kv`) *key* that names a secret: its value is masked wholesale.
 _SENSITIVE_KEY = re.compile(
     r"(?i)(password|passwd|pwd|currentPassword|newPassword|aragon_sid|session[_-]?(?:token|id)?|token|secret|"
-    r"api[_-]?key|captchaAnswer|captcha_answer|recovery[_-]?key|authorization|cookie)"
+    r"api[_-]?key|captchaAnswer|captcha_answer|recovery[_-]?key|authorization|cookie|"
+    r"zpay[_-]?key|zpay[_-]?pid|sign)"
 )
 
 

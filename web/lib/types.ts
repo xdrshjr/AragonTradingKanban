@@ -1533,3 +1533,291 @@ export interface AdminOverview {
   recentAudit: AuditRow[];
   security24h?: AdminSecurity24h;
 }
+
+// ════════════════════════════════════════════════════════════════════════════
+// 用户订阅与支付（docs/plans/user-subscription-payment/spec.md §28）
+//
+// 单一真源是 `api/app/schemas/billing.py` 与 `billing_admin.py`；这里逐字段镜像，
+// 方向永远是**后端 → 前端**（CLAUDE.md 架构不变量 3）。
+//
+// 三条表示约定与后端逐字一致：
+//   * 金额一律 `*Cents` 的**整数分** —— 绝不用浮点（D-28-1：价格表里就有 0.1/0.2/0.5）；
+//   * 时间一律 ISO-8601 UTC 文本，展示时才本地化（P2-9 的时区三口径）；
+//   * `null` 只表示「未知 / 不适用」，**不用 0 冒充**（例如 `daysLeft` 无订阅时是 null）。
+// ════════════════════════════════════════════════════════════════════════════
+
+/** `mock` = 模拟支付（出厂默认）；`zpay` = 真实网关。 */
+export type BillingProvider = 'mock' | 'zpay';
+
+/** 订单类型：`subscribe`/`renew` 买周期，`credit` 买额度包（不建订阅）。 */
+export type BillingOrderKind = 'subscribe' | 'renew' | 'credit';
+
+export type BillingOrderStatus =
+  | 'created'
+  | 'pending'
+  | 'paid'
+  | 'failed'
+  | 'expired'
+  | 'refunded'
+  | 'closed';
+
+export type BillingSubscriptionStatus = 'pending' | 'active' | 'expired' | 'cancelled' | 'superseded';
+
+/** 镜像 `PlanOut`。`purchasable` 由服务端判定（`free` 永不可买）。 */
+export interface BillingPlan {
+  id: string;
+  name: string;
+  tier: number;
+  priceCents: number;
+  periodDays: number;
+  /** `-1` 不限 / `0` 禁用 / `N` 每日 N 次。 */
+  dailyReportLimit: number;
+  dailyDeepAskLimit: number;
+  periodGrantReport: number;
+  periodGrantDeepAsk: number;
+  features: string[];
+  purchasable: boolean;
+}
+
+export interface BillingPlanList {
+  items: BillingPlan[];
+}
+
+/** 镜像 `EntitlementOut`：`/billing/me` 与支付成功后的响应。 */
+export interface BillingEntitlement {
+  planId: string;
+  planName: string;
+  tier: number;
+  /** `free` | `purchase` | `admin_grant` */
+  source: string;
+  /** `active` | `expired` | `cancelled` | `none` */
+  status: string;
+  subscriptionId: string | null;
+  periodStart: string | null;
+  periodEnd: string | null;
+  daysLeft: number | null;
+  dailyReportLimit: number;
+  dailyDeepAskLimit: number;
+  features: string[];
+  /** 到期提醒阈值（`daysLeft <= expiryWarnDays` 时显示 amber 提示条）。 */
+  expiryWarnDays: number;
+  ordersEnabled: boolean;
+  provider: BillingProvider;
+}
+
+/** 镜像 `OrderOut`。`applied` = 权益是否已发放。 */
+export interface BillingOrder {
+  id: string;
+  outTradeNo: string;
+  planId: string;
+  planName: string;
+  kind: BillingOrderKind;
+  amountCents: number;
+  paidCents: number | null;
+  status: BillingOrderStatus;
+  provider: BillingProvider;
+  payType: string;
+  createdAt: string;
+  paidAt: string | null;
+  expiresAt: string;
+  applied: boolean;
+}
+
+export interface BillingOrderList {
+  items: BillingOrder[];
+  nextCursor: string | null;
+}
+
+/**
+ * 镜像 `OrderCreatedOut`：下单响应把**三种支付呈现方式**一次性给全（§28.2.8 收银台三态）。
+ * 收银台按 `img` → `qrCode` → `payUrl` 优先级取用；`submitFields` 非空时走整页跳转。
+ */
+export interface BillingOrderCreated {
+  orderId: string;
+  outTradeNo: string;
+  amountCents: number;
+  payType: string;
+  mode: BillingProvider;
+  reused: boolean;
+  payUrl: string | null;
+  img: string | null;
+  qrCode: string | null;
+  submitUrl: string | null;
+  submitFields: Record<string, string> | null;
+}
+
+/** 镜像 `ReceiptOut`：订阅凭证（可复制 + 可打印）。 */
+export interface BillingReceipt {
+  subscriptionId: string;
+  planId: string;
+  planName: string;
+  status: string;
+  source: string;
+  periodStart: string;
+  periodEnd: string;
+  amountCents: number;
+  payType: string;
+  outTradeNo: string;
+  issuedAt: string;
+  /** `sha256(subscriptionId + periodEnd)` 前 12 位，供客服核对。 */
+  checksum: string;
+}
+
+export interface BillingCreateOrderBody {
+  planId: string;
+  kind?: BillingOrderKind;
+  payType?: 'alipay' | 'wxpay';
+}
+
+// ── 后台（镜像 `schemas/billing_admin.py`）──────────────────────────────────
+
+export interface AdminBillingPlan {
+  id: string;
+  name: string;
+  tier: number;
+  priceCents: number;
+  periodDays: number;
+  dailyReportLimit: number;
+  dailyDeepAskLimit: number;
+  periodGrantReport: number;
+  periodGrantDeepAsk: number;
+  features: string[];
+  isActive: boolean;
+  sortOrder: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface AdminBillingPlanList {
+  items: AdminBillingPlan[];
+}
+
+export interface AdminBillingPlanBody {
+  name: string;
+  tier: number;
+  priceCents: number;
+  periodDays?: number;
+  dailyReportLimit?: number;
+  dailyDeepAskLimit?: number;
+  periodGrantReport?: number;
+  periodGrantDeepAsk?: number;
+  features?: string[];
+  isActive?: boolean;
+  sortOrder?: number;
+}
+
+export interface AdminBillingPlanPatch {
+  name?: string;
+  tier?: number;
+  priceCents?: number;
+  periodDays?: number;
+  dailyReportLimit?: number;
+  dailyDeepAskLimit?: number;
+  periodGrantReport?: number;
+  periodGrantDeepAsk?: number;
+  features?: string[];
+  isActive?: boolean;
+  sortOrder?: number;
+}
+
+export interface AdminBillingSubscription {
+  id: string;
+  userId: string;
+  username: string;
+  planId: string;
+  planName: string;
+  status: BillingSubscriptionStatus;
+  source: string;
+  periodStart: string;
+  periodEnd: string;
+  orderId: string | null;
+  note: string | null;
+  createdAt: string;
+}
+
+export interface AdminBillingSubscriptionList {
+  items: AdminBillingSubscription[];
+  nextCursor: string | null;
+}
+
+export interface AdminBillingSubscriptionBody {
+  userId: string;
+  planId: string;
+  days?: number;
+  note?: string;
+}
+
+export interface AdminBillingSubscriptionPatch {
+  planId?: string;
+  periodEnd?: string;
+  status?: BillingSubscriptionStatus;
+  note?: string;
+}
+
+export interface AdminBillingOrder {
+  id: string;
+  outTradeNo: string;
+  userId: string;
+  username: string;
+  planId: string;
+  planName: string;
+  kind: BillingOrderKind;
+  amountCents: number;
+  paidCents: number | null;
+  status: BillingOrderStatus;
+  provider: BillingProvider;
+  payType: string;
+  providerTradeNo: string | null;
+  createdAt: string;
+  paidAt: string | null;
+  applied: boolean;
+}
+
+export interface AdminBillingOrderList {
+  items: AdminBillingOrder[];
+  nextCursor: string | null;
+}
+
+export interface AdminBillingOverview {
+  todayCents: number;
+  monthCents: number;
+  activeSubscriptions: number;
+  byPlan: { planId: string; count: number }[];
+  pendingOrders: number;
+  payingUsers: number;
+  totalUsers: number;
+  /** 付费用户 / 总用户（0–1）。总用户为 0 时是 0。 */
+  conversion: number;
+  series: { date: string; cents: number }[];
+}
+
+/**
+ * 镜像 `AdminBillingSettingsOut`。**没有** `zpayKey` 字段 —— 密钥只能写不能读（D-28-9）。
+ */
+export interface AdminBillingSettings {
+  billingProvider: BillingProvider;
+  billingOrdersEnabled: boolean;
+  zpayPayAlipay: boolean;
+  zpayPayWxpay: boolean;
+  zpayGateway: string;
+  zpayPid: string;
+  zpayKeySet: boolean;
+  /** `"****" + 末 4 位`；未设置时为空串。 */
+  zpayKeyMasked: string;
+  /** 真实支付还缺哪些配置（空数组 = 可以下真单）。 */
+  missing: string[];
+}
+
+/**
+ * 镜像 `AdminBillingSettingsPatch`。
+ * **`zpayKey` 留空 = 保持不变**（不是清空）—— 这是服务端的语义，前端占位文案必须一致。
+ */
+export interface AdminBillingSettingsPatch {
+  billingProvider?: BillingProvider;
+  billingOrdersEnabled?: boolean;
+  zpayPayAlipay?: boolean;
+  zpayPayWxpay?: boolean;
+  zpayGateway?: string;
+  zpayPid?: string;
+  zpayKey?: string;
+}

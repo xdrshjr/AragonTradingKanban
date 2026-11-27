@@ -1,7 +1,7 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, Gauge, History, KeyRound, Settings2, Ticket, Users, Workflow } from 'lucide-react';
+import { ArrowLeft, CreditCard, Gauge, History, KeyRound, Settings2, Ticket, Users, Workflow } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 
@@ -88,6 +88,14 @@ export function AdminShell({ children, fullBleed }: { children: React.ReactNode;
         ]
       : []),
     { href: '/admin/audit', label: copyAdmin.nav.audit, icon: <History className={ICON} aria-hidden="true" /> },
+    // ★§28（user-subscription-payment）：计费管理入口。`admin` 与 `root` 都进得来
+    // （`admin.billing.manage`），但页签里的「网关设置」只对 root 显示 ——
+    // 真正的控制点是服务端策略表里那两条 `billing.gateway.manage`。
+    {
+      href: '/admin/billing',
+      label: copyAdmin.nav.billing,
+      icon: <CreditCard className={ICON} aria-hidden="true" />,
+    },
     { href: '/admin/settings', label: copyAdmin.nav.settings, icon: <Settings2 className={ICON} aria-hidden="true" /> },
   ];
 

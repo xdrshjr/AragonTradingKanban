@@ -1,16 +1,66 @@
 {
   "version": 1,
+  "_comment": "RBAC 真源（contracts/permissions.json）：口径见 api/app/security/policy.py。`version` 记录的是**结构**（roles/service 的形状），不是词表长度；`api/tests/test_contract_permissions.py` 与 `web/lib/permissions.ts` 双向断言集合相等。",
   "roles": {
-    "guest": ["report.read", "market.read", "search.read", "ask.cite", "export.read"],
-    "user":  ["@guest", "report.generate", "ask.deep", "watchlist.own", "report.manage_own", "account.self", "quota.request"],
-    "admin": ["@user", "report.manage_any", "schedule.manage", "cost.read", "engine.probe",
-              "admin.overview.read", "admin.users.read", "admin.users.manage", "admin.invites.manage",
-              "admin.quota.manage", "admin.audit.read", "admin.settings.manage", "admin.featured.manage", "admin.workflow.manage"],
-    "root":  ["@admin", "admin.admins.manage", "cost.manage"]
+    "guest": [
+      "report.read",
+      "market.read",
+      "search.read",
+      "ask.cite",
+      "export.read",
+      "billing.read"
+    ],
+    "user": [
+      "@guest",
+      "report.generate",
+      "ask.deep",
+      "watchlist.own",
+      "report.manage_own",
+      "account.self",
+      "quota.request",
+      "billing.subscribe"
+    ],
+    "admin": [
+      "@user",
+      "report.manage_any",
+      "schedule.manage",
+      "cost.read",
+      "engine.probe",
+      "admin.overview.read",
+      "admin.users.read",
+      "admin.users.manage",
+      "admin.invites.manage",
+      "admin.quota.manage",
+      "admin.audit.read",
+      "admin.settings.manage",
+      "admin.featured.manage",
+      "admin.workflow.manage",
+      "admin.billing.manage"
+    ],
+    "root": [
+      "@admin",
+      "admin.admins.manage",
+      "cost.manage",
+      "billing.gateway.manage"
+    ]
   },
-  "service": { "inherits": "admin", "minus": [
-    "admin.admins.manage", "account.self", "quota.request", "watchlist.own",
-    "admin.users.manage", "admin.quota.manage", "admin.invites.manage", "admin.settings.manage",
-    "cost.manage", "report.manage_own", "admin.workflow.manage"
-  ] }
+  "service": {
+    "inherits": "admin",
+    "minus": [
+      "admin.admins.manage",
+      "account.self",
+      "quota.request",
+      "watchlist.own",
+      "admin.users.manage",
+      "admin.quota.manage",
+      "admin.invites.manage",
+      "admin.settings.manage",
+      "cost.manage",
+      "report.manage_own",
+      "admin.workflow.manage",
+      "billing.subscribe",
+      "admin.billing.manage",
+      "billing.gateway.manage"
+    ]
+  }
 }

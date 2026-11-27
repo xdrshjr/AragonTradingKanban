@@ -88,7 +88,23 @@ def constrained_user_id(principal: Principal) -> str | None:
 
 
 def effective_limit(db: Session, user_id: str, resource: str) -> int:
-    """`users.quota_*_limit ?? role default` — `-1` unlimited, `0` disabled, `N` per day."""
+    """`users.quota_*_limit ?? 订阅套餐 ?? 角色默认` — `-1` 不限，`0` 禁用，`N` 每日 N 次。
+
+    四层优先级**写死**（spec user-subscription-payment §28.2.2 / P1-1），顺序不可调换：
+
+    1. **逐人覆盖**（`users.quota_*_limit`）—— 最高。管理员显式给某人设了限额就永远生效，
+       与有没有订阅无关（AC-321：覆盖 7 + `pro` 套餐 => 仍返回 7）。
+    2. **员工短路**（`admin`/`root`）—— 永远 `-1`，**无论有没有第 1 层覆盖**。
+       它是"角色短路"而不是"角色默认"：`plan_daily_limit` 在员工的任何路径上都不得被调用
+       （AC-322：admin 持 `pro` 仍 `-1`）。
+    3. **套餐层** <- 计费域新增。只在 `role == 'user'` 且无第 1 层覆盖时生效。
+       `guest`/`service` 根本走不到这里（`constrained_user_id()` 对它们返回 `None`）。
+    4. **全站默认**（`settings.quota.default_daily.*`）。
+
+    为什么在这里延迟导入：`billing_entitlements` 与 `quota_service` 之间**只能**有这一条
+    单向箭头（`quota_service -> billing_entitlements`）。反方向那条在
+    `billing_entitlements` 的模块头被显式禁止，否则会在首次运行时形成隐式循环（P1-2）。
+    """
     _check_resource(resource)
     row = db.execute(
         select(User.role, User.quota_daily_limit, User.quota_deep_daily_limit).where(User.id == user_id)
@@ -99,6 +115,13 @@ def effective_limit(db: Session, user_id: str, resource: str) -> int:
         return int(override)
     if role in ("admin", "root"):
         return -1
+    # 延迟导入：顶层导入会在 `billing_entitlements` -> `settings_service` 的初始化顺序上
+    # 多一层耦合，而这条箭头只在一个函数体内需要。
+    from . import billing_entitlements
+
+    plan_limit = billing_entitlements.plan_daily_limit(db, user_id, resource)
+    if plan_limit is not None:
+        return int(plan_limit)
     return settings_service.default_daily(db, resource)
 
 
