@@ -90,6 +90,17 @@ python -m app.cli clear-recovery <username>            # 吊销某账号的恢�
 - **路由是覆盖层**：`workflow_routes(market → template)`；`resolve_for_run` 的顺序 试运行 → 关闭 → 市场路由 → 全站默认 → 内置；空表时与迭代 1 逐字节一致。
   被路由的模板不可归档（`workflow_is_routed`）。
 
+## 研报深度化（research-report-depth，M78–M87）
+
+研报由五章升为八章：`thesis / news / fundamentals / technicals / valuation / outlook / risks / catalysts`。**模型负责解读，机器负责计算**——资讯统计、技术读数、回测绩效、预测分位全部由后端确定性算出并冻结进快照，系统把可核验的表与图拼进文档，模型只写 6 个短解读块。
+
+- 新包：`app/services/news/`（资讯域）、`app/services/quant/`（量化域，纯函数）、`app/services/report_evidence/`（校验阶段拼装）；契约 `contracts/report_evidence.json` 前后端同读。
+- **单一闸门**：是否八章只由 `snapshot.quant.version` 是否存在决定。`QUANT_ENABLED=0` ⇒ 不算量化、不抓资讯、五章、`prompt.md` 与深度化之前逐字节相同（`app/services/prompt_flags.py::depth_flags` 是模板开关的唯一计算处）。`QUANT_ENABLED=1` 且 `NEWS_ENABLED=0` ⇒ 仍是八章，资讯章为「本次未获得资讯」。
+- 无 Alembic 迁移：新增数据只落 `reports.quality_json`（`quality.quant`）与 run 工作区文件（`quant.md / quant.json / news.md / news.json`）。
+- 提示词体积是硬门禁（`tests/test_prompt_budget_depth.py`）：最坏组合 ≤ 31,744 B；超了先压缩文案，**不得调大 `ARAGON_MAX_PROMPT_BYTES`**。
+- 研究流程：`news / technicals / outlook` 是**可选章节**（`contracts/workflow.json` 里 `optional: true`），既有自定义流程无需改动即可通过校验；流程未覆盖的章节按默认协议完成。
+- 配置项见仓库根 `README.md`；回测与预测的局限见其「回测与预测的局限」一节。
+
 ## 数据库迁移
 
 ```text

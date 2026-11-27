@@ -263,13 +263,26 @@ class ZpayProvider:
 
     @staticmethod
     def _parse_json(body: str) -> dict[str, object]:
-        """解析网关响应；非 JSON（例如 HTML 错误页）一律 `ProviderError`。"""
+        """解析网关响应；非 JSON（例如 HTML 错误页）一律 `ProviderError`。
+
+        ★实测（2026-11-27，真实 zpayz.cn）：网关同时把**整个 JSON 再当字符串包一层**，
+        响应体形如 `"{\\"code\\":1,\\"msg\\":\\"查询订单号成功！\\"}"`，即双重编码。
+        只解一层会拿到 `str` 而不是 `dict`，于是下单与查单**全部**误判为
+        `unparsable_response` —— 真实支付在配置正确的情况下也 100% 失败。
+        这里对 `str` 再解一层；单层 dict 的响应（测试假网关、部分网关版本）行为不变。
+        """
         text = body.strip()
         try:
             parsed = json.loads(text)
         except ValueError as exc:
             # 只回 `reason`：远端返回体可能含 HTML/密钥痕迹，绝不进 detail。
             raise ProviderError(detail={"reason": "unparsable_response"}) from exc
+        if isinstance(parsed, str):
+            # 双重编码：外层是字符串字面量，内层才是真正的报文。
+            try:
+                parsed = json.loads(parsed)
+            except ValueError as exc:
+                raise ProviderError(detail={"reason": "unparsable_response"}) from exc
         if not isinstance(parsed, dict):
             raise ProviderError(detail={"reason": "unparsable_response"})
         return parsed

@@ -8,7 +8,7 @@
 This project has a pre-generated index for quick codebase understanding.
 
 - **Location:** `.claude-index/index.md`
-- **Last Updated:** 2026-11-20
+- **Last Updated:** 2026-11-26
 - **Contents:** Project overview, feature map, file index, exported symbols, module dependencies
 
 **Usage:** Read `.claude-index/index.md` to quickly understand the project structure before making changes. The index provides a navigation map of the codebase without needing to explore every file.
@@ -56,7 +56,7 @@ npm run ci            # node scripts/ci.mjs（完整门禁）
 
 ## Clean Code Guidelines
 
-<!-- project-indexer:cleancode:begin v1.2.0 -->
+<!-- project-indexer:cleancode:begin v1.3.0 -->
 
 > 本节由 `project-indexer` 自动维护，灵感取自谷歌风格，并按本项目主要语言收敛阈值。请勿手工编辑 markers 之间的内容，需要刷新时请运行「regenerate index」。
 

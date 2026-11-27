@@ -66,6 +66,7 @@ if (-not $SkipSrc) {
         #   （实测踩过：一次发版把生产 2 次真实生成换成了本机 18 条 run。）
         #   api/workspace 是生成快照与审计日志，同理只属于那一台机器。
         '--exclude=api/data', '--exclude=api/workspace',
+        '--exclude=.env', '--exclude=api/.env',
         '--exclude=api/.venv', '--exclude=web-dist', '--exclude=.aragon-home'
     )
     & tar -czf $srcTar @excludes .

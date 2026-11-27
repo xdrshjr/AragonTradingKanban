@@ -153,6 +153,23 @@ class Settings(BaseSettings):
     bar_cache_ttl_sec: int = 900
     provider_timeout_sec: float = 10.0
 
+    # ── 研报深度化（research-report-depth §11.2）─────────────────────────
+    #: **八章总闸**（评审 RV-3）：关闭则不算量化、**也不抓资讯**、不写 `quant.* / news.*`、
+    #: 不拼装，`ensure_sections` 回到五章，提示词与深度化之前逐字节相同（紧急回退用）。
+    quant_enabled: bool = True
+    #: 只在八章模式内生效：关闭则 `news` 章走「本次未获得资讯」形态，不发任何外部请求。
+    news_enabled: bool = True
+    news_window_days: int = Field(default=30, ge=7, le=90)
+    #: 资讯是多路并发的慢接口（实测 3–29 s），不与 `provider_timeout_sec` 取小（E-RD-1）。
+    news_timeout_sec: float = Field(default=15.0, gt=0, le=60)
+    news_cache_ttl_sec: int = Field(default=900, ge=0, le=86_400)
+    #: 入选并编号为来源 S5… 的条数；上限 10 受 schema 来源与 S 编号限制（spec §4.2），不得调大。
+    news_keep: int = Field(default=10, ge=1, le=10)
+    #: 改动会改变输出（写入 `quality.quant.forecast.paths`）；仅测试与诊断使用。
+    quant_paths: int = Field(default=3000, ge=100, le=20_000)
+    #: 低于此根数不出预测。
+    quant_min_bars: int = Field(default=60, ge=30, le=1000)
+
     # ── Storage ──────────────────────────────────────────────────────────
     workspace_root: str = ""
     run_retention_days: int = 14
@@ -244,6 +261,11 @@ class Settings(BaseSettings):
     @property
     def provider_chain(self) -> list[str]:
         return [item.strip().lower() for item in self.data_providers.split(",") if item.strip()]
+
+    @property
+    def news_timeout(self) -> float:
+        """资讯抓取的单次超时：直接取 `NEWS_TIMEOUT_SEC`（实测慢接口，不与 provider 超时取小）。"""
+        return self.news_timeout_sec
 
     @property
     def required_tools(self) -> list[str]:

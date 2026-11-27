@@ -42,19 +42,19 @@
 
 ## Tech Stack
 
-- Frontend: Next.js 15 (App Router, RSC) · React 19 · TypeScript 5.7 · Tailwind CSS 4 · TanStack Query · zustand · lightweight-charts · echarts · Radix UI · vitest + Playwright
+- Frontend: Next.js 15 (App Router, RSC) · React 19 · TypeScript · Tailwind CSS 4 · TanStack Query · zustand · lightweight-charts · echarts · Radix UI · `@xyflow/react`（研究流程图画布）· vitest + Playwright
 - Backend: Python 3.11+ · FastAPI · SQLAlchemy 2 + Alembic · SQLite (WAL) · uvicorn (`--workers 1`)
 - Agent 引擎: `aragon exec` 子进程（stream-json + `--result-schema`）
-- Language: Python 与 TypeScript 双主语言（Python 234 个源文件 / TS+TSX 225 个）
+- Language: Python 与 TypeScript 双主语言（Python 381 个源文件 / TS+TSX 399 个 / `.mjs` 14 个，共 795）
 - Tooling: npm workspaces-less 双包（根 `package.json` 编排 + `web/`），ruff，eslint，pytest，vitest，Playwright
 
 ## Index Settings
 
-- Generated: 2026-11-20 09:55 (-0500)
+- Generated: 2026-11-26 06:53 (-0500)
 - Project Root: `M:\takoAI\AragonTradingKanban`
 - Index Version: 1.0
 - Environments Configured: No
-- Project Size: Large (≈1,000 files after exclusions) → focused index: 核心代码全覆盖，测试与静态资源按目录汇总
+- Project Size: Large（≈795 个源文件 after exclusions）→ focused index：核心代码全覆盖，测试与静态资源按目录汇总
 
 ## Clean Code Settings
 
@@ -77,9 +77,10 @@
 ## CLAUDE.md Budget
 
 - Compaction: Enabled
-- Measured: 2026-11-20 09:58 (-0500)
+- Measured: 2026-11-26 06:53 (-0500)
 - CLAUDE.md Characters: 4,846
 - Tier: lean (<= 40,000) — no compaction pass run (nothing to do beyond Step 6)
+- Largest units: none (every `## ` unit is already short, managed by project-indexer, or carries非 project-indexer 关注点的正文；无 >2,500 字符的可压单位)
 
 ## Custom Rules
 

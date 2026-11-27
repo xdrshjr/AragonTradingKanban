@@ -22,14 +22,17 @@ SYSTEM = AGENT / "prompts" / "research_system.md"
 TASK = AGENT / "prompts" / "research_task.md.j2"
 SCHEMA = AGENT / "schemas" / "report_doc.schema.json"
 BASE_DIGEST_MAX = 2048
-REQUIRED_HEADROOM = 3 * 1024
+# research-report-depth §9.4（RV-2）重定：三份固定文件 + 满额索引与 digest 之后仍要留 ≥ 512 B。
+# 这里量的是**未渲染**的任务模板（含全部条件分支，偏保守）；渲染后的最坏组合
+# （含数据警告、八章全开）由 `test_prompt_budget_depth.py` 以 ≤ 31,744 B 精确断言。
+REQUIRED_HEADROOM = 512
 
 
 def _fixed_bytes() -> int:
     return sum(path.stat().st_size for path in (SYSTEM, TASK, SCHEMA))
 
 
-def test_worst_case_prompt_keeps_three_kib_of_headroom() -> None:
+def test_worst_case_prompt_keeps_headroom() -> None:
     limit = get_settings().aragon_max_prompt_bytes
     worst = _fixed_bytes() + C.INLINE_INDEX_MAX_BYTES + BASE_DIGEST_MAX
     headroom = limit - worst

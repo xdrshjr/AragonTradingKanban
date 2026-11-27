@@ -100,9 +100,11 @@ def test_both_prompts_carry_a_version_marker(path: Path) -> None:
     """两个提示词都要有版本标记：指纹要能区分两版提示词（§20.4 的改动表）。"""
     match = report_validator.PROMPT_VERSION_RE.search(body(path))
     assert match is not None, f"{path.name} 缺少 `<!-- version: N -->`"
-    # 追问增加多轮上下文边界，独立递增版本；研究提示词 v9 加入"研究流程"优先级条款（report-workflow-graph §3.6.4）。
+    # 追问增加多轮上下文边界，独立递增版本；研究提示词 v9 加入"研究流程"优先级条款
+    # （report-workflow-graph §3.6.4）；v10 加入八章与回测 / 资讯两条准则
+    # （research-report-depth §9.2）。
     # 助手提示词 v2（report-workflow-graph §10.3.6.3）：新增「评审模式」「读 evidence.json」两节。
-    expected = {ASK: 9, ASSIST: 2}.get(path, 9)
+    expected = {ASK: 9, ASSIST: 3}.get(path, 10)
     assert int(match.group(1)) == expected
 
 
@@ -115,7 +117,7 @@ def test_prompt_quality_matches_the_file_on_disk() -> None:
     assert quality["bytes"] == len(raw)
     # ★v14：同上。`bytes` 那一条**保持原样**——它正是「quality.prompt 量的是 system
     # 而不是 task」的证据（P0-3）。
-    assert quality["version"] == 9
+    assert quality["version"] == 10
 
 
 def test_two_prompts_have_different_fingerprints() -> None:

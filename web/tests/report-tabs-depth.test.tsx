@@ -1,0 +1,122 @@
+import { render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+
+import { ReportPanel } from '@/components/report/ReportPanel';
+
+import { depthDetail } from './depthHarness';
+
+function renderPanel(props: Partial<React.ComponentProps<typeof ReportPanel>> = {}) {
+  const detail = depthDetail();
+  return render(
+    <ReportPanel
+      instrumentName="贵州茅台"
+      reports={[detail.report]}
+      detail={detail}
+      onGenerate={() => undefined}
+      onSelectVersion={() => undefined}
+      onExport={() => undefined}
+      {...props}
+    />,
+  );
+}
+
+const tabs = () => within(screen.getByRole('tablist')).getAllByRole('tab');
+
+describe('八章 Tab 条（AC-RD-38）', () => {
+  it('依次是 全部 + 八章，完整标题是可访问名称（短标签只用于显示）', () => {
+    renderPanel();
+    expect(tabs().map((tab) => tab.getAttribute('aria-label') ?? tab.textContent)).toEqual([
+      '全部', '核心逻辑', '资讯与舆情', '基本面', '技术面与回测', '估值', '综合研判与预测', '风险', '催化剂',
+    ]);
+    const outlook = screen.getByRole('tab', { name: '综合研判与预测' });
+    // 宽窄两种文字都在 DOM 里，由容器查询决定显示哪一个（对读屏隐藏，避免念两遍）。
+    expect(outlook.querySelector('.tab-full')).toHaveTextContent('综合研判与预测');
+    expect(outlook.querySelector('.tab-short')).toHaveTextContent('研判');
+    expect(screen.getByRole('tab', { name: '资讯与舆情' }).querySelector('.tab-short')).toHaveTextContent('资讯');
+    // 既有五章没有短标。
+    expect(screen.getByRole('tab', { name: '基本面' }).querySelector('.tab-short')).toBeNull();
+  });
+
+  it('键盘：End 落在 catalysts、Home 回到「全部」，焦点随选中移动', async () => {
+    const user = userEvent.setup();
+    renderPanel();
+    const all = screen.getByRole('tab', { name: '全部' });
+    all.focus();
+    await user.keyboard('{End}');
+    const last = screen.getByRole('tab', { name: '催化剂' });
+    expect(last).toHaveAttribute('aria-selected', 'true');
+    expect(last).toHaveFocus();
+    expect(screen.getByRole('tabpanel')).toHaveAttribute('id', 'report-section-catalysts');
+    await user.keyboard('{Home}');
+    expect(screen.getByRole('tab', { name: '全部' })).toHaveAttribute('aria-selected', 'true');
+    await user.keyboard('{ArrowRight}{ArrowRight}');
+    expect(screen.getByRole('tab', { name: '资讯与舆情' })).toHaveAttribute('aria-selected', 'true');
+  });
+
+  it('深链 ?section=outlook：直接落在综合研判，并渲染扇形图与系统表', async () => {
+    renderPanel({ initialSection: 'outlook' });
+    expect(screen.getByRole('tab', { name: '综合研判与预测' })).toHaveAttribute('aria-selected', 'true');
+    expect(screen.getByRole('tabpanel')).toHaveAttribute('id', 'report-section-outlook');
+    expect(await screen.findByTestId('band-chart')).toBeInTheDocument();
+    expect(screen.getAllByTestId('evidence-badge').length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('激活项滚入视野：切换章节后对该 Tab 调 scrollIntoView({inline:"center"})', async () => {
+    const user = userEvent.setup();
+    const spy = vi.fn();
+    Element.prototype.scrollIntoView = spy;
+    renderPanel();
+    await user.click(screen.getByRole('tab', { name: '催化剂' }));
+    await waitFor(() => expect(spy).toHaveBeenCalledWith({ inline: 'center', block: 'nearest' }));
+    const lastCall = spy.mock.contexts.at(-1) as HTMLElement;
+    expect(lastCall.id).toBe('report-tab-catalysts');
+  });
+
+  it('a11y 结构契约：tablist 有名称；每个 tab 有名称与 aria-controls；只有一个 tabIndex=0；无正 tabIndex', () => {
+    renderPanel();
+    expect(screen.getByRole('tablist')).toHaveAccessibleName();
+    const all = tabs();
+    for (const tab of all) {
+      expect(tab).toHaveAccessibleName();
+      expect(tab).toHaveAttribute('aria-controls');
+      expect(Number(tab.getAttribute('tabindex') ?? '0')).toBeLessThanOrEqual(0);
+    }
+    expect(all.filter((tab) => tab.getAttribute('tabindex') === '0')).toHaveLength(1);
+    for (const element of document.querySelectorAll('[tabindex]')) {
+      expect(Number(element.getAttribute('tabindex'))).toBeLessThanOrEqual(0);
+    }
+  });
+
+  it('渐隐遮罩只在确有溢出时出现（jsdom 无布局 ⇒ 不出现，不产生多余 DOM）', () => {
+    renderPanel();
+    expect(screen.queryByTestId('tabs-fade-left')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('tabs-fade-right')).not.toBeInTheDocument();
+  });
+});
+
+describe('老报告（五章、无 quality.quant）向后兼容（AC-RD-36）', () => {
+  it('只渲染原五章 Tab，不渲染研判一览条，也不出现角标', () => {
+    const detail = depthDetail({ withQuant: false });
+    const legacy = {
+      ...detail,
+      doc: {
+        ...detail.doc,
+        sections: detail.doc.sections.filter((section) => !['news', 'technicals', 'outlook'].includes(section.id)),
+      },
+    };
+    render(
+      <ReportPanel
+        instrumentName="贵州茅台"
+        reports={[legacy.report]}
+        detail={legacy}
+        onGenerate={() => undefined}
+        onSelectVersion={() => undefined}
+        onExport={() => undefined}
+      />,
+    );
+    expect(tabs()).toHaveLength(6);
+    expect(screen.queryByTestId('report-digest')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('evidence-badge')).not.toBeInTheDocument();
+  });
+});

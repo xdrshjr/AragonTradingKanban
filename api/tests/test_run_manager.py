@@ -100,7 +100,8 @@ def test_report_and_exports_keep_the_frozen_daily_observations(session, instrume
     frozen = json.loads((tmp_path / "snapshot.json").read_text(encoding="utf-8"))
     facts = frozen["marketSignals"]["observations"]
     blocks = next(s["blocks"] for s in doc["sections"] if s["id"] == "thesis")
-    assert len(doc["sections"]) == 5
+    # 研报深度化（research-report-depth）：默认开启八章（原五章 + technicals/news/outlook）。
+    assert len(doc["sections"]) == 8
     callout, = [b for b in blocks if b.get("title") == "量价与风险"]
     assert callout["tone"] == "insight" and callout["text"].endswith("[S2]")
     table, = [b for b in blocks if b.get("caption", "").startswith("量价读数｜")]

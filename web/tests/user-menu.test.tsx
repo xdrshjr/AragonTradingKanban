@@ -52,8 +52,11 @@ describe('UserMenu：已登录', () => {
     expect(trigger).toHaveAttribute('aria-expanded', 'true');
     const menu = screen.getByRole('menu', { name: '账号菜单' });
     const items = screen.getAllByRole('menuitem').map((item) => item.textContent?.trim());
-    expect(items).toEqual(['账号与额度', '退出登录']);
+    // ★订阅中心 / 定价：付费页此前在站内没有任何入口，只能手输 URL。
+    expect(items).toEqual(['账号与额度', '订阅中心', '定价', '退出登录']);
     expect(screen.getByRole('menuitem', { name: '账号与额度' })).toHaveAttribute('href', '/account');
+    expect(screen.getByRole('menuitem', { name: '订阅中心' })).toHaveAttribute('href', '/billing');
+    expect(screen.getByRole('menuitem', { name: '定价' })).toHaveAttribute('href', '/pricing');
     expect(menu).toHaveTextContent('用户'); // 角色徽标
     expect(screen.queryByRole('menuitem', { name: '管理后台' })).toBeNull();
   });
@@ -78,15 +81,21 @@ describe('UserMenu：已登录', () => {
     await user.click(trigger);
 
     const items = screen.getAllByRole('menuitem');
+    const last = items.length - 1;
     expect(items[0]).toHaveFocus();
     await user.keyboard('{ArrowDown}');
     expect(items[1]).toHaveFocus();
     await user.keyboard('{ArrowDown}');
     expect(items[2]).toHaveFocus();
+    // 一路按到底：写死下标会在菜单新增条目时假失败。
+    for (let index = 3; index <= last; index += 1) {
+      await user.keyboard('{ArrowDown}');
+      expect(items[index]).toHaveFocus();
+    }
     await user.keyboard('{ArrowDown}');
     expect(items[0]).toHaveFocus(); // 循环
     await user.keyboard('{ArrowUp}');
-    expect(items[2]).toHaveFocus();
+    expect(items[last]).toHaveFocus();
     await user.keyboard('{Home}');
     expect(items[0]).toHaveFocus();
 

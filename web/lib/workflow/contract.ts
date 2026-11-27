@@ -13,6 +13,8 @@ interface FileEntry {
 interface SectionEntry {
   id: string;
   label: string;
+  /** 研报深度化：可选章节缺省按默认协议完成，不触发 `section_not_covered`。缺省 = 必需。 */
+  optional?: boolean;
 }
 
 interface WorkflowContract {
@@ -70,6 +72,9 @@ export const EFFORT_WEIGHTS = WORKFLOW_CONTRACT.effortWeights;
 export const GATE_WEIGHT = WORKFLOW_CONTRACT.gateWeight;
 export const FILES = WORKFLOW_CONTRACT.files;
 export const SECTIONS = WORKFLOW_CONTRACT.sections;
+export const OPTIONAL_SECTION_IDS: ReadonlySet<string> = new Set(
+  SECTIONS.filter((section) => section.optional === true).map((section) => section.id),
+);
 export const PLACEHOLDERS = WORKFLOW_CONTRACT.placeholders;
 export const RESERVED_IDS: ReadonlySet<string> = new Set(WORKFLOW_CONTRACT.reservedIds);
 export const ID_RE = new RegExp(WORKFLOW_CONTRACT.idPattern);

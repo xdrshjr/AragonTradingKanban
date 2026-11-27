@@ -1,0 +1,165 @@
+{
+ "note": "人工标注：1=偏正面 -1=偏负面 0=中性；用于情绪词典的符号准确率回归（AC-RD-6）",
+ "items": [
+  {
+   "title": "贵州茅台前三季度净利润同比增长15%，业绩超预期",
+   "label": 1
+  },
+  {
+   "title": "某公司发布业绩预告：预计全年净利润预增80%",
+   "label": 1
+  },
+  {
+   "title": "宁德时代中标百亿储能订单，签约金额创新高",
+   "label": 1
+  },
+  {
+   "title": "公司获批新药临床试验，研发取得重大突破",
+   "label": 1
+  },
+  {
+   "title": "控股股东拟增持公司股份不低于1亿元",
+   "label": 1
+  },
+  {
+   "title": "公司拟回购股份并注销，彰显长期发展信心",
+   "label": 1
+  },
+  {
+   "title": "券商首次覆盖，给予买入评级，目标价上调至200元",
+   "label": 1
+  },
+  {
+   "title": "公司股价创历史新高，市场情绪回暖",
+   "label": 1
+  },
+  {
+   "title": "公司2025年度分红方案出炉，拟每10股派息30元",
+   "label": 1
+  },
+  {
+   "title": "公司扭亏为盈，Q3净利润同比大增",
+   "label": 1
+  },
+  {
+   "title": "Company beats earnings estimates and raises guidance",
+   "label": 1
+  },
+  {
+   "title": "Stock surges after FDA approval of new drug",
+   "label": 1
+  },
+  {
+   "title": "Analyst upgrades shares to buy on strong growth",
+   "label": 1
+  },
+  {
+   "title": "Record revenue as demand rebounds, shares jump",
+   "label": 1
+  },
+  {
+   "title": "行业景气度回升，龙头企业订单增长明显",
+   "label": 1
+  },
+  {
+   "title": "公司与某央企签署战略合作协议，业务有望受益",
+   "label": 1
+  },
+  {
+   "title": "公司宣布股权激励计划，覆盖核心骨干",
+   "label": 1
+  },
+  {
+   "title": "公司收到证监会立案告知书，涉嫌信息披露违规",
+   "label": -1
+  },
+  {
+   "title": "公司发布业绩预告：预计全年亏损，同比预减60%",
+   "label": -1
+  },
+  {
+   "title": "公司收到交易所问询函，要求说明业绩下滑原因",
+   "label": -1
+  },
+  {
+   "title": "实控人拟减持不超过3%股份",
+   "label": -1
+  },
+  {
+   "title": "公司股票被实施退市风险警示",
+   "label": -1
+  },
+  {
+   "title": "公司因财务造假被处罚，面临巨额索赔",
+   "label": -1
+  },
+  {
+   "title": "三季度业绩不及预期，股价大跌",
+   "label": -1
+  },
+  {
+   "title": "公司发生重大安全事故，部分产线停产",
+   "label": -1
+  },
+  {
+   "title": "券商下调评级至卖出，目标价下调",
+   "label": -1
+  },
+  {
+   "title": "公司涉及重大诉讼，一审败诉",
+   "label": -1
+  },
+  {
+   "title": "公司债务违约，银行账户被冻结",
+   "label": -1
+  },
+  {
+   "title": "营收同比下降20%，净利润持续下滑",
+   "label": -1
+  },
+  {
+   "title": "Shares plunge as company misses revenue estimates",
+   "label": -1
+  },
+  {
+   "title": "Regulator opens investigation into accounting fraud",
+   "label": -1
+  },
+  {
+   "title": "Company recalls products, cuts guidance for the year",
+   "label": -1
+  },
+  {
+   "title": "Analyst downgrades stock, warns of weak demand",
+   "label": -1
+  },
+  {
+   "title": "Firm files for bankruptcy after mounting losses",
+   "label": -1
+  },
+  {
+   "title": "公司关于召开2026年第三季度业绩说明会的公告",
+   "label": 0
+  },
+  {
+   "title": "公司董事会第七次会议决议公告",
+   "label": 0
+  },
+  {
+   "title": "关于变更公司办公地址的公告",
+   "label": 0
+  },
+  {
+   "title": "Company to present at investor conference next week",
+   "label": 0
+  },
+  {
+   "title": "公司披露2026年年度报告披露时间安排",
+   "label": 0
+  },
+  {
+   "title": "公司召开2026年第一次临时股东大会",
+   "label": 0
+  }
+ ]
+}

@@ -550,6 +550,8 @@ class RunManager:
             return
         for warning in bundle.warnings[:6]:
             self._record(session, run, "run.log", {"level": "warn", "message": warning}, touch_run=False)
+        for level, message in (bundle.depth.logs if bundle.depth else []):
+            self._record(session, run, "run.log", {"level": level, "message": message}, touch_run=False)
 
         # ── 3. prepare ───────────────────────────────────────────────────
         self._advance(session, run, "prepare")

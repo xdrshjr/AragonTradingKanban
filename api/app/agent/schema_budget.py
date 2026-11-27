@@ -3,7 +3,7 @@
 本轮的三道闸门都住在这个模块里，全部是纯函数（只读文件，不 spawn、不写盘）：
 
 1. `measure()` + `limits_from_capability()` —— `report_doc.schema.json` 当前
-   18392 B / depth 11 / nodes 658，而 CLI 的硬上限是 `schemaDepth 12` / `schemaBytes
+   18412 B / depth 11 / nodes 659，而 CLI 的硬上限是 `schemaDepth 12` / `schemaBytes
    65536` / `validationNodes 5000`（E-39 / E-46）。**深度余量只有 1 层**：任何一次
    "给块再加一层嵌套"都会让每一次生成在 20 秒后以 exit 2 `result_schema_too_deep`
    结束，而那条消息过去会被分类成 `usage_error`（"参数错误"）。历史 run `06456fcb`

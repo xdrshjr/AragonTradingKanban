@@ -20,17 +20,20 @@ def test_builtin_doc_is_deterministic_and_independent_per_call() -> None:
 def test_builtin_shape_matches_the_spec_graph() -> None:
     doc = B.builtin_doc()
     kinds = [n.kind for n in doc.nodes]
-    assert kinds.count("step") == 6 and kinds.count("gate") == 1
+    assert kinds.count("step") == 8 and kinds.count("gate") == 1
     assert kinds.count("start") == kinds.count("end") == 1 and "note" not in kinds
     pairs = {(e.source, e.target) for e in doc.edges}
     assert pairs == {
         (B.NODE_START, B.NODE_S1),
         (B.NODE_S1, B.NODE_S2),
         (B.NODE_S1, B.NODE_S3),
+        (B.NODE_S1, B.NODE_NEWS),
         (B.NODE_S2, B.NODE_G1),
         (B.NODE_S3, B.NODE_G1),
+        (B.NODE_NEWS, B.NODE_G1),
         (B.NODE_G1, B.NODE_S4),
-        (B.NODE_S4, B.NODE_S5),
+        (B.NODE_S4, B.NODE_OUTLOOK),
+        (B.NODE_OUTLOOK, B.NODE_S5),
         (B.NODE_S5, B.NODE_S6),
         (B.NODE_S6, B.NODE_END),
     }
@@ -45,7 +48,7 @@ def test_builtin_ids_are_fixed_and_valid() -> None:
     S.WorkflowDoc.model_validate(doc.model_dump(mode="json"))
 
 
-def test_builtin_covers_all_five_sections_and_respects_limits() -> None:
+def test_builtin_covers_all_eight_sections_and_respects_limits() -> None:
     doc = B.builtin_doc()
     served = {s for n in doc.nodes if n.kind == "step" for s in n.config.get("sections", [])}
     assert served == set(C.SECTIONS)
@@ -73,7 +76,7 @@ def test_builtin_positions_come_from_the_shared_layout() -> None:
 def test_technical_observations_feed_the_thesis():
     nodes = {n.id: n.config for n in B.builtin_doc().nodes}
     technical, thesis = nodes[B.NODE_S2], nodes[B.NODE_S3]
-    assert technical["files"] == ["bars.csv", "snapshot.json"]
+    assert technical["files"] == ["bars.csv", "snapshot.json", "quant.md"]
     assert "marketSignals" in technical["prompt"]
     assert "两期" in technical["successCriteria"]
     assert "量价与风险" in thesis["prompt"] and "[S2]" in thesis["successCriteria"]
@@ -114,7 +117,7 @@ def test_builtin_compiles_with_the_expected_keys_and_stays_under_budget() -> Non
     compiled = compiler.compile_workflow(
         B.builtin_doc(), compiler.sample_context(), template_name=B.BUILTIN_NAME, version=1
     )
-    assert [i.key for i in compiled.items] == ["S1", "S2", "S3", "G1", "S4", "S5", "S6"]
+    assert [i.key for i in compiled.items] == ["S1", "S2", "S3", "S4", "G1", "S5", "S6", "S7", "S8"]
     assert len(compiled.inline_index.encode("utf-8")) <= C.INLINE_INDEX_MAX_BYTES
     assert len(compiled.plan_md.encode("utf-8")) < C.WARN_PLAN_BYTES
     assert set(compiled.coverage) == set(C.SECTIONS)
@@ -127,3 +130,12 @@ def test_builtin_compiles_with_the_expected_keys_and_stays_under_budget() -> Non
 def test_builtin_content_hash_is_stable_across_calls() -> None:
     validator = pytest.importorskip("app.services.workflow_validator")
     assert validator.content_hash(B.builtin_doc()) == validator.content_hash(B.builtin_doc())
+
+
+def test_builtin_depth_steps_degrade_gracefully_without_the_data_files() -> None:
+    """`QUANT_ENABLED=0` 时没有 quant.md / news.md：三个新节点必须自己写明“没有就跳过”（§9.5）。"""
+    nodes = {n.id: n.config for n in B.builtin_doc().nodes}
+    assert "没有 news.md 则跳过" in nodes[B.NODE_NEWS]["prompt"]
+    assert "没有 quant.md" in nodes[B.NODE_OUTLOOK]["prompt"] and "没有 quant.md" in nodes[B.NODE_S2]["prompt"]
+    assert nodes[B.NODE_NEWS]["sections"] == ["news"] and nodes[B.NODE_OUTLOOK]["sections"] == ["outlook"]
+    assert "scenario" in nodes[B.NODE_S4]["prompt"] and "不要在估值章写 scenario" in nodes[B.NODE_S4]["prompt"]

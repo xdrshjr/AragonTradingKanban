@@ -22,6 +22,7 @@ from functools import lru_cache
 from .base import (
     BarRow,
     FundamentalPeriod,
+    NewsRow,
     ProviderError,
     ProviderErrorKind,
     QuoteRow,
@@ -287,6 +288,26 @@ class SyntheticProvider:
             source=self.name,
         )
 
+    # ── news ─────────────────────────────────────────────────────────────
+    def news(self, symbol: str, limit: int, since_ts: int) -> list[NewsRow]:
+        """4–6 templated, seeded headlines. The registry marks the result `synthetic`, which is
+        how the news pack knows to flag it as demo and keep it out of the fusion score."""
+        rng = _rng(symbol, "news")
+        name = next((entry[1] for entry in KNOWN_SYMBOLS if entry[0] == symbol), symbol)
+        picks = rng.sample(_DEMO_NEWS, k=rng.randint(4, 6))
+        now = int(datetime.now(UTC).timestamp())
+        rows = [
+            NewsRow(
+                title=title.format(name=name),
+                published_at=now - rng.randint(1, 20) * 86400 - rng.randint(0, 40000),
+                publisher="示例数据", summary=summary, url=None, kind=kind,
+            )
+            for title, kind, summary in picks
+        ]
+        rows = [row for row in rows if row.published_at >= since_ts]
+        rows.sort(key=lambda row: row.published_at, reverse=True)
+        return rows[:limit]
+
     # ── fundamentals ─────────────────────────────────────────────────────
     def fundamentals(self, symbol: str, periods: int) -> list[FundamentalPeriod]:
         rng = _rng(symbol, "fundamentals")
@@ -314,6 +335,19 @@ class SyntheticProvider:
                 )
             )
         return out
+
+
+#: (title template, kind, summary) — deliberately varied in tone and event type so the demo
+#: exercises the whole news pipeline, and every title carries 【示例】 so it can never be
+#: mistaken for a real headline.
+_DEMO_NEWS: tuple[tuple[str, str, str], ...] = (
+    ("【示例】{name}发布季度业绩预告，净利润预增", "announcement", "示例数据：用于离线演示，不代表真实消息。"),
+    ("【示例】{name}获机构上调评级，目标价上调", "research", "示例数据：用于离线演示，不代表真实消息。"),
+    ("【示例】{name}股东拟减持部分股份", "announcement", "示例数据：用于离线演示，不代表真实消息。"),
+    ("【示例】{name}中标重大订单，签约金额创新高", "news", "示例数据：用于离线演示，不代表真实消息。"),
+    ("【示例】{name}收到监管问询函，需补充披露", "announcement", "示例数据：用于离线演示，不代表真实消息。"),
+    ("【示例】行业政策边际回暖，{name}所在板块走强", "news", "示例数据：用于离线演示，不代表真实消息。"),
+)
 
 
 class SyntheticNotFound(ProviderError):

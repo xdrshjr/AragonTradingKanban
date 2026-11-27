@@ -1,0 +1,339 @@
+"""综合研判与预测章的事实块（spec §3.2 outlook / §8.4 / §8.6 / §8.7）。
+
+`rating.targetPrice` 在这里**只读**：目标空间对照表给读者对照，引擎绝不改写（RV-1）。
+"""
+
+from __future__ import annotations
+
+import math
+from typing import Any
+
+from . import interpretation as interp
+from .common import (
+    DASH,
+    METHOD_STATEMENT,
+    callout,
+    callout_title,
+    chart,
+    cite,
+    contract,
+    fit_caption,
+    fmt_num,
+    fmt_pct,
+    fmt_price,
+    fmt_range,
+    fmt_signed,
+    fmt_signed_pct,
+    heading,
+    metric,
+    metrics_block,
+    polarity_for,
+    table,
+)
+
+SOURCE = f"日线，来源 Aragon 本地计算 {cite('S4')}"
+NEUTRAL_NOTE = "中性漂移，不含方向观点"
+DIM_ORDER = ("fundamentals", "valuation", "technicals", "strategy", "news")
+CONFLICT_TEXT = {
+    "direction": "模型评级与量化综合评分方向相反，请对照各维度明细自行判断。",
+    "conviction": "模型置信度高于量化证据所支持的水平，请关注证据覆盖与分歧度。",
+    "target": "目标价与评级方向不一致，或超出六个月模拟分布的极端分位区间，需要额外论据。",
+}
+SCENARIO_NAMES = ("bear", "base", "bull")
+
+
+def forecast_horizon(forecast: dict[str, Any], h: int) -> dict[str, Any] | None:
+    return next((row for row in forecast.get("horizons") or [] if row.get("h") == h), None)
+
+
+def interval_text(forecast: dict[str, Any]) -> str:
+    row = forecast_horizon(forecast, 63) or {}
+    return fmt_range(row.get("p10"), row.get("p90"))
+
+
+def _metrics(fusion: dict[str, Any], forecast: dict[str, Any]) -> dict[str, Any]:
+    labels = contract()["metricsLabels"]["outlook"]
+    return metrics_block(
+        [
+            metric(labels[0], fmt_signed(fusion.get("score")), polarity_for(fusion.get("score"), 0.6), ["S4"]),
+            metric(labels[1], fmt_pct(fusion.get("coverage")), "neutral", ["S4"]),
+            metric(labels[2], fmt_num(fusion.get("dispersion")), "neutral", ["S4"]),
+            metric(labels[3], interval_text(forecast), "neutral", ["S4"]),
+        ]
+    )
+
+
+def _fusion_table(fusion: dict[str, Any]) -> dict[str, Any]:
+    by_id = {dim["id"]: dim for dim in fusion.get("dims") or []}
+    rows = []
+    for key in DIM_ORDER:
+        dim = by_id.get(key)
+        if dim is None:
+            continue
+        rows.append(
+            {
+                "dim": dim["label"],
+                "score": fmt_signed(dim["score"]) if dim.get("available") else "数据不足",
+                "weight": fmt_num(dim.get("weight")),
+                "basis": dim.get("basis") or DASH,
+            }
+        )
+    unavailable = any(not dim.get("available") for dim in by_id.values())
+    detail = "权重与阈值为固定启发式，不构成对未来的拟合" + (
+        "；缺数据维度的权重已按可用维度重分配" if unavailable else ""
+    )
+    caption = fit_caption(contract()["captions"]["fusion"], detail, SOURCE)
+    return table(caption, [("dim", "维度"), ("score", "评分"), ("weight", "权重"), ("basis", "依据")], rows)
+
+
+def _fan_chart(plot: dict[str, Any], forecast: dict[str, Any]) -> dict[str, Any] | None:
+    fan = plot.get("fan") or {}
+    history, future = fan.get("history") or {}, fan.get("future") or {}
+    closes, steps = history.get("close") or [], future.get("steps") or []
+    if not closes or not steps:
+        return None
+    hist_n = len(closes)
+    keep = [i for i, step in enumerate(steps) if step > 0]
+    labels = [*history["labels"], *[future["labels"][i] for i in keep]]
+    pad_future = [None] * len(keep)
+    series = [{"name": "历史收盘", "data": [*closes, *pad_future]}]
+    for key, name in (("p5", "P5"), ("p25", "P25"), ("p50", "P50"), ("p75", "P75"), ("p95", "P95")):
+        junction = closes[-1]
+        series.append({"name": name, "data": [*([None] * (hist_n - 1)), junction, *[future[key][i] for i in keep]]})
+    note = f"{forecast.get('method', 'FHS-GARCH(1,1)')}，{NEUTRAL_NOTE}；{METHOD_STATEMENT}"
+    prefix = contract()["captionPrefix"]
+    return chart("band", f"{prefix}价格扇形图", labels, series, note)
+
+
+def _forecast_table(forecast: dict[str, Any]) -> dict[str, Any]:
+    rows = [
+        {
+            "h": row["label"],
+            "p5": fmt_price(row["p5"]),
+            "p25": fmt_price(row["p25"]),
+            "p50": fmt_price(row["p50"]),
+            "p75": fmt_price(row["p75"]),
+            "p95": fmt_price(row["p95"]),
+            "pup": fmt_pct(row.get("pUp")),
+            "var": fmt_pct(row.get("var95")),
+            "cvar": fmt_pct(row.get("cvar95")),
+            "touch": f"{fmt_pct(row.get('touchUp10'))}/{fmt_pct(row.get('touchDn10'))}",
+        }
+        for row in forecast.get("horizons") or []
+    ]
+    columns = [
+        ("h", "期限"),
+        ("p5", "P5"),
+        ("p25", "P25"),
+        ("p50", "P50"),
+        ("p75", "P75"),
+        ("p95", "P95"),
+        ("pup", "上涨概率"),
+        ("var", "VaR95"),
+        ("cvar", "CVaR95"),
+        ("touch", "触及±10%"),
+    ]
+    caption = fit_caption(contract()["captions"]["forecast"], f"{METHOD_STATEMENT}{NEUTRAL_NOTE}", SOURCE)
+    return table(caption, columns, rows)
+
+
+def _ladder_table(ladder: list[dict[str, Any]]) -> dict[str, Any]:
+    rows = [
+        {
+            "d": fmt_signed_pct(row["d"], 0),
+            "price": fmt_price(row["price"]),
+            "end": fmt_pct(row.get("pEnd")),
+            "touch": fmt_pct(row.get("pTouch")),
+        }
+        for row in ladder
+    ]
+    columns = [("d", "档位"), ("price", "价位"), ("end", "6个月后到达概率"), ("touch", "6个月内触及概率")]
+    detail = f"{NEUTRAL_NOTE}；价位为现价的固定涨跌幅档，不是目标价；可对照评级目标价"
+    return table(fit_caption(contract()["captions"]["ladder"], detail, SOURCE), columns, rows)
+
+
+def _scenario_blocks(scenario: dict[str, Any], model_assumptions: dict[str, str]) -> tuple[list[Any], bool]:
+    items, used_fallback = [], False
+    for name in SCENARIO_NAMES:
+        row = scenario[name]
+        text = model_assumptions.get(name)
+        if not text:
+            text, used_fallback = interp.fallback_scenario_text(name), True
+        items.append(
+            {
+                "name": name,
+                "targetPrice": row["price"],
+                "probability": row["probability"],
+                "assumptions": text[:400],
+            }
+        )
+    note = (
+        f"{contract()['scenarioNotePrefix']}6 个月分布的 P10、P50、P90（统计区间，不是估值目标价）；"
+        f"概率加权情景价 {fmt_price(scenario.get('weightedPrice'))}（{fmt_signed_pct(scenario.get('weightedPct'))}），"
+        f"仅为情景加权结果，不是目标价。{cite('S4')}"
+    )
+    return [{"type": "scenario", "scenarios": items}, {"type": "paragraph", "text": note}], used_fallback
+
+
+def _calibration_table(calibration: dict[str, Any]) -> dict[str, Any]:
+    if calibration.get("status") != "ok":
+        rows = [{"item": "判读", "value": calibration.get("text") or "样本不足，不判断"}]
+    else:
+        rows = [
+            {"item": "名义起点数", "value": f"{calibration['origins']} 个（窗口重叠，有效样本更少）"},
+            {"item": "P10 至 P90 区间覆盖", "value": f"{fmt_pct(calibration.get('cover80'))}（理论值约八成）"},
+            {"item": "P25 至 P75 区间覆盖", "value": f"{fmt_pct(calibration.get('cover50'))}（理论值约五成）"},
+            {"item": "判读", "value": calibration.get("text") or DASH},
+        ]
+    detail = "滚动起点自检，区间覆盖率偏离时需谨慎使用预测区间"
+    return table(
+        fit_caption(contract()["captions"]["calibration"], detail, SOURCE), [("item", "项目"), ("value", "取值")], rows
+    )
+
+
+def _ledger_table(ledger: dict[str, Any], forecast: dict[str, Any]) -> dict[str, Any] | None:
+    review = (ledger or {}).get("review") or []
+    if not review:
+        return None
+    label = {row["h"]: row["label"] for row in forecast.get("horizons") or []}
+    rows = [
+        {
+            "version": f"v{row['version']}（{row['originDate']}）",
+            "h": label.get(row["h"], f"{row['h']} 日"),
+            "mid": fmt_price(row["p50"]),
+            "band": fmt_range(row.get("p5"), row.get("p95")),
+            "actual": fmt_price(row["actual"]),
+            "bucket": row["bucket"],
+            "in50": "是" if row.get("hit50") else "否",
+            "in90": "是" if row.get("hit90") else "否",
+        }
+        for row in review[:10]
+    ]
+    summary = ledger.get("summary")
+    detail = "回看上一版冻结的预测在今天的实际命中情况"
+    if summary:
+        detail += f"；已到期 {summary['n']} 条，其中 {summary['hit50']} 条落在 P25 至 P75，{summary['hit90']} 条落在 P5 至 P95"  # noqa: E501
+    columns = [
+        ("version", "来源版本"),
+        ("h", "期限"),
+        ("mid", "预测中位"),
+        ("band", "P5至P95区间"),
+        ("actual", "实际"),
+        ("bucket", "落点"),
+        ("in50", "P25至P75内"),
+        ("in90", "P5至P95内"),
+    ]
+    return table(fit_caption(contract()["captions"]["ledger"], detail, SOURCE), columns, rows)
+
+
+# ── 评级一致性（只标不改）─────────────────────────────────────────────────
+
+
+def _finite(value: Any) -> float | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    return float(value) if math.isfinite(value) else None
+
+
+def _target_conflict(rating: dict[str, Any], forecast: dict[str, Any]) -> bool:
+    target, s0 = _finite(rating.get("targetPrice")), _finite(forecast.get("s0"))
+    row = forecast_horizon(forecast, 126) or {}
+    if target is None or s0 is None:
+        return False
+    stance = rating.get("stance")
+    if (stance == "buy" and target <= s0) or (stance == "sell" and target >= s0):
+        return True
+    low, high = _finite(row.get("p5")), _finite(row.get("p95"))
+    return low is not None and high is not None and not low <= target <= high
+
+
+def rating_conflict(rating: dict[str, Any], fusion: dict[str, Any], forecast: dict[str, Any]) -> dict[str, Any] | None:
+    """三类背离：direction / conviction / target。命中返回 `{kind, kinds, stance, lean, score}`。"""
+    stance, lean = rating.get("stance"), fusion.get("lean")
+    kinds: list[str] = []
+    if (stance, lean) in (("buy", "sell"), ("sell", "buy")):
+        kinds.append("direction")
+    conviction, suggested = rating.get("conviction"), fusion.get("suggestedConviction")
+    if isinstance(conviction, int) and isinstance(suggested, int) and conviction > suggested + 1:
+        kinds.append("conviction")
+    if _target_conflict(rating, forecast):
+        kinds.append("target")
+    if not kinds:
+        return None
+    return {"kind": kinds[0], "kinds": kinds, "stance": stance, "lean": lean, "score": fusion.get("score")}
+
+
+def conflict_callout(conflict: dict[str, Any]) -> dict[str, Any]:
+    text = "".join(CONFLICT_TEXT[kind] for kind in conflict["kinds"])
+    return callout("warn", callout_title("ratingConflict"), text)
+
+
+def _calibration_warning(calibration: dict[str, Any]) -> dict[str, Any] | None:
+    if calibration.get("status") != "ok" or calibration.get("verdict") not in ("narrow", "wide"):
+        return None
+    return callout("warn", callout_title("calibration"), f"{calibration.get('text')}：请降低对预测区间宽度的依赖。")
+
+
+def split_model_scenarios(plain: list[Any]) -> tuple[list[Any], dict[str, str]]:
+    """摘出模型写的 scenario，只取每个情景的 assumptions（数值一律以引擎为准）。"""
+    assumptions: dict[str, str] = {}
+    rest: list[Any] = []
+    for block in plain:
+        if isinstance(block, dict) and block.get("type") == "scenario":
+            for item in block.get("scenarios") or []:
+                text = str(item.get("assumptions") or "").strip() if isinstance(item, dict) else ""
+                # 上一次拼装留下的模板假设不算模型原文（再次拼装时仍记 fallback，保持幂等）。
+                if text and item["name"] in SCENARIO_NAMES and text != interp.fallback_scenario_text(item["name"]):
+                    assumptions.setdefault(item["name"], text)
+            continue
+        rest.append(block)
+    return rest, assumptions
+
+
+def build_outlook_section(
+    facts: dict[str, Any],
+    plot: dict[str, Any],
+    rating: dict[str, Any],
+    plain: list[Any],
+    known_ids: set[str],
+    repairs: list[str],
+) -> tuple[list[Any], dict[str, str], dict[str, Any] | None]:
+    """返回 (blocks, interpretation 记录, 评级背离)。"""
+    forecast, fusion = facts.get("forecast") or {}, facts.get("fusion") or {}
+    plain, assumptions = split_model_scenarios(plain)
+    plain, model_bullets = interp.split_falsifiers(plain)
+    extras = [block for block in plain if not interp.is_reserved_callout(block, "outlook")]
+    picked = interp.pick_interpretation(plain, "outlook", known_ids, repairs)
+    falsifiers = interp.pick_falsifiers(model_bullets, known_ids)
+    fallback_items = [{"text": text, "sourceRefs": ["S4"]} for text in interp.fallback_falsifiers(facts)]
+    conflict = rating_conflict(rating, fusion, forecast)
+    blocks: list[Any] = [
+        item
+        for item in (
+            conflict_callout(conflict) if conflict else None,
+            _calibration_warning(facts.get("calibration") or {}),
+        )
+        if item
+    ]
+    blocks += [
+        _metrics(fusion, forecast),
+        picked or interp.interpretation_block("outlook", interp.fallback_outlook(fusion)),
+        _fusion_table(fusion),
+    ]
+    fan = _fan_chart(plot, forecast)
+    if fan is not None:
+        blocks.append(fan)
+    blocks += [_forecast_table(forecast), _ladder_table(facts.get("ladder") or [])]
+    scenario_blocks, scenario_fallback = _scenario_blocks(facts["scenario"], assumptions)
+    blocks += scenario_blocks
+    blocks += [heading(contract()["falsifiers"]["heading"]), {"type": "bullets", "items": falsifiers or fallback_items}]
+    blocks.append(_calibration_table(facts.get("calibration") or {}))
+    ledger = _ledger_table(facts.get("ledger") or {}, forecast)
+    if ledger is not None:
+        blocks.append(ledger)
+    status = {
+        "outlook": "model" if picked else "fallback",
+        "falsifiers": "model" if falsifiers else "fallback",
+        "scenario": "fallback" if scenario_fallback else "model",
+    }
+    return [*blocks, *extras], status, conflict

@@ -480,3 +480,33 @@ describe('BlockFootnote', () => {
     expect(within(list).getByText('28.4')).toBeInTheDocument();
   });
 });
+
+describe('TrustBadge · 研报深度化的「自动汇总」提示', () => {
+  const open = async () => {
+    await userEvent.setup().click(screen.getByTestId('trust-badge'));
+    return screen.getByTestId('trust-badge-panel');
+  };
+
+  it('quality.quant.interpretation 里回退的解读块数写在抽屉里', async () => {
+    render(
+      <TrustBadge
+        quality={makeQuality({ factClaims: 51, factMissing: 3, totalMissing: 3, samples: [sample()] })}
+        quant={{ version: 'quant/v1', status: 'ok', interpretation: { news: 'model', backtest: 'fallback', outlook: 'fallback' } }}
+        reportId="rp_1"
+      />,
+    );
+    expect(within(await open()).getByText('2 处为自动汇总')).toBeInTheDocument();
+  });
+
+  it('全部为模型原文或老报告（无 quant）时不写这一行', async () => {
+    render(
+      <TrustBadge
+        quality={makeQuality({ factClaims: 51, factMissing: 3, totalMissing: 3, samples: [sample()] })}
+        quant={{ version: 'quant/v1', status: 'ok', interpretation: { news: 'model' } }}
+        reportId="rp_1"
+      />,
+    );
+    expect(within(await open()).queryByText(/自动汇总/)).toBeNull();
+  });
+});
+

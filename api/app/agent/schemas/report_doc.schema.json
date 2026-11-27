@@ -864,7 +864,8 @@
             "bar",
             "area",
             "scatter",
-            "waterfall"
+            "waterfall",
+            "band"
           ]
         },
         "title": {

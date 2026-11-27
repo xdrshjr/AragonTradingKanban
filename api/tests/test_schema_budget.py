@@ -108,11 +108,11 @@ def request_factory(tmp_path: Path):
 
 
 def test_current_schema_budget() -> None:
-    """AC-70：`bytes=18392, depth=11, nodes=658, ok=True, headroom=1`。"""
+    """AC-70：`bytes=18412, depth=11, nodes=659, ok=True, headroom=1`。"""
     budget = schema_budget.measure(REAL_SCHEMA, LIMITS)
-    assert budget.bytes == 18392
+    assert budget.bytes == 18412
     assert budget.depth == 11
-    assert budget.nodes == 658
+    assert budget.nodes == 659
     assert budget.ok is True
     assert budget.headroom == 1, "深度余量只有一层——这是本轮最该被看见的数字"
     assert budget.reason() is None

@@ -53,6 +53,35 @@ describe('middleware：/admin、/account 无 Cookie 时重定向到 /login?next=
     expect(response.headers.get('location')).toBeNull();
   });
 
+  /**
+   * ★回归：standalone 模式下 Next 用自身绑定地址构造 `nextUrl`，
+   * 早期实现 `NextResponse.redirect(request.nextUrl.clone())` 会把
+   * `https://localhost:3000/login` 发给浏览器 —— 用户被送到**自己的**本机端口，
+   * 登录页与所有受保护页面直接打不开（生产实测 /account、/admin/*、/arena 全中）。
+   */
+  it('Location 用对外域名，绝不泄漏 standalone 的绑定地址', () => {
+    const request = new NextRequest('http://127.0.0.1:3000/account', {
+      headers: { host: 'aragontrading.online', 'x-forwarded-proto': 'https' },
+    });
+    const response = middleware(request);
+    expect(response.status).toBe(307);
+    const location = response.headers.get('location')!;
+    expect(location).toBe('https://aragontrading.online/login?next=%2Faccount');
+    expect(location).not.toContain('localhost');
+    expect(location).not.toContain('127.0.0.1');
+  });
+
+  it('X-Forwarded-Host 优先于 Host，且取第一个值', () => {
+    const request = new NextRequest('http://127.0.0.1:3000/arena', {
+      headers: {
+        host: '127.0.0.1:3000',
+        'x-forwarded-host': 'aragontrading.online, proxy.internal',
+        'x-forwarded-proto': 'https',
+      },
+    });
+    const location = middleware(request).headers.get('location')!;
+    expect(location).toBe('https://aragontrading.online/login?next=%2Farena');
+  });
   it('不误伤前缀相似的公开路径', () => {
     expect(middleware(req('/administrator')).status).toBe(200);
     expect(middleware(req('/accounts-receivable')).status).toBe(200);

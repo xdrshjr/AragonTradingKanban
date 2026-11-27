@@ -11,7 +11,7 @@ export type Stance = 'buy' | 'hold' | 'sell' | 'watch';
 export type Severity = 'low' | 'medium' | 'high';
 export type Tone = 'info' | 'warn' | 'insight';
 export type MetricTone = 'pos' | 'neg' | 'neutral';
-export type ChartKind = 'line' | 'bar' | 'area' | 'scatter' | 'waterfall';
+export type ChartKind = 'line' | 'bar' | 'area' | 'scatter' | 'waterfall' | 'band';
 export type ReportStatus = 'ready' | 'degraded' | 'provisional' | 'superseded';
 export type RunStatus =
   | 'queued'
@@ -420,6 +420,62 @@ export interface ReportQuality {
    * （**不回填**，界面不显示这一行）。镜像 `schemas/report.py::WorkflowQuality`。
    */
   workflow?: QualityWorkflow | null;
+  /**
+   * ★研报深度化（§4.5）：量化与资讯证据的质量记录。`undefined` = 老报告（五章，**不回填**）。
+   * 读法写死为 `(q.quant ?? null)`；镜像 `schemas/report.py::QuantQuality`。
+   */
+  quant?: ReportQualityQuant | null;
+}
+
+export type QuantStatus = 'ok' | 'partial' | 'unavailable';
+export type InterpretationOrigin = 'model' | 'fallback';
+
+/** 研判一览条的一个维度（后端由 `facts.fusion.dims` 派生，前端**不重算**）。 */
+export interface QuantDigestDim {
+  id: string;
+  label: string;
+  /** `null` ⇒ 数据不足。 */
+  score: number | null;
+  direction?: string | null;
+  available?: boolean;
+  /** 点击后跳转的章节 id。 */
+  section?: string | null;
+  reason?: string | null;
+}
+
+/** `quality.quant.digest`（≤ 1 KB）。字段全部可缺省：旧版本或降级时按缺失渲染。 */
+export interface QuantDigest {
+  score?: number | null;
+  label?: string | null;
+  /** 百分数（85 表示 85%）。 */
+  coverage?: number | null;
+  dispersion?: number | null;
+  band80?: { p10?: number | null; p90?: number | null; text?: string | null } | null;
+  dims?: QuantDigestDim[];
+}
+
+export interface QuantRatingConflict {
+  kind: 'direction' | 'conviction' | 'target';
+  stance?: string;
+  lean?: string;
+  score?: number | null;
+}
+
+/** `quality.quant` —— 与后端 `QuantQuality` 同形；除 `version/status` 外全部可缺省。 */
+export interface ReportQualityQuant {
+  version: string;
+  status: QuantStatus;
+  computedMs?: number;
+  inputs?: { bars?: number; lastBar?: string; adjust?: string; source?: string } | null;
+  news?: { source?: string | null; demo?: boolean; fetched?: number; kept?: number; flagged?: number; fusion?: boolean } | null;
+  backtest?: { strategies?: number; trials?: number; minBars?: number; grade?: string | null } | null;
+  forecast?: { paths?: number; seed?: number; horizons?: number[] } | null;
+  composite?: { score?: number | null; coverage?: number | null; dispersion?: number | null; stanceLean?: string | null } | null;
+  /** 每个模型解读块是模型原文还是系统回退文案。 */
+  interpretation?: Record<string, InterpretationOrigin> | null;
+  ratingConflict?: QuantRatingConflict | null;
+  digest?: QuantDigest | null;
+  levels?: { kind: string; price: number; touches?: number | null }[] | null;
 }
 
 export type WorkflowAdherence = 'full' | 'partial' | 'none' | 'unreported';

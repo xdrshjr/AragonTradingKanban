@@ -1,6 +1,6 @@
 'use client';
 
-import { ChevronDown, LogOut, ShieldCheck, UserRound } from 'lucide-react';
+import { ChevronDown, CreditCard, LogOut, ShieldCheck, Sparkles, UserRound } from 'lucide-react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -8,6 +8,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { isGuest, useAuthActions, useAuthUi, useCan, useMe } from '@/lib/auth';
 import { cn } from '@/lib/cn';
 import { copy } from '@/lib/copy';
+import { copyBilling } from '@/lib/copy.billing';
 import type { AuthUser } from '@/lib/types';
 
 import { notify } from '../ui/Toast';
@@ -122,6 +123,16 @@ function SignedInMenu({ user }: { user: AuthUser }) {
           <Link href="/account" role="menuitem" className={ITEM_CLASS} onClick={() => close(false)}>
             <UserRound className="size-3.5" aria-hidden="true" />
             {copy.auth.menu.account}
+          </Link>
+          {/* ★订阅中心入口：/billing 与 /pricing 此前只被付费页内部互相链接，
+              站内没有任何从「用户可见位置」出发的链接，等于买不了。 */}
+          <Link href="/billing" role="menuitem" className={ITEM_CLASS} onClick={() => close(false)}>
+            <CreditCard className="size-3.5" aria-hidden="true" />
+            {copyBilling.nav.billing}
+          </Link>
+          <Link href="/pricing" role="menuitem" className={ITEM_CLASS} onClick={() => close(false)}>
+            <Sparkles className="size-3.5" aria-hidden="true" />
+            {copyBilling.nav.pricing}
           </Link>
           {canAdmin ? (
             <Link href="/admin" role="menuitem" className={ITEM_CLASS} onClick={() => close(false)}>

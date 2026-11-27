@@ -14,7 +14,16 @@ from typing import Any, Generic, TypeVar
 
 from ...config import get_settings
 from ...logging import get_logger
-from .base import BarRow, BarsResult, FundamentalPeriod, ProviderError, ProviderErrorKind, QuoteRow, SymbolHit
+from .base import (
+    BarRow,
+    BarsResult,
+    FundamentalPeriod,
+    NewsRow,
+    ProviderError,
+    ProviderErrorKind,
+    QuoteRow,
+    SymbolHit,
+)
 
 logger = get_logger("market_data")
 
@@ -72,10 +81,18 @@ class ProviderRegistry:
         method: str,
         *args: Any,
         symbol_hint: str = "",
+        require: str | None = None,
+        timeout: float | None = None,
         **kwargs: Any,
     ) -> ChainResult[Any]:
+        """`require` skips providers lacking that optional capability *silently* — not
+        implementing `news` is not a fault, so it must not litter the warnings.
+        `timeout` overrides the per-attempt budget for one call family."""
         warnings: list[str] = []
+        budget = timeout or self.timeout
         for name, provider in self._instances.items():
+            if require is not None and not callable(getattr(provider, require, None)):
+                continue
             if name == "synthetic" and not self.allow_synthetic:
                 warnings.append("synthetic 已被 ALLOW_SYNTHETIC=0 禁用")
                 continue
@@ -88,9 +105,9 @@ class ProviderRegistry:
                 continue
             try:
                 call = getattr(provider, method)
-                value = await asyncio.wait_for(asyncio.to_thread(call, *args, **kwargs), timeout=self.timeout)
+                value = await asyncio.wait_for(asyncio.to_thread(call, *args, **kwargs), timeout=budget)
             except TimeoutError:
-                warnings.append(f"{name}: 超时（>{self.timeout:.0f}s）")
+                warnings.append(f"{name}: 超时（>{budget:.0f}s）")
                 logger.warning("provider %s %s timed out for %s", name, method, symbol_hint)
                 continue
             except ProviderError as exc:
@@ -135,6 +152,18 @@ class ProviderRegistry:
 
     async def fundamentals(self, symbol: str, periods: int = 8) -> ChainResult[list[FundamentalPeriod]]:
         return await self._try_chain("fundamentals", symbol, periods, symbol_hint=symbol)
+
+    async def news(self, symbol: str, limit: int = 60, since_ts: int = 0) -> ChainResult[list[NewsRow]]:
+        """Headlines from the first provider that both implements `news` and has data.
+
+        Time-boxed by `NEWS_TIMEOUT_SEC`. Not capped by `provider_timeout_sec` (spec §5.1 said
+        "take the smaller"): E-RD-1..3 measured 巨潮 announcements at ≈10 s, so a 10 s cap would
+        make announcements unreachable. The cap that matters is the provider's own deadline.
+        """
+        budget = float(getattr(get_settings(), "news_timeout_sec", 8.0))
+        return await self._try_chain(
+            "news", symbol, limit, since_ts, symbol_hint=symbol, require="news", timeout=budget,
+        )
 
 
 _registry: ProviderRegistry | None = None

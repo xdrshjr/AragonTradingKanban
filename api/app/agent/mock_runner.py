@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from ..logging import get_logger
+from .mock_depth import depth_sections, load_depth_files
 from .runner_base import AgentError, AgentEvent, AgentEventType, AgentRequest, AgentResult, AgentUsage
 
 logger = get_logger("mock_runner")
@@ -167,7 +168,7 @@ class MockRunner:
             yield event
 
         await asyncio.sleep(self.stage_delay)
-        doc = build_mock_document(snapshot)
+        doc = build_mock_document(snapshot, extra_sections=depth_sections(*load_depth_files(request.workspace)))
         usage = AgentUsage(input_tokens=0, output_tokens=0, total_tokens=0, turns=6, tool_calls=len(stages))
         yield AgentEvent(
             AgentEventType.log,
@@ -277,8 +278,14 @@ def _market_analysis(snapshot: dict[str, Any]) -> list[dict[str, str]]:
     }]
 
 
-def build_mock_document(snapshot: dict[str, Any]) -> dict[str, Any]:
-    """Turn a snapshot into a schema-valid `aragon.research.report/v1` document."""
+def build_mock_document(
+    snapshot: dict[str, Any], *, extra_sections: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Turn a snapshot into a schema-valid `aragon.research.report/v1` document.
+
+    `extra_sections`：八章模式下 news / technicals / outlook 里模型该写的短块（`mock_depth`）；
+    非空时估值章不再写三情景（三情景只在综合研判章出现，§3.3）。
+    """
     instrument = snapshot.get("instrument") or {}
     quote = snapshot.get("quote") or {}
     performance = snapshot.get("performance") or {}
@@ -495,7 +502,7 @@ def build_mock_document(snapshot: dict[str, Any]) -> dict[str, Any]:
                 ],
             }
         )
-    if target:
+    if target and not extra_sections:
         base_price = target
         valuation_blocks.append(
             {
@@ -627,7 +634,7 @@ def build_mock_document(snapshot: dict[str, Any]) -> dict[str, Any]:
             "本段为示例模式自动生成，用于演示阅读体验。"
         )[:600],
         "keyMetrics": key_metrics,
-        "sections": sections,
+        "sections": [*sections, *(extra_sections or [])],
         "risks": risks,
         "sources": [
             {

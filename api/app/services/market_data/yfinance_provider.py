@@ -8,6 +8,7 @@ from typing import Any
 from .base import (
     BarRow,
     FundamentalPeriod,
+    NewsRow,
     ProviderError,
     ProviderErrorKind,
     ProviderUnavailable,
@@ -22,6 +23,46 @@ def to_yahoo_symbol(symbol: str) -> str:
     if clean.endswith(".SH"):
         return f"{clean[:-3]}.SS"
     return clean
+
+
+def _yf_epoch(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return int(value)
+    text = str(value or "").strip()
+    if not text:
+        return None
+    try:
+        moment = datetime.fromisoformat(text.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return int((moment if moment.tzinfo else moment.replace(tzinfo=UTC)).timestamp())
+
+
+def news_row_from_item(item: Any) -> NewsRow | None:
+    """Adapt either `Ticker.news` shape; anything unparsable is dropped (returns None).
+
+    old: `{title, publisher, link, providerPublishTime}`
+    new: `{content: {title, summary, pubDate, provider: {displayName}, canonicalUrl: {url}}}`
+    """
+    if not isinstance(item, dict):
+        return None
+    content = item.get("content")
+    if isinstance(content, dict):
+        provider = content.get("provider") if isinstance(content.get("provider"), dict) else {}
+        link = content.get("canonicalUrl") if isinstance(content.get("canonicalUrl"), dict) else {}
+        title, stamp = content.get("title"), _yf_epoch(content.get("pubDate") or content.get("displayTime"))
+        publisher, summary, url = provider.get("displayName"), content.get("summary"), link.get("url")
+    else:
+        title, stamp = item.get("title"), _yf_epoch(item.get("providerPublishTime"))
+        publisher, summary, url = item.get("publisher"), item.get("summary"), item.get("link")
+    if not isinstance(title, str) or not title.strip() or stamp is None:
+        return None
+    return NewsRow(
+        title=title.strip(), published_at=stamp, publisher=str(publisher or "").strip(),
+        summary=str(summary or "").strip(), url=str(url).strip() if url else None, kind="news",
+    )
 
 
 class YFinanceProvider:
@@ -161,3 +202,16 @@ class YFinanceProvider:
                 )
             )
         return out
+
+    def news(self, symbol: str, limit: int, since_ts: int) -> list[NewsRow]:
+        yf = self._yf()
+        try:
+            raw = yf.Ticker(to_yahoo_symbol(symbol)).news
+        except Exception as exc:
+            raise ProviderError(ProviderErrorKind.network, str(exc)[:200], provider=self.name) from exc
+        rows = [row for item in raw or [] if (row := news_row_from_item(item)) is not None]
+        rows = [row for row in rows if row.published_at >= since_ts]
+        if not rows:
+            raise ProviderError(ProviderErrorKind.notfound, f"no headlines for {symbol}", provider=self.name)
+        rows.sort(key=lambda row: row.published_at, reverse=True)
+        return rows[:limit]

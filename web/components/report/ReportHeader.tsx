@@ -2,13 +2,15 @@
 
 import { Clock, Download, ListTree, MessageCircleQuestion, RefreshCw } from 'lucide-react';
 import dynamic from 'next/dynamic';
-import { useCallback, useRef, useState, type RefObject } from 'react';
+import { useCallback, useEffect, useState, type RefObject } from 'react';
 
 import { cn } from '@/lib/cn';
 import { copy } from '@/lib/copy';
+import { sectionShortLabel } from '@/lib/evidence';
 import { costLabel, relativeTime } from '@/lib/format';
 import { missingCounts } from '@/lib/grounding';
 import type { ReportDetail } from '@/lib/types';
+import { useScrollEdges } from '@/lib/useScrollEdges';
 import { GenerateButton } from '../generation/GenerateButton';
 import { Badge, Tag } from '../ui/Badge';
 import { IconButton } from '../ui/Button';
@@ -118,6 +120,7 @@ function ReportMetadata({
           // ★v12（S3/S4）：格式收敛与"从正文还原"与接地率同处一个抽屉（见 TrustBadge 注释）。
           clamp={summary.quality.clamp ?? null}
           salvage={summary.quality.salvage ?? null}
+          quant={summary.quality.quant ?? null}
           reportId={summary.id}
           onJump={onJump}
         />
@@ -202,7 +205,14 @@ function SectionNavigation({
 }: ReportHeaderProps) {
   const sections = detail.doc.sections;
   const [showToc, setShowToc] = useState(false);
-  const tabsRef = useRef<HTMLDivElement>(null);
+  const { ref: tabsRef, edges } = useScrollEdges<HTMLDivElement>(sections.length);
+
+  // 八章在窄栏里放不下：切换章节（含深链 / 键盘 / 目录跳转）后把激活项滚进视野，
+  // 否则第 7、8 个 Tab 会被切到视口外而读者不自知。
+  useEffect(() => {
+    const target = tabsRef.current?.querySelector<HTMLElement>(`#report-tab-${CSS.escape(activeSection)}`);
+    target?.scrollIntoView?.({ inline: 'center', block: 'nearest' });
+  }, [activeSection, tabsRef]);
 
   /**
    * §11.1 / AC-16: the section tabs are reachable and switchable with the
@@ -238,12 +248,13 @@ function SectionNavigation({
       onNavigate(target);
       tabsRef.current?.querySelector<HTMLElement>(`#report-tab-${CSS.escape(target)}`)?.focus();
     },
-    [sections, onNavigate],
+    [sections, onNavigate, tabsRef],
   );
 
   return (
     <>
       <div data-print="hide" className="report-tabs flex items-center gap-2 pb-1.5">
+        <div className="relative min-w-0 flex-1">
         <div
           role="tablist"
           ref={tabsRef}
@@ -266,10 +277,14 @@ function SectionNavigation({
               active={activeSection === section.id}
               onSelect={onNavigate}
               controls={`report-section-${section.id}`}
+              short={sectionShortLabel(section.id)}
             >
               {section.title}
             </SectionTab>
           ))}
+        </div>
+        {edges.left ? <span aria-hidden="true" data-testid="tabs-fade-left" className="table-fade table-fade-left" /> : null}
+        {edges.right ? <span aria-hidden="true" data-testid="tabs-fade-right" className="table-fade table-fade-right" /> : null}
         </div>
         <IconButton
           label={copy.report.toc}
@@ -361,12 +376,15 @@ function SectionTab({
   active,
   onSelect,
   controls,
+  short,
   children,
 }: {
   id: string;
   active: boolean;
   onSelect: (id: string) => void;
   controls?: string;
+  /** 窄容器下的短标签（契约 `sections.*.short`）；完整标题始终是可访问名称。 */
+  short?: string | null;
   children: React.ReactNode;
 }) {
   return (
@@ -376,6 +394,7 @@ function SectionTab({
       id={`report-tab-${id}`}
       aria-selected={active}
       aria-controls={controls}
+      aria-label={short && typeof children === 'string' ? children : undefined}
       tabIndex={active ? 0 : -1}
       onClick={() => onSelect(id)}
       className={cn(
@@ -385,7 +404,14 @@ function SectionTab({
           : 'text-[var(--text-tertiary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-secondary)]',
       )}
     >
-      {children}
+      {short ? (
+        <>
+          <span aria-hidden="true" className="tab-full">{children}</span>
+          <span aria-hidden="true" className="tab-short">{short}</span>
+        </>
+      ) : (
+        children
+      )}
       {active ? (
         <span
           aria-hidden="true"
