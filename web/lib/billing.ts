@@ -10,11 +10,13 @@
 
 import { makeRequest, queryString, type ApiContext } from './api';
 import type {
+  BillingBalance,
   BillingCreateOrderBody,
   BillingEntitlement,
   BillingOrder,
   BillingOrderCreated,
   BillingOrderList,
+  BillingPlanKind,
   BillingPlanList,
   BillingReceipt,
 } from './types';
@@ -23,8 +25,31 @@ export function createBillingApi(ctx: ApiContext = {}) {
   const request = makeRequest(ctx);
 
   return {
-    /** 在架套餐目录。**游客可读**（`billing.read` 授予 guest），定价页靠它首屏直出。 */
-    plans: () => request<BillingPlanList>('/billing/plans'),
+    /**
+     * 在架商品目录。**游客可读**（`billing.read` 授予 guest），定价页靠它首屏直出。
+     *
+     * `kind` 默认 `'plan'`（订阅套餐）；`'credit'` 是充值页的额度包目录。
+     * 服务端默认值同源，所以既有调用点的行为一字不变。
+     */
+    plans: (kind: BillingPlanKind = 'plan') =>
+      request<BillingPlanList>(`/billing/plans${queryString({ kind })}`),
+
+    /**
+     * bonus 余额与按原因明细（`GET /billing/balance`）。
+     *
+     * 余额卡片的**唯一**数据源：`/billing/me` 里没有任何 bonus 字段，
+     * 没有这条接口就只能显示硬编码的 0。服务端钉了 `no-store`。
+     */
+    balance: () => request<BillingBalance>('/billing/balance'),
+
+    /**
+     * 回源支付参数（`GET /billing/orders/{id}/pay-params`，D-28-25）。
+     *
+     * 只读幂等：不建单、不改状态、不写事件。`sessionStorage` 丢失（新标签页 /
+     * 隐私模式）时收银台靠它把二维码找回来。
+     */
+    payParams: (orderId: string) =>
+      request<BillingOrderCreated>(`/billing/orders/${encodeURIComponent(orderId)}/pay-params`),
 
     /** 当前权益。服务端钉了 `Cache-Control: no-store`，买完立刻变。 */
     me: () => request<BillingEntitlement>('/billing/me'),
@@ -110,6 +135,41 @@ export function takeCheckoutParams(outTradeNo: string): BillingOrderCreated | nu
   } catch {
     return null;
   }
+}
+
+/**
+ * 后端错误码 `feature_not_in_plan` 的判定（`spec §28.10.3.5` (c)，P2-6）。
+ *
+ * **为什么必须显式判定**：导出是**浏览器下载**语义 —— 403 不会触发下载失败提示，
+ * 只会静默什么都不发生。所以每个导出入口都要先经它判断，再弹 `FeatureUpsellDialog`。
+ * **不接受让 403 静默。**
+ *
+ * Args:
+ *   error: `catch` 到的任意错误。
+ *
+ * Returns:
+ *   是否为「当前套餐不含该能力」。
+ */
+export function isFeatureDenied(error: unknown): boolean {
+  const code = (error as { code?: string } | null)?.code;
+  return code === 'feature_not_in_plan';
+}
+
+/** `feature_not_in_plan` 的 `detail`（升级引导所需的升级目标）；取不到返回 `null`。 */
+export function featureDeniedDetail(error: unknown): {
+  feature: string;
+  planId: string;
+  requiredPlanId: string | null;
+} | null {
+  if (!isFeatureDenied(error)) return null;
+  const raw = (error as { detail?: unknown }).detail;
+  if (!raw || typeof raw !== 'object') return null;
+  const detail = raw as Record<string, unknown>;
+  return {
+    feature: String(detail.feature ?? ''),
+    planId: String(detail.planId ?? 'free'),
+    requiredPlanId: detail.requiredPlanId ? String(detail.requiredPlanId) : null,
+  };
 }
 
 /** 浏览器实例（Cookie 由浏览器自带）。 */

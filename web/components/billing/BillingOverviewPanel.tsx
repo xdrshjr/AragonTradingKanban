@@ -68,6 +68,41 @@ export function BillingOverviewPanel() {
         />
       </div>
 
+      {/* ★D-28-26（G-5）：三张金额卡回答「退了多少」，而原来只有 `paid` 计数。
+          口径与后端逐字一致：三者都按实收 `COALESCE(paid_cents, amount_cents)`。 */}
+      <div className="grid gap-3 sm:grid-cols-3">
+        <StatCard label={t.gross} value={yuan(data.grossCents)} hint={t.paidCount} />
+        <StatCard label={t.refunded} value={yuan(data.refundedCents)} hint={t.refundedCount} />
+        <StatCard label={t.net} value={yuan(data.netCents)} hint={`${t.gross} − ${t.refunded}`} />
+      </div>
+
+      <AdminCard title={t.revenueByPlan}>
+        {data.revenueByPlan.length === 0 ? (
+          <p className="py-4 text-center text-[12px] text-[var(--text-tertiary)]">{t.revenueByPlanEmpty}</p>
+        ) : (
+          <table className="w-full text-[12px]">
+            <thead>
+              <tr className="text-[11px] text-[var(--text-tertiary)]">
+                <th className="pb-1.5 text-left font-medium">{copyBillingAdmin.plans.name}</th>
+                <th className="pb-1.5 text-right font-medium">{t.paidCount}</th>
+                <th className="pb-1.5 text-right font-medium">{t.refundedCount}</th>
+                <th className="pb-1.5 text-right font-medium">{t.net}</th>
+              </tr>
+            </thead>
+            <tbody>
+              {data.revenueByPlan.map((row) => (
+                <tr key={row.planId} className="border-t border-[var(--border-subtle)]">
+                  <td className="py-1.5 text-[var(--text-secondary)]">{row.planName}</td>
+                  <td className="num py-1.5 text-right text-[var(--text-primary)]">{row.paidCount}</td>
+                  <td className="num py-1.5 text-right text-[var(--text-primary)]">{row.refundedCount}</td>
+                  <td className="num py-1.5 text-right text-[var(--text-primary)]">{yuan(row.netCents)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </AdminCard>
+
       <AdminCard title={t.series} aside={<span className="num text-[11.5px] text-[var(--text-tertiary)]">{yuan(data.series.reduce((sum, p) => sum + p.cents, 0))}</span>}>
         {data.series.every((point) => point.cents === 0) ? (
           <p className="py-6 text-center text-[12px] text-[var(--text-tertiary)]">{t.noRevenue}</p>

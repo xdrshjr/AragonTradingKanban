@@ -145,14 +145,30 @@ def _assert_billing_ready(db: Session) -> None:
 
 
 def _resolve_plan_for_kind(db: Session, plan_id: str, kind: str) -> Plan:
-    """套餐校验（§28.3.1 规则 2 / P1-9）。
+    """套餐校验（§28.3.1 规则 2 / P1-9 / D-28-21）。
 
     `free` 不可购买；`credit` 还要求 `price_cents > 0` 且至少有一个赠送额度 ——
     否则"充值 0 元买 0 次"会变成一条无意义的订单行。
 
+    ★D-28-21（G-1b 资损口）：**订单 `kind` 必须与套餐 `kind` 一致**。没有这条校验时，
+    `kind='subscribe'` 可以拿 0.1 元的额度包下出一张订阅单，`_upsert_subscription()`
+    会照常建出一条 30 天订阅 —— 花一分钱买到整档套餐。它排在最后一条的原因是
+    **只有**它拦得住 `pro`（`grant_report=50>0`，前面几条校验全部通过，AC-338）。
+
+    `kind='renew'` 与 `kind='subscribe'` 同属订阅类，`expected` 都是 `'plan'`：
+    续费只能续订阅，不能拿额度包续出一个周期。
+
+    Args:
+        db: 请求级会话。
+        plan_id: 套餐 id。
+        kind: `subscribe` / `renew` / `credit`。
+
+    Returns:
+        可购买的套餐行。
+
     Raises:
         PlanNotFound: 不存在或已下架。
-        PlanNotPurchasable: `free`，或额度包没有可买的内容。
+        PlanNotPurchasable: `free`、无内容，或 `kind` 与套餐类型不匹配。
     """
     plan = billing_plans.get_active(db, plan_id)
     if plan is None:
@@ -161,7 +177,42 @@ def _resolve_plan_for_kind(db: Session, plan_id: str, kind: str) -> Plan:
         raise PlanNotPurchasable(plan_id=plan_id)
     if kind == "credit" and int(plan.period_grant_report) <= 0 and int(plan.period_grant_deep_ask) <= 0:
         raise PlanNotPurchasable(plan_id=plan_id)
+    # `getattr` 而不是 `plan.kind`：`BuiltinPlan`（兜底常量）没有该字段，直接点属性
+    # 会在"套餐被删、走兜底"的路径上 AttributeError —— 那正是最不该崩的路径。
+    # 另一层用意（P0-2）：本行在迁移 0014 之前也必须能跑，所以列不存在时按 'plan' 兜底。
+    expected = "credit" if kind == "credit" else "plan"
+    if getattr(plan, "kind", "plan") != expected:
+        raise PlanNotPurchasable(plan_id=plan_id)
     return plan
+
+
+def _mark_pending(db: Session, order: PaymentOrder) -> None:
+    """把订单置 `pending`（D-28-22 的唯一写入点）。
+
+    清扫第 3 步（漏单补偿）只查 `pending`，而 v2 全仓没有任何代码写 `pending`，
+    那一步是死代码 —— 于是"付了钱没到账"这个第一大客诉的自愈路径从未运行过（G-2）。
+
+    三个判断一个都不能省：
+
+    * **只在拿到真实支付参数之后**（`response is not None`）：网关没回参数等于用户没拿到
+      二维码，那张单没有"离站去付款"的语义，保持 `created` 才能被第 1 步按 TTL 正常过期。
+    * **只对 `zpay` 快照**：mock 的支付动作是同页面点按钮、同步完成，"离站"从未发生；
+      写 `pending` 只会让第 3 步对 mock 单做无意义查询。
+    * **用 `order.provider`（快照）而不是 `current_provider_name()`**：状态描述的是
+      "这张单当时发生了什么"，用当前通道判断会让历史单在新设置下改变含义。
+
+    **为什么不加 `pending` 事件**：`PAYMENT_EVENT_KINDS` 是带 `CheckConstraint` 的封闭
+    词表，加一个值要同时改 3 处并写一条迁移；而"用户去付款了"这一事实零账务价值 ——
+    `created` 事件已经记录了这张单的产生。**状态的语义不靠事件表达。**
+
+    Args:
+        db: 请求级会话（本函数只 `flush`，提交由调用方决定）。
+        order: 已拿到支付参数的订单。
+    """
+    if order.provider != "zpay" or order.status != "created":
+        return
+    order.status = "pending"
+    db.flush()
 
 
 def _find_reusable(db: Session, user_id: str, plan_id: str, kind: str, now: datetime) -> PaymentOrder | None:
@@ -230,6 +281,12 @@ def create_order(
         # 回 None 会让“双击下单”走到收银台后看不到二维码/链接（前端只能拿到一张什么都没有的订单）。
         # 重取是幂等的：真实通道下同一 `out_trade_no` 向网关重新要一次付款码不会多出一笔账。
         response = _provider_response(db, reusable, plan, device=device)
+        # ★P1-4（v4）：**复用分支也必须置 `pending`**。双击、刷新重下、换设备重新打开
+        # 那一单走的都是这条路径：支付参数拿到了、用户也真去付款了，订单却还是 `created`
+        # ⇒ 清扫第 3 步永远扫不到它，G-2 在"最常见的路径"上依然没修好。
+        if response is not None:
+            _mark_pending(db, reusable)
+            db.commit()
         return OrderCreation(order=reusable, response=response, reused=True)
 
     provider_name = payment_provider.current_provider_name(db)
@@ -255,6 +312,10 @@ def create_order(
     db.commit()
 
     response = _provider_response(db, order, plan, device=device)
+    if response is not None:
+        # D-28-22：新建路径的 `pending` 写入点（见 `_mark_pending` 的说明）。
+        _mark_pending(db, order)
+        db.commit()
     return OrderCreation(order=order, response=response, reused=False)
 
 def _provider_response(

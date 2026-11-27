@@ -40,6 +40,7 @@ from ..models import Instrument, Run, RunEvent
 from ..schemas.run import ACTIVE, STAGE_BOUNDS, STAGE_ORDER, STAGE_START, stage_end_pct, stage_label
 from ..security.principal import SYSTEM, Principal
 from . import (
+    billing_entitlements,
     cost_service,
     quota_service,
     report_service,
@@ -341,6 +342,26 @@ class RunManager:
 
         if report_service.active_run_for(session, instrument.id) is not None:
             raise workflow_trial.conflict_for(session, instrument, trial is not None)  # RW2-8
+
+        # ★D-28-24 闸门二（G-4）：**两层并列**，先每用户、再全站。
+        #
+        # 每用户上限 = `min(MAX_CONCURRENT_RUNS, feature_limit('concurrency', 1))`：
+        # free/basic 是 1，pro/enterprise 是 2。`min()` 只降不升 —— 全站信号量
+        # 仍是 `MAX_CONCURRENT_RUNS`（`:189`），任何"高级版并发 5"在这台 2 vCPU 的
+        # 单 worker 机器上都是假的承诺（AC-357 守住全站上限）。
+        #
+        # 全站那一道**保留原样**：它是单 worker 不变量的直接后果，不能因为"已经按用户
+        # 限过"就放宽。两道闸门共用同一个错误码，`detail.limit` 报告实际生效的那个。
+        if actor is not None and actor.kind == "user" and actor.user_id:
+            per_user_limit = min(
+                MAX_CONCURRENT_RUNS,
+                billing_entitlements.feature_limit(session, actor.user_id, "concurrency", 1),
+            )
+            too_many_own = report_service.count_active_runs_for(session, actor.user_id)
+            if per_user_limit < MAX_CONCURRENT_RUNS and too_many_own >= per_user_limit:
+                from ..errors import TooManyRuns
+
+                raise TooManyRuns(detail={"retryAfterMs": 15000, "limit": per_user_limit})
         if report_service.count_active_runs(session) >= MAX_CONCURRENT_RUNS:
             from ..errors import TooManyRuns
 

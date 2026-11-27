@@ -167,3 +167,38 @@ class SubscriptionConflict(Conflict):
     def __init__(self, message: str | None = None, *, active_id: str = "", **kwargs) -> None:
         super().__init__(message, detail={"activeId": active_id}, **kwargs)
 
+
+class FeatureNotInPlan(AppError):
+    """当前套餐不含该能力（403 `feature_not_in_plan`，D-28-24 / §28.10.3.5）。
+
+    `detail` 三个字段固定：`feature`（哪个能力）、`planId`（你现在是什么套餐，
+    guest 恒为 `free`）、`requiredPlanId`（升到哪一档就有，由 `billing_plans`
+    按 `tier` 升序**推导**，不硬编码 —— 管理员新建一档套餐就能自动成为升级目标）。
+
+    落在计费域而不是 `errors.py`：后者是通用域且已 804 行，而计费域的 19 个错误类
+    全在本模块（P1-1）。新类还必须进 `billing_service.__all__` 才能被路由导入。
+    """
+
+    code = "feature_not_in_plan"
+    status_code = 403
+    message = "当前套餐不包含该功能"
+
+    def __init__(
+        self,
+        message: str | None = None,
+        *,
+        feature: str = "",
+        plan_id: str = "free",
+        required_plan_id: str | None = None,
+        **kwargs,
+    ) -> None:
+        super().__init__(
+            message,
+            detail={
+                "feature": feature,
+                "planId": plan_id,
+                "requiredPlanId": required_plan_id,
+            },
+            **kwargs,
+        )
+

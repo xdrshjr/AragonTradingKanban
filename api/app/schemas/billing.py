@@ -20,6 +20,8 @@ class PlanOut(BaseModel):
 
     id: str
     name: str
+    #: `plan` = 订阅套餐（定价页），`credit` = 一次性额度包（充值页）—— D-28-20。
+    kind: str = "plan"
     tier: int
     priceCents: int
     periodDays: int
@@ -36,6 +38,38 @@ class PlanListOut(BaseModel):
     """`GET /billing/plans` 的响应外层（既有列表端点都是 `{items: [...]}` 形状）。"""
 
     items: list[PlanOut]
+
+
+class BalanceItemOut(BaseModel):
+    """一项资源的**可用余额**（`source='bonus'` 池，跨天保留）。"""
+
+    resource: str
+    balance: int
+
+
+class BalanceReasonOut(BaseModel):
+    """按 `reason` 拆分的充值明细（充值页的"明细入口"消费它）。"""
+
+    reason: str
+    resource: str
+    amount: int
+    lastAt: str | None = None
+
+
+class BalanceOut(BaseModel):
+    """`GET /billing/balance`：**余额卡片的唯一数据源**（★v4 / P1-8）。
+
+    `EntitlementOut` 没有 bonus 字段（E-R27），所以"充值完能看见东西"这件事
+    必须有一条自己的接口 —— 否则余额卡只能显示硬编码的 0。
+    零新表：直接复用 `quota_service` 的 `source='bonus'` 求和。
+    """
+
+    #: 报告次数余额（不限量套餐的用户该值是 bonus 池，不含当日额度）。
+    report: int
+    #: 深度追问次数余额。
+    deepAsk: int
+    #: 按原因拆分（`credit_purchase` / `admin_grant` / `admin_revoke` …）。
+    byReason: list[BalanceReasonOut] = Field(default_factory=list)
 
 
 class EntitlementOut(BaseModel):

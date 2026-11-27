@@ -1549,6 +1549,13 @@ export interface AdminOverview {
 /** `mock` = 模拟支付（出厂默认）；`zpay` = 真实网关。 */
 export type BillingProvider = 'mock' | 'zpay';
 
+/**
+ * 商品类型（镜像 `models.billing.PLAN_KINDS`，D-28-20）：
+ * `plan` = 订阅套餐（定价页），`credit` = 一次性额度包（充值页）。
+ * 一张表两类商品，下单时 `order.kind` 必须与它匹配（D-28-21 的资损口）。
+ */
+export type BillingPlanKind = 'plan' | 'credit';
+
 /** 订单类型：`subscribe`/`renew` 买周期，`credit` 买额度包（不建订阅）。 */
 export type BillingOrderKind = 'subscribe' | 'renew' | 'credit';
 
@@ -1567,6 +1574,7 @@ export type BillingSubscriptionStatus = 'pending' | 'active' | 'expired' | 'canc
 export interface BillingPlan {
   id: string;
   name: string;
+  kind: BillingPlanKind;
   tier: number;
   priceCents: number;
   periodDays: number;
@@ -1581,6 +1589,39 @@ export interface BillingPlan {
 
 export interface BillingPlanList {
   items: BillingPlan[];
+}
+
+/** 镜像 `BalanceReasonOut`：充值明细的一条（按 `reason` + `resource` 聚合）。 */
+export interface BillingBalanceReason {
+  reason: string;
+  resource: 'report' | 'deep_ask';
+  amount: number;
+  lastAt: string | null;
+}
+
+/**
+ * 镜像 `BalanceOut`（`GET /billing/balance`）。
+ *
+ * **为什么需要它**：`BillingEntitlement` 里没有任何 bonus 字段，
+ * 所以"充值完能看见东西"只能靠这条独立接口 —— 否则余额卡只能显示硬编码的 0。
+ * 两个数字都是 `source='bonus'` 池（跨天保留），`byReason` 是明细入口的数据源。
+ */
+export interface BillingBalance {
+  report: number;
+  deepAsk: number;
+  byReason: BillingBalanceReason[];
+}
+
+/**
+ * 镜像 `FeatureNotInPlan` 的 `detail`（403 `feature_not_in_plan`）。
+ *
+ * 前端靠 `requiredPlanId` 指路而不是硬编码"升到基础版"：管理员新建一档含该能力的
+ * 套餐后，升级目标会自动跟着变。
+ */
+export interface BillingFeatureDeniedDetail {
+  feature: string;
+  planId: string;
+  requiredPlanId: string | null;
 }
 
 /** 镜像 `EntitlementOut`：`/billing/me` 与支付成功后的响应。 */
@@ -1674,6 +1715,7 @@ export interface BillingCreateOrderBody {
 export interface AdminBillingPlan {
   id: string;
   name: string;
+  kind: BillingPlanKind;
   tier: number;
   priceCents: number;
   periodDays: number;
@@ -1694,6 +1736,7 @@ export interface AdminBillingPlanList {
 
 export interface AdminBillingPlanBody {
   name: string;
+  kind?: BillingPlanKind;
   tier: number;
   priceCents: number;
   periodDays?: number;
@@ -1778,11 +1821,25 @@ export interface AdminBillingOrderList {
   nextCursor: string | null;
 }
 
+/** 镜像 `PlanRevenueOut`：按套餐的收入分解（D-28-26）。 */
+export interface AdminBillingPlanRevenue {
+  planId: string;
+  planName: string;
+  paidCount: number;
+  refundedCount: number;
+  netCents: number;
+}
+
 export interface AdminBillingOverview {
   todayCents: number;
   monthCents: number;
   activeSubscriptions: number;
   byPlan: { planId: string; count: number }[];
+  /** `gross` 含已退款的单（它曾经是收入）；`net = gross - refunded`。 */
+  grossCents: number;
+  refundedCents: number;
+  netCents: number;
+  revenueByPlan: AdminBillingPlanRevenue[];
   pendingOrders: number;
   payingUsers: number;
   totalUsers: number;

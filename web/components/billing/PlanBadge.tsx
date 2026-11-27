@@ -30,6 +30,10 @@ export function PlanBadge({ planId, planName, linkable = true, className }: Plan
   // 游客（未登录）也走同一个判断：没有会话就没有订阅，头部不该出现徽标。
   if (!me.authenticated) return null;
   if (!planId || planId === 'free') return null;
+  // ★P2-5：`credit` 单**不建订阅**（AC-341），而本组件的数据源是订阅，所以这个分支
+  // 当前不可达。保留它纯粹是防御"将来有人给充值加一条订阅"时不要在头部画出一个
+  // 名叫「轻量额度包」的套餐徽标 —— 那会让用户以为额度包自动续费。
+  if (planId.startsWith('credit')) return null;
 
   const label = planName || planId;
   const Icon = planId === 'enterprise' ? Crown : Sparkles;

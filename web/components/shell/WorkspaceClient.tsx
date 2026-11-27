@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, ApiError } from '@/lib/api';
 import { isGuest, useAuthActions, useAuthUi, useCan, useGenerationGate, useMe } from '@/lib/auth';
 import { copy } from '@/lib/copy';
-import { exportFilenameHint, triggerDownload } from '@/lib/download';
+import { downloadExport, exportFilenameHint, type ExportDenied } from '@/lib/download';
 import { modifierLabel, useHotkeys } from '@/lib/keyboard';
 import { libraryHref } from '@/lib/library';
 import {
@@ -46,6 +46,17 @@ const CostPanel = dynamic(() => import('../cost/CostPanel').then((module) => mod
 });
 const BudgetGateDialog = dynamic(
   () => import('../cost/CostPanel').then((module) => module.BudgetGateDialog),
+  { ssr: false, loading: () => null },
+);
+/**
+ * ★§28.10.3.5 (c) / P2-6：导出被套餐拦下时的升级引导，同样只在需要时下载。
+ *
+ * **必须 `dynamic`**：`WorkspaceClient` 是首屏 chunk 的一部分，而计费域的对话框
+ * 整组只有"导出被拒"这一种情形会用到。静态 import 实测让首屏从 239.7 涨到
+ * 246.8 kB，顶破 `check-bundle.mjs` 的 245 kB 预算（AC-35）。
+ */
+const FeatureUpsellDialog = dynamic(
+  () => import('../billing/FeatureUpsellDialog').then((module) => module.FeatureUpsellDialog),
   { ssr: false, loading: () => null },
 );
 
@@ -130,6 +141,13 @@ export function WorkspaceClient({
   /** ★v6 G3：成本面板 + 预算闸门弹窗。 */
   const [costOpen, setCostOpen] = useState(false);
   const [budgetGate, setBudgetGate] = useState<BudgetGateState | null>(null);
+  /**
+   * ★§28.10.3.5 (c) / P2-6：导出被套餐闸门拦下时的升级引导状态。
+   *
+   * 导出是**浏览器下载**语义，403 不会触发任何失败提示 —— 所以这里的 `null` 与
+   * 非 `null` 之间必须有一条可见的路径，否则用户点了导出什么都不会发生。
+   */
+  const [exportDenied, setExportDenied] = useState<ExportDenied | null>(null);
   /**
    * ★v6 G2b / AC-64：`view` 与 `range` **各自独立**，互不改变对方。
    * 切换阅读模式与框选区间均替换当前历史项。
@@ -452,8 +470,23 @@ export function WorkspaceClient({
         notify.warn('还没有可导出的报告');
         return;
       }
-      triggerDownload(api.exportUrl(target.id, format), exportFilenameHint(target.title, target.version, format));
-      notify.success(format === 'html' ? '正在下载 HTML' : '正在下载 Markdown');
+      void (async () => {
+        // ★P2-6：**不接受让 403 静默**。先取一次 blob 再看状态码，
+        // 这样"套餐不含导出"能变成一条可见的升级引导，而不是一次无声的点击。
+        const outcome = await downloadExport(
+          api.exportUrl(target.id, format),
+          exportFilenameHint(target.title, target.version, format),
+        );
+        if (outcome.denied) {
+          setExportDenied(outcome.denied);
+          return;
+        }
+        if (outcome.error) {
+          notify.error(outcome.error);
+          return;
+        }
+        notify.success(format === 'html' ? '正在下载 HTML' : '正在下载 Markdown');
+      })();
     },
     [detailQuery.data, reportsForRail, selectedReportId],
   );
@@ -805,6 +838,17 @@ export function WorkspaceClient({
           }}
         />
       ) : null}
+
+      {/* ★P2-6：导出被套餐闸门拦下时的升级引导。**必须渲染**，否则 403 会静默。*/}
+      <FeatureUpsellDialog
+        open={exportDenied !== null}
+        onOpenChange={(open) => {
+          if (!open) setExportDenied(null);
+        }}
+        feature={exportDenied?.feature ?? 'export'}
+        planId={exportDenied?.planId ?? 'free'}
+        requiredPlanId={exportDenied?.requiredPlanId ?? null}
+      />
 
       {offlineBadge ? (
         <div

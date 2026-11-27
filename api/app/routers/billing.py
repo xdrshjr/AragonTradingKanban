@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session
 from ..db.session import get_db
 from ..errors import Forbidden, Unauthorized
 from ..schemas.billing import (
+    BalanceOut,
     CancelSubscriptionIn,
     ChangePlanIn,
     CreateOrderIn,
@@ -76,6 +77,7 @@ def _plan_out(plan: Any) -> PlanOut:
     return PlanOut(
         id=plan.id,
         name=plan.name,
+        kind=billing_plans.kind_of(plan),
         tier=int(plan.tier),
         priceCents=price,
         periodDays=int(plan.period_days),
@@ -156,9 +158,16 @@ def _created_out(creation: billing_service.OrderCreation, order: Any) -> OrderCr
 
 
 @router.get("/plans", response_model=PlanListOut)
-def list_plans(db: DbDep) -> PlanListOut:
-    """在架套餐，按 `sort_order` → `tier` 排序。游客可看（`billing.read`）。"""
-    return PlanListOut(items=[_plan_out(plan) for plan in billing_plans.list_active(db)])
+def list_plans(db: DbDep, kind: str = Query(default="plan")) -> PlanListOut:
+    """在架商品，按 `sort_order` → `tier` 排序。游客可看（`billing.read`）。
+
+    `?kind=` 默认 `plan`：既有 4 个调用点不传参数就是原来的行为（向后兼容）。
+    `?kind=credit` 是充值页的目录；`?kind=all` 一次取全两类（后台/调试用）。
+    """
+    selected = None if kind == "all" else kind
+    return PlanListOut(
+        items=[_plan_out(plan) for plan in billing_plans.list_active(db, kind=selected)]
+    )
 
 
 # ── 我的权益 ─────────────────────────────────────────────────────────────────
@@ -260,6 +269,42 @@ def cancel_order(order_id: str, principal: PrincipalDep, db: DbDep) -> Response:
     order = billing_service.get_order(db, order_id, user_id=user_id)
     billing_service.cancel_order(db, order)
     return Response(status_code=204)
+
+
+@router.get("/balance", response_model=BalanceOut)
+def get_balance(principal: PrincipalDep, response: Response, db: DbDep) -> BalanceOut:
+    """当前 bonus 余额与按原因拆分的明细（余额卡片的唯一数据源）。
+
+    钉 `no-store`：充值成功后这个值立即变化，被缓存住就会出现
+    "付了钱但余额还是 0"。
+    """
+    user_id = _require_user(principal)
+    response.headers["Cache-Control"] = "no-store"
+    return BalanceOut(**billing_service.balance(db, user_id))
+
+
+@router.get("/orders/{order_id}/pay-params", response_model=OrderCreatedOut)
+def get_pay_params(
+    order_id: str, request: Request, principal: PrincipalDep, db: DbDep
+) -> OrderCreatedOut:
+    """回源支付参数（收银台自愈，D-28-25）。
+
+    只读幂等：不建单、不改状态、不写事件。`sessionStorage` 丢失（新标签页 /
+    隐私模式）时，收银台靠这一条把二维码找回来 —— 否则真实支付下用户只看到
+    「我已完成支付」，根本无从付款。
+
+    不属于本人 → 404（不泄露存在性）；已 paid/expired/closed/refunded →
+    422 `order_not_payable`。
+    """
+    user_id = _require_user(principal)
+    order = billing_service.get_order(db, order_id, user_id=user_id)
+    device = "mobile" if _is_mobile(request.headers.get("user-agent", "")) else "pc"
+    response = billing_service.buy_pay_params(db, order, device=device)
+    # `reused=True`：这不是"新建了一张单"，而是"把同一张单的支付参数又给了一次"。
+    # 前端据此不会把 `reused` 提示成"已复用最近一张未支付订单"。
+    return _created_out(
+        billing_service.OrderCreation(order=order, response=response, reused=True), order
+    )
 
 
 @router.get("/orders/{order_id}/receipt", response_model=ReceiptOut)

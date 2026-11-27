@@ -328,6 +328,18 @@ _api(
 _api("POST", "/billing/orders/{order_id}/sync", _BS, rate="billing.sync", object_rule="不属于本人 → 404")
 _api("POST", "/billing/orders/{order_id}/cancel", _BS, object_rule="不属于本人 → 404")
 _api("GET", "/billing/orders/{order_id}/receipt", _BS, object_rule="不属于本人 → 404")
+# ★D-28-25（G-6）：收银台支付参数自愈。**只读幂等**（不建单、不改状态、不写事件），
+# 因此用自己的 `billing.pay_params`（60/20）而不是 `billing.sync` 的 60/6。
+_api(
+    "GET",
+    "/billing/orders/{order_id}/pay-params",
+    _BS,
+    rate="billing.pay_params",
+    object_rule="不属于本人 → 404；已 paid/expired/closed/refunded → 422 order_not_payable",
+)
+# ★v4 / P1-8：余额卡片的唯一数据源。`EntitlementOut` 没有 bonus 字段（E-R27），
+# 没有这条接口"充值完能看见东西"就只能显示硬编码的 0。零新表。
+_api("GET", "/billing/balance", _BS, public_note="bonus 余额 + 按原因明细；钉 no-store")
 _api("POST", "/billing/subscription/cancel", _BS, public_note="立即失效、不退款（AC-326）")
 _api(
     "POST",

@@ -42,6 +42,7 @@ export const copyBilling = {
   nav: {
     pricing: '定价',
     billing: '订阅中心',
+    recharge: '额度充值',
     adminBilling: '计费',
     adminBillingSubtitle: '套餐、订阅、订单与支付网关',
   },
@@ -104,6 +105,8 @@ export const copyBilling = {
     alipay: '支付宝',
     wxpay: '微信支付',
     loading: '正在获取支付信息…',
+    /** 回源失败后的降级说明（D-28-25：不让用户面对"什么都没有"）。 */
+    healingFallback: '当前无法自动取回支付信息，可点「我已完成支付」重试确认',
     qrHint: '请使用对应 App 扫码完成支付',
     copyPayLink: '复制支付链接',
     submitHint: '正在跳转支付…',
@@ -160,6 +163,60 @@ export const copyBilling = {
     cancelConfirm: '取消后立即失去当前套餐权益，且不退款。确认取消？',
     cancelTitle: '确认取消订阅',
     cancelled: '订阅已取消',
+  },
+
+  /**
+   * 额度充值（`/billing/recharge`）。与定价页文案**分开**：两条商品线的语义不同
+   * （订阅买「每天 N 次、持续 30 天」，额度包买「一次性 N 次、永久有效」），
+   * 共用一套文案必然串味（R-28-19）。
+   */
+  recharge: {
+    title: '额度充值',
+    subtitle: '一次性购买，额度永久有效，可与套餐叠加使用。',
+    packsTitle: '选择额度包',
+    pack: {
+      grantReport: '报告次数',
+      grantDeepAsk: '深度追问',
+      forever: '永久有效',
+      stackable: '可与套餐叠加',
+      buy: '立即购买',
+      buying: '正在下单…',
+      times: '{n} 次',
+    },
+    balance: {
+      title: '当前余额',
+      report: '报告余额',
+      deepAsk: '追问余额',
+      empty: '还没有充值额度',
+      emptyBody: '买一个额度包，额度立即到账且永不过期',
+      details: '查看明细',
+      detailsTitle: '充值明细',
+      reason: '来源',
+      amount: '数量',
+      lastAt: '最近一次',
+      reasonLabel: {
+        credit_purchase: '额度包充值',
+        admin_revoke: '退款撤销',
+        admin_grant: '管理员赠送',
+      },
+    },
+    empty: '暂无可购买的额度包',
+    emptyBody: '管理员可在后台「计费 → 套餐」新建 kind 为 credit 的商品',
+    loginFirst: '登录后即可购买额度包',
+  },
+
+  /** 能力闸门（403 `feature_not_in_plan` 的升级引导，§28.10.3.5 (c)）。 */
+  feature: {
+    deniedTitle: '当前套餐不含该功能',
+    deniedBody: '「{feature}」需要 {plan} 及以上套餐。升级后立即生效，无需重新登录。',
+    deniedBodyGeneric: '当前套餐不包含该功能，升级后立即生效。',
+    upgrade: '去升级',
+    later: '以后再说',
+    nameLabel: {
+      export: '导出报告',
+      concurrency: '并发生成',
+    },
+    exportDenied: '导出需要基础版及以上套餐',
   },
 
   receipt: {
@@ -237,6 +294,7 @@ export const copyBilling = {
     plan_id_taken: '套餐标识已被占用',
     free_plan_locked: '免费版是保留套餐，不可修改价格或下架',
     invalid_setting: '设置值不合法',
+    feature_not_in_plan: '当前套餐不包含该功能',
     forbidden: '没有权限执行该操作',
     default: '操作失败，请稍后重试',
   },
@@ -258,6 +316,13 @@ export const copyBillingAdmin = {
   overview: {
     todayRevenue: '今日收入',
     monthRevenue: '本月收入',
+    gross: '毛收入',
+    refunded: '已退款',
+    net: '净收入',
+    revenueByPlan: '按套餐收入',
+    revenueByPlanEmpty: '还没有已结算的订单',
+    paidCount: '已付单数',
+    refundedCount: '退款单数',
     activeSubscriptions: '生效订阅',
     conversion: '付费转化率',
     pendingOrders: '待支付订单',
@@ -283,6 +348,13 @@ export const copyBillingAdmin = {
     grantReport: '周期赠送报告',
     grantDeepAsk: '周期赠送追问',
     features: '权益要点（每行一条）',
+    kind: '类型',
+    kindLabel: {
+      plan: '订阅套餐',
+      credit: '额度包',
+    },
+    kindHint: '额度包不设每日额度（daily 一律为 0），只发一次性次数',
+    featuresHint: '能力记号：cap:export / cap:concurrency:2 —— 只有带 cap: 前缀的项参与授权判定',
     isActive: '上架',
     sortOrder: '排序',
     freeLocked: '免费版不可修改价格、名称或下架',

@@ -1,16 +1,25 @@
 'use client';
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Coins } from 'lucide-react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 
 import { billingApi, stashCheckoutParams } from '@/lib/billing';
 import { billingErrorText, copyBilling } from '@/lib/copy.billing';
-import type { BillingEntitlement, BillingOrder, BillingOrderCreated, BillingReceipt } from '@/lib/types';
+import type {
+  BillingBalance,
+  BillingEntitlement,
+  BillingOrder,
+  BillingOrderCreated,
+  BillingReceipt,
+} from '@/lib/types';
 
 import { Button } from '../ui/Button';
 import { SkeletonBlock } from '../ui/Skeleton';
 import { notify } from '../ui/Toast';
+import { BalanceCard } from './BalanceCard';
 import { CancelSubscriptionDialog } from './CancelSubscriptionDialog';
 import { OrderTable } from './OrderTable';
 import { SubscriptionCard } from './SubscriptionCard';
@@ -18,6 +27,7 @@ import { SubscriptionReceipt } from './SubscriptionReceipt';
 
 const ENTITLEMENT_KEY = ['billing', 'me'] as const;
 const ORDERS_KEY = ['billing', 'orders'] as const;
+const BALANCE_KEY = ['billing', 'balance'] as const;
 
 /**
  * 订阅中心的数据层（`spec §28.2.8` 第 2 条）。
@@ -53,10 +63,20 @@ export function BillingClient() {
     staleTime: 0,
   });
 
+  // 余额是**独立**的一条查询：`/billing/me` 里没有 bonus 字段（E-R27），
+  // 而且它读失败不该让订阅卡与订单历史一起变成错误页。
+  const balance = useQuery<BillingBalance>({
+    queryKey: BALANCE_KEY,
+    queryFn: () => billingApi.balance(),
+    retry: false,
+    staleTime: 0,
+  });
+
   async function refreshAll() {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ENTITLEMENT_KEY }),
       queryClient.invalidateQueries({ queryKey: ORDERS_KEY }),
+      queryClient.invalidateQueries({ queryKey: BALANCE_KEY }),
     ]);
   }
 
@@ -142,6 +162,24 @@ export function BillingClient() {
         onChange={handleChange}
         onCancel={() => setCancelOpen(true)}
         busy={entitlement.isFetching}
+      />
+
+      {/* ★G-1：「充值」的主入口。后端 `kind='credit'` 全链路一直可用，
+          前端此前零入口 —— 需求原文要的是"订阅**或者充值**"（D-28-20）。 */}
+      <div className="flex flex-wrap items-center gap-2">
+        <Link
+          href="/billing/recharge"
+          className="inline-flex h-8 items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--accent)]/30 bg-[var(--accent-weak)] px-3 text-[12.5px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent)]/20"
+        >
+          <Coins className="size-3.5" aria-hidden="true" />
+          {copyBilling.nav.recharge}
+        </Link>
+      </div>
+
+      <BalanceCard
+        balance={balance.data}
+        loading={balance.isLoading}
+        onShowDetails={() => void balance.refetch()}
       />
 
       {/* 凭证：默认取最近一张已支付订单；也可从订单行的「查看凭证」按需取。 */}

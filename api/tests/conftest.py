@@ -114,20 +114,26 @@ def _drop_all(test_engine) -> None:  # noqa: ANN001
 
 
 def _seed_billing_plans(connection) -> None:  # noqa: ANN001
-    """Seed the four plan rows the migration would have inserted (user-subscription-payment §28.1.2).
+    """Seed the plan rows the migrations would have inserted (§28.1.2 + §28.10.5).
 
     `create_all` builds the tables but runs **no** migration, so without this every test that
     needs `basic`/`pro` would see an empty catalogue. The values come from
-    `services.billing_plans.BUILTIN_PLANS` — the same constants the fallback path uses —
-    so there is exactly one source for them (a second hard-coded copy here would drift).
+    `services.billing_plans.BUILTIN_PLANS` / `BUILTIN_CREDIT_PACKS` — the same constants the
+    fallback path uses — so there is exactly one source for them (a second hard-coded copy
+    here would drift).
+
+    ★§28.10.5：这里同时种 3 个 `kind='credit'` 的额度包，否则每个测试都看不到充值商品，
+    而 `features` 里的 `cap:export` / `cap:concurrency:2` 也必须随常量一起进来 ——
+    它们是 `require_feature()` 的唯一授权来源（没有它们，闸门对所有套餐都返回 False）。
     """
-    from app.services.billing_plans import BUILTIN_PLANS, dumps_features
+    from app.services.billing_plans import BUILTIN_CREDIT_PACKS, BUILTIN_PLANS, dumps_features
 
     now = "2026-01-01T00:00:00Z"
     rows = [
         {
             "id": plan.id,
             "name": plan.name,
+            "kind": plan.kind,
             "tier": plan.tier,
             "price_cents": plan.price_cents,
             "period_days": plan.period_days,
@@ -137,11 +143,11 @@ def _seed_billing_plans(connection) -> None:  # noqa: ANN001
             "period_grant_deep_ask": plan.period_grant_deep_ask,
             "features_json": dumps_features(list(plan.features)),
             "is_active": 1,
-            "sort_order": plan.tier,
+            "sort_order": plan.tier if plan.kind == "plan" else 100 + plan.tier,
             "created_at": now,
             "updated_at": now,
         }
-        for plan in BUILTIN_PLANS.values()
+        for plan in (*BUILTIN_PLANS.values(), *BUILTIN_CREDIT_PACKS.values())
     ]
     connection.execute(Base.metadata.tables["plans"].insert(), rows)
 

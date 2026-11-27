@@ -16,14 +16,15 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from ..db.base import iso, parse_iso
 from ..logging import get_logger
-from ..models import PaymentOrder, Subscription
+from ..models import PaymentOrder, QuotaLedger, Subscription
 from ..security import clock
-from . import billing_entitlements, payment_provider
-from .billing_core import ApplyResult, _record_event, apply_payment
+from . import billing_entitlements, billing_plans, payment_provider
+from .billing_core import ApplyResult, _provider_response, _record_event, apply_payment
 from .billing_errors import (
     MockPayForbidden,
     OrderExpired,
@@ -50,6 +51,84 @@ def assert_mock_payable(db: Session, order: PaymentOrder) -> None:
     current = payment_provider.current_provider_name(db)
     if current != "mock" or order.provider != "mock":
         raise MockPayForbidden(provider=current)
+
+
+#: 余额卡展示的资源顺序（报告在前，与 `quota_service` 的既有顺序一致）。
+BALANCE_RESOURCES: tuple[str, ...] = ("report", "deep_ask")
+#: 资源 → 出参字段名（`deep_ask` 在 JSON 里是 `deepAsk`）。
+_BALANCE_WIRE = {"report": "report", "deep_ask": "deepAsk"}
+
+
+def buy_pay_params(
+    db: Session, order: PaymentOrder, *, device: str = "pc"
+) -> payment_provider.PaymentResponse | None:
+    """回源支付参数（D-28-25 / AC-358·359）：**只读、幂等、不建单、不改状态**。
+
+    为什么需要它：支付参数（`img` / `qrCode` / `payUrl` / `submitFields`）只存在于
+    `POST /billing/orders` 的响应里，收银台靠 `sessionStorage` 暂存。用户在新标签页
+    打开支付链接、或隐私模式禁用 storage 时，暂存为空 ⇒ 收银台只剩「我已完成支付」，
+    真实支付下**根本看不到二维码**（G-6）。这函数是那条自愈路径的唯一后端落点。
+
+    Args:
+        db: 请求级会话。
+        order: 目标订单（调用方已校验归属）。
+        device: `pc` / `mobile`。
+
+    Returns:
+        支付参数；通道没有可展示参数时 `None`（mock 就是这种情形，前端按 `mode` 分支）。
+
+    Raises:
+        OrderNotPayable: 订单已 `paid` / `expired` / `closed` / `refunded`。
+    """
+    if order.status not in ("created", "pending"):
+        raise OrderNotPayable(status=order.status)
+    plan = billing_plans.resolve_for_entitlement(db, order.plan_id)
+    # 不写事件、不 commit：这是"重新读一次网关"，没有新事实产生。
+    return _provider_response(db, order, plan, device=device)  # type: ignore[arg-type]
+
+
+def balance(db: Session, user_id: str) -> dict[str, object]:
+    """`GET /billing/balance`：bonus 余额与按原因拆分的明细（★v4 / P1-8）。
+
+    零新表：复用 `quota_service` 对 `source='bonus'` 的求和语义（`bonus_balance`），
+    这正是"充值完能看见东西"的唯一反馈来源 —— `EntitlementOut` 里没有任何 bonus 字段。
+
+    Args:
+        db: 请求级会话。
+        user_id: 用户 id。
+
+    Returns:
+        `{"report": int, "deepAsk": int, "byReason": [...]}`。
+    """
+    from .quota_service import bonus_balance
+
+    payload: dict[str, object] = {
+        _BALANCE_WIRE[resource]: int(bonus_balance(db, user_id, resource))
+        for resource in BALANCE_RESOURCES
+    }
+    rows = db.execute(
+        select(
+            QuotaLedger.reason,
+            QuotaLedger.resource,
+            func.sum(QuotaLedger.delta),
+            func.max(QuotaLedger.created_at),
+        )
+        .where(QuotaLedger.user_id == user_id, QuotaLedger.source == "bonus")
+        .group_by(QuotaLedger.reason, QuotaLedger.resource)
+        .order_by(QuotaLedger.reason, QuotaLedger.resource)
+    ).all()
+    payload["byReason"] = [
+        {
+            "reason": str(reason),
+            "resource": str(resource),
+            "amount": int(amount or 0),
+            "lastAt": str(last_at) if last_at else None,
+        }
+        for reason, resource, amount, last_at in rows
+        # 净额为 0 的条目（充值后又被撤销）不展示：明细里出现"0"只会让人困惑。
+        if int(amount or 0) != 0
+    ]
+    return payload
 
 
 def _assert_payable(order: PaymentOrder, now: datetime) -> None:

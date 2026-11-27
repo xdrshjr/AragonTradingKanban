@@ -23,6 +23,8 @@ class AdminPlanRow(BaseModel):
 
     id: str
     name: str
+    #: `plan` | `credit`（D-28-20）。后台表格的 kind 列与新建对话框的 kind 选择都吃它。
+    kind: str = "plan"
     tier: int
     priceCents: int
     periodDays: int
@@ -45,6 +47,8 @@ class AdminPlanIn(BaseModel):
     """新建套餐。`id` **不在这里** —— 由服务端按名称 slug 化（§28.4.1-A）。"""
 
     name: str = Field(min_length=1, max_length=40)
+    #: `plan` = 订阅套餐，`credit` = 一次性额度包。额度包必须 `daily_*` 为 0。
+    kind: str = Field(default="plan", pattern="^(plan|credit)$")
     tier: int = Field(ge=0, le=3)
     priceCents: int = Field(ge=0, le=10_000_000)
     periodDays: int = Field(default=30, ge=1, le=3650)
@@ -110,7 +114,14 @@ class AdminSubscriptionPatch(BaseModel):
     """改套餐 / 改到期日 / 复活（`status='active'` 即复活）。"""
 
     planId: str | None = Field(default=None, min_length=1, max_length=32)
-    periodEnd: str | None = Field(default=None, max_length=32)
+    #: ★P1-2（v4）：形态校验在 schema 层（不合法 ⇒ `validation_error`），
+    #: "形态合法但语义不可解析"（`2026-02-31T00:00:00Z`）由服务的 `parse_iso` 拦，
+    #: 抛 `invalid_setting`。两层都不能省 —— 后者不会让 `pattern` 失败。
+    periodEnd: str | None = Field(
+        default=None,
+        max_length=32,
+        pattern=r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$",
+    )
     status: str | None = Field(default=None, pattern="^(pending|active|expired|cancelled|superseded)$")
     note: str | None = Field(default=None, max_length=120)
 
@@ -156,6 +167,16 @@ class PlanCountOut(BaseModel):
     count: int
 
 
+class PlanRevenueOut(BaseModel):
+    """按套餐的收入分解（D-28-26 / AC-360）。口径：`COALESCE(paid_cents, amount_cents)`。"""
+
+    planId: str
+    planName: str
+    paidCount: int
+    refundedCount: int
+    netCents: int
+
+
 class RevenuePointOut(BaseModel):
     date: str
     cents: int
@@ -174,6 +195,12 @@ class BillingOverviewOut(BaseModel):
     #: 付费用户 / 总用户（0–1）。总用户为 0 时是 0.0 而不是 NaN。
     conversion: float
     series: list[RevenuePointOut]
+    #: ★D-28-26（v3/v4）三类金额。`gross` 含已退款的单（它曾经是收入），
+    #: `net = gross - refunded`，三者都按**实收** `COALESCE(paid_cents, amount_cents)`。
+    grossCents: int = 0
+    refundedCents: int = 0
+    netCents: int = 0
+    revenueByPlan: list[PlanRevenueOut] = Field(default_factory=list)
 
 
 # ── 网关设置（root 专属）──────────────────────────────────────────────────────

@@ -61,6 +61,22 @@ def _fill(path: str) -> str:
     return re.sub(r"\{[^}]+\}", "x", path)
 
 
+#: 除 `policy.py` 的权限闸门之外，**另有**一层套餐能力闸门的路由（§28.10.3.5 (c)）。
+#:
+#: `export` 是本轮唯一新增的第二层闸门：`contracts/permissions.json` 把 `export.read`
+#: 授予 guest，所以权限面判「allow」，但套餐面 `free` 没有 `cap:export` ⇒ 403
+#: `feature_not_in_plan`。这不是权限表的漏洞，而是**有意的产品收紧**（AC-351b）：
+#: 定价页从第一天就写着"导出 HTML / Markdown"是基础版权益，此前只是代码从没拦过。
+#: 因此这条路由的断言必须区分"权限面放行"与"套餐面拒绝"，否则会把一次正确的
+#: 行为当成回归。
+FEATURE_GATED_KEYS: frozenset[tuple[str, str]] = frozenset(
+    {("GET", "/api/v1/reports/{report_id}/export")}
+)
+
+#: 这些主体在**套餐面**不受限（员工短路 + 令牌/系统主体），因此仍然 200/404。
+_FEATURE_EXEMPT_PRINCIPALS = frozenset({"admin", "root", "service"})
+
+
 # ── 世界 ────────────────────────────────────────────────────────────────────
 
 
@@ -184,6 +200,14 @@ def test_real_route_gate_matches_the_table(world: World, key: tuple[str, str], p
     response = world.clients[principal].request(method, _fill(path))
     verdict = expected_gate(principal, key)
     if verdict == "allow":
+        if key in FEATURE_GATED_KEYS and principal not in _FEATURE_EXEMPT_PRINCIPALS:
+            # 权限面放行、套餐面拒绝：必须是 403 且错误码是套餐闸门的那个，
+            # 不是 `forbidden`（权限拒绝）—— 两者混同会让排障方向完全错。
+            assert response.status_code == 403, response.text
+            error = response.json()["error"]
+            assert error["code"] == "feature_not_in_plan"
+            assert error["detail"]["planId"] == "free"
+            return
         assert response.status_code not in (401, 403), (response.status_code, response.text)
         if response.headers.get("content-type", "").startswith("application/json"):
             body = response.json()
@@ -231,9 +255,11 @@ def test_pending_routes_are_only_the_me_and_admin_families() -> None:
     # + 网关回调 3（notify 的 GET 与 POST、return）
     # + 后台 14（overview、plans×4、subscriptions×4、
     #   orders×3、settings×2）。
-    assert len(POLICIES) == 151
-    # `admin` 由 67 → 73（+ 计费管理端）；`/billing` 独立一族 14 条（11 用户侧 + 3 回调）。
-    families = {"me": 4, "admin": 73, "auth": 14, "billing": 14}
+    # ★§28.10.4（迭代 2）：151 → 153，+2 条 = `GET /billing/orders/{order_id}/pay-params`
+    # 与 `GET /billing/balance`。后台**零新路由**（PATCH 只收紧校验、overview 只加字段）。
+    assert len(POLICIES) == 153
+    # `/admin` 由 67 → 73（+ 6 条）；`/billing` 独立一族 16 条（13 用户侧 + 3 回调）。
+    families = {"me": 4, "admin": 73, "auth": 14, "billing": 16}
     for family, expected in families.items():
         assert len([key for key in POLICIES if key[1].startswith(f"/api/v1/{family}/")]) == expected, family
 

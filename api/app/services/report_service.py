@@ -927,6 +927,31 @@ def count_active_runs(session: Session) -> int:
     )
 
 
+def count_active_runs_for(session: Session, user_id: str) -> int:
+    """该用户当前的活跃 run 数（每用户并发闸门用，P1-9）。
+
+    **为什么新增而不是改 `count_active_runs()`**：后者是公开函数、只收 `session`，
+    `run_manager` 与既有 900+ 用例都在用它数全站。改签名会连带打断那条全局闸门
+    与全部调用点 —— 而本轮只需要多一个"按用户数"的视图，不需要改那个。
+
+    `Run.created_by` 早就存在（`String(32)`，`NULL` = 系统/历史），所以不需要新列。
+
+    Args:
+        session: 请求级会话。
+        user_id: 用户 id。
+
+    Returns:
+        该用户处于活跃三态的 run 数。
+    """
+    return int(
+        session.execute(
+            select(func.count())
+            .select_from(Run)
+            .where(Run.created_by == user_id, Run.status.in_(ACTIVE_STATUSES))
+        ).scalar_one()
+    )
+
+
 def active_run_for(session: Session, instrument_id: str) -> Run | None:
     return (
         session.execute(

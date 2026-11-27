@@ -59,10 +59,43 @@ export function CheckoutClient({ outTradeNo, initialOrder, initialCreated }: Che
   // 「只有一个我已完成支付按钮」——真实支付下用户根本无码可扫（评审 I-28-5）。
   const [created, setCreated] = useState<BillingOrderCreated | null>(initialCreated);
 
+  // ★D-28-25（G-6）：参数丢了就回源。
+  //
+  // `sessionStorage` 一旦为空（新标签页打开支付链接 / 隐私模式禁用 storage），
+  // 真实支付下收银台只剩「我已完成支付」，**用户根本看不到二维码**。
+  // `GET /billing/orders/{id}/pay-params` 是只读幂等的回源接口（不建单、不改状态），
+  // 这里在拿到订单后自动补一次；失败则安静降级（下面仍显示订单号 + 我已完成支付）。
+  const [healing, setHealing] = useState(false);
+
   useEffect(() => {
     if (initialCreated) return;
-    setCreated(takeCheckoutParams(outTradeNo));
-  }, [initialCreated, outTradeNo]);
+    const stashed = takeCheckoutParams(outTradeNo);
+    if (stashed) {
+      setCreated(stashed);
+      return;
+    }
+    const orderId = initialOrder?.id ?? order?.id;
+    if (!orderId) return;
+    const currentStatus = initialOrder?.status;
+    if (currentStatus && currentStatus !== 'created' && currentStatus !== 'pending') return;
+    let cancelled = false;
+    setHealing(true);
+    billingApi
+      .payParams(orderId)
+      .then((params) => {
+        if (!cancelled) setCreated(params);
+      })
+      .catch(() => {
+        // 静默降级：403/422 说明这单本来就不该展示支付参数，
+        // 网络错误则由用户点「我已完成支付」重试。这里不该弹错误横幅。
+      })
+      .finally(() => {
+        if (!cancelled) setHealing(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [initialCreated, outTradeNo, initialOrder?.id, initialOrder?.status, order?.id]);
 
   const status = order?.status ?? null;
   const { polling, refresh } = useOrderStatus({
@@ -301,8 +334,13 @@ export function CheckoutClient({ outTradeNo, initialOrder, initialCreated }: Che
                 </form>
               ) : null}
 
+              {/* 支付参数缺失时：`healing` 期间说明「正在向网关重新取一次」，
+                  失败后落到同一句提示（用户仍可用下面的「我已完成支付」）。 */}
               {!isMock && !created ? (
-                <p className="mt-3 text-[11.5px] text-[var(--text-tertiary)]">{t.loading}</p>
+                <p className="mt-3 flex items-center gap-1.5 text-[11.5px] text-[var(--text-tertiary)]">
+                  {healing ? <Loader2 className="size-3.5 animate-spin" aria-hidden="true" /> : null}
+                  {healing ? t.loading : t.healingFallback}
+                </p>
               ) : null}
 
               {/* 主按钮：mock 与真实支付是**不同文案 + 不同配色**（D-28-2 的可见证据）。 */}

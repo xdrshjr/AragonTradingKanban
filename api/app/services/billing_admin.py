@@ -14,11 +14,12 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from sqlalchemy import select
+from sqlalchemy import case, func, select
 from sqlalchemy.orm import Session
 
 from ..config import get_settings
-from ..db.base import iso
+from ..db.base import iso, parse_iso
+from ..errors import InvalidSetting
 from ..logging import get_logger
 from ..models import PaymentOrder, Subscription, User
 from ..security import clock
@@ -144,13 +145,42 @@ def admin_update_subscription(
     note: str | None = None,
     now: datetime | None = None,
 ) -> Subscription:
-    """改套餐 / 改到期日 / 复活。
+    """改套餐 / 改到期日 / 复活（D-28-23）。
 
     改套餐**不重发**周期赠送（`ref_id` 仍是同一订阅 id，幂等索引会挡住）——
     这是有意的：管理员"纠正一下套餐"不该变成一次免费加额度。
 
+    ★两处严谨度修正（G-3，P1-2）：
+
+    1. **`status='active'` 前必须查冲突**。直接赋值会撞 `ux_subscription_active`
+       （一用户至多一条生效订阅），用户看到的是一句 500 而不是提示。
+       `admin_create_subscription()` 早就这么做了（AC-327），这里是同一个洞。
+    2. **`period_end` 必须解析得出来**。原来直接写库，而权益层 `_is_live()` 在
+       `parse_iso()` 返回 `None` 时判为**非存活** ⇒ 一个手误的日期字符串会让订阅
+       **静默变成已过期**，而管理员看到 200 以为改成功了。
+       schema 的 `pattern` 只拦形态明显不对的输入（`validation_error`）；
+       "形态合法但语义不可解析"（`2026-02-31T00:00:00Z`）必须在这里拦（`invalid_setting`）。
+
+    冲突判定的谓词只能是 `status == 'active'`（与 `ux_subscription_active` 同谓词）：
+    `active_subscription()` 的 `now` 参数是死代码（两分支都返回同一行），依赖它会让
+    "冲突"与"存活"两套语义悄悄分叉。
+
+    Args:
+        db: 请求级会话。
+        subscription: 目标订阅行。
+        plan_id: 新套餐 id。
+        period_end: 新到期时间（ISO-8601 UTC 文本）。
+        status: 新状态。
+        note: 备注。
+        now: 当前时刻。
+
+    Returns:
+        更新后的订阅行。
+
     Raises:
         PlanNotFound: 新套餐不存在。
+        SubscriptionConflict: 该用户已有另一条生效订阅（409）。
+        InvalidSetting: `periodEnd` 无法解析为时刻（422 `invalid_setting`）。
     """
     moment = now or clock.now()
     if plan_id is not None and plan_id != subscription.plan_id:
@@ -160,8 +190,15 @@ def admin_update_subscription(
         subscription.plan_id = plan.id
         subscription.plan_snapshot_json = billing_plans.dumps_snapshot(plan)
     if period_end is not None:
+        # **先校验再赋值**：写进库再被权益层判非存活，就是"200 但订阅已过期"。
+        if parse_iso(period_end) is None:
+            raise InvalidSetting(field="periodEnd")
         subscription.period_end = period_end
     if status is not None:
+        if status == "active" and subscription.status != "active":
+            rival = billing_entitlements.active_subscription(db, subscription.user_id, moment)
+            if rival is not None and rival.id != subscription.id:
+                raise SubscriptionConflict(active_id=rival.id)
         subscription.status = status
         if status == "active":
             subscription.cancelled_at = None
@@ -220,10 +257,18 @@ def receipt(db: Session, subscription: Subscription) -> dict[str, object]:
     }
 
 
-def admin_stats(db: Session, *, now: datetime | None = None) -> dict[str, object]:
-    """后台概览四个数字 + 14 天收入序列（§28.2.9 概览页签）。"""
-    from sqlalchemy import func
+def _amount_cents():
+    """对账口径的唯一表达式：`COALESCE(paid_cents, amount_cents)`（★v4 / P1-7）。
 
+    三个金额（gross / refunded / net）**全部**走它。理由：`paid_cents` 可空
+    （`models/billing.py:165`），未落实收的老单要回退到应收；而"报单金额与实收不一致"
+    的那批单正是 `paid_cents` 落库要解决的事（v2 P1-7），报表里必须看得出差额。
+    """
+    return func.coalesce(PaymentOrder.paid_cents, PaymentOrder.amount_cents)
+
+
+def admin_stats(db: Session, *, now: datetime | None = None) -> dict[str, object]:
+    """后台概览：四个数字 + 三类金额 + 按套餐分组 + 14 天序列（§28.2.9 / D-28-26）。"""
     moment = now or clock.now()
     paid = PaymentOrder.status == "paid"
     today_key = clock.local_day_key(moment, get_settings().quota_tz)
@@ -264,6 +309,8 @@ def admin_stats(db: Session, *, now: datetime | None = None) -> dict[str, object
         ).scalar_one()
         series.append({"date": day, "cents": int(cents or 0)})
 
+    gross_cents, refunded_cents, plan_revenue = _revenue_breakdown(db)
+
     return {
         "todayCents": int(today_cents or 0),
         "monthCents": int(month_cents or 0),
@@ -274,5 +321,63 @@ def admin_stats(db: Session, *, now: datetime | None = None) -> dict[str, object
         "totalUsers": int(total_users or 0),
         "conversion": (round(int(paying_users or 0) / int(total_users), 4) if total_users else 0.0),
         "series": series,
+        # ★D-28-26（G-5）：纯查询、零新表。概览页靠这三个数回答
+        # "哪档套餐最赚钱、退了多少"，而原来只有 `paid` 计数。
+        "grossCents": gross_cents,
+        "refundedCents": refunded_cents,
+        "netCents": gross_cents - refunded_cents,
+        "revenueByPlan": plan_revenue,
     }
+
+
+def _revenue_breakdown(db: Session) -> tuple[int, int, list[dict[str, object]]]:
+    """三金额 + 按套餐的收入分组（D-28-26）。
+
+    口径细节两条，都写进注释因为看代码的人一定会问：
+
+    * **`gross` 要把 `refunded` 也算进去**：退款单曾经是收入，不算进去会让"毛收入"
+      随退款一起缩水，净额就看不出差额。
+    * **`net = gross - refunded`**，三者同口径（都走 `COALESCE(paid_cents, amount_cents)`）。
+
+    Returns:
+        `(gross_cents, refunded_cents, by_plan)`，其中 `by_plan` 每项含
+        `planId` / `planName` / `paidCount` / `refundedCount` / `netCents`。
+    """
+    amount = _amount_cents()
+    settled = PaymentOrder.status.in_(("paid", "refunded"))
+    gross = db.execute(select(func.coalesce(func.sum(amount), 0)).where(settled)).scalar_one()
+    refunded = db.execute(
+        select(func.coalesce(func.sum(amount), 0)).where(PaymentOrder.status == "refunded")
+    ).scalar_one()
+
+    paid_count = func.sum(case((PaymentOrder.status == "paid", 1), else_=0))
+    refunded_count = func.sum(case((PaymentOrder.status == "refunded", 1), else_=0))
+    paid_amount = func.sum(case((PaymentOrder.status == "paid", amount), else_=0))
+    refunded_amount = func.sum(case((PaymentOrder.status == "refunded", amount), else_=0))
+    rows = db.execute(
+        select(
+            PaymentOrder.plan_id,
+            paid_count,
+            refunded_count,
+            paid_amount,
+            refunded_amount,
+        )
+        .where(settled)
+        .group_by(PaymentOrder.plan_id)
+    ).all()
+
+    by_plan: list[dict[str, object]] = []
+    for plan_id, paid_hits, refund_hits, paid_sum, refund_sum in rows:
+        plan = billing_plans.get(db, str(plan_id))
+        by_plan.append(
+            {
+                "planId": str(plan_id),
+                "planName": plan.name if plan is not None else str(plan_id),
+                "paidCount": int(paid_hits or 0),
+                "refundedCount": int(refund_hits or 0),
+                "netCents": int(paid_sum or 0) - int(refund_sum or 0),
+            }
+        )
+    by_plan.sort(key=lambda item: int(item["netCents"]), reverse=True)
+    return int(gross or 0), int(refunded or 0), by_plan
 

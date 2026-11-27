@@ -19,6 +19,7 @@ import { notify } from '../ui/Toast';
 
 interface PlanDraft {
   name: string;
+  kind: 'plan' | 'credit';
   tier: string;
   price: string;
   periodDays: string;
@@ -33,6 +34,7 @@ interface PlanDraft {
 
 const EMPTY: PlanDraft = {
   name: '',
+  kind: 'plan',
   tier: '1',
   price: '0.10',
   periodDays: '30',
@@ -48,6 +50,7 @@ const EMPTY: PlanDraft = {
 function draftOf(plan: AdminBillingPlan): PlanDraft {
   return {
     name: plan.name,
+    kind: plan.kind,
     tier: String(plan.tier),
     price: centsToYuanText(plan.priceCents),
     periodDays: String(plan.periodDays),
@@ -113,6 +116,9 @@ export function BillingPlansPanel() {
         .filter(Boolean);
       const body: AdminBillingPlanBody = {
         name: draft.name.trim(),
+        // `kind` 只在**新建**时决定；PATCH 不改它（改类型等于换一种商品，
+        // 而历史订单的快照与已发放的额度都指着旧语义）。
+        kind: draft.kind,
         tier: toInt(draft.tier, 0),
         priceCents,
         periodDays: toInt(draft.periodDays, 30),
@@ -125,7 +131,11 @@ export function BillingPlansPanel() {
         sortOrder: toInt(draft.sortOrder, 0),
       };
       if (editing) {
-        const patch: AdminBillingPlanPatch = { ...body };
+        // `kind` 只在**新建**时决定：改类型等于换一种商品，而历史订单的快照与
+        // 已发放的额度都指着旧语义。所以 PATCH 的 body 从 `AdminBillingPlanBody`
+        // 里显式剔掉它，而不是发过去再让服务端忽略。
+        const { kind: _ignoredKind, ...patchFields } = body;
+        const patch: AdminBillingPlanPatch = patchFields;
         // `free` 的三个锁定字段不提交（服务端也会拒，但少发一条错请求）。
         if (editing.id === 'free') {
           delete patch.name;
@@ -194,7 +204,7 @@ export function BillingPlansPanel() {
           <table className="w-full min-w-[820px] border-collapse text-[12px]">
             <thead>
               <tr className="border-b border-[var(--border-subtle)] text-left">
-                {[t.name, t.id, t.tier, t.price, t.dailyReport, t.dailyDeepAsk, t.grantReport, t.isActive, ''].map(
+                {[t.name, t.id, t.kind, t.tier, t.price, t.dailyReport, t.dailyDeepAsk, t.grantReport, t.isActive, ''].map(
                   (label, index) => (
                     <th key={`${label}-${index}`} scope="col" className="whitespace-nowrap px-2 py-1.5 font-medium text-[var(--text-secondary)]">
                       {label}
@@ -208,6 +218,11 @@ export function BillingPlansPanel() {
                 <tr key={plan.id} className="border-b border-[var(--border-subtle)]/60 last:border-b-0">
                   <td className="px-2 py-1.5 text-[var(--text-primary)]">{plan.name}</td>
                   <td className="num px-2 py-1.5 font-mono text-[11px] text-[var(--text-tertiary)]">{plan.id}</td>
+                  <td className="px-2 py-1.5">
+                    <Badge tone={plan.kind === 'credit' ? 'info' : 'neutral'}>
+                      {t.kindLabel[plan.kind]}
+                    </Badge>
+                  </td>
                   <td className="num px-2 py-1.5 text-[var(--text-secondary)]">{plan.tier}</td>
                   <td className="num px-2 py-1.5 text-[var(--text-primary)]">{yuan(plan.priceCents)}</td>
                   <td className="num px-2 py-1.5 text-[var(--text-secondary)]">
@@ -276,6 +291,20 @@ export function BillingPlansPanel() {
               <Input className="mt-1" value={draft.price} disabled={locked} inputMode="decimal" onChange={(event) => setDraft({ ...draft, price: event.target.value })} />
             </label>
             <label className="text-[11.5px] text-[var(--text-tertiary)]">
+              {t.kind}
+              <select
+                className="mt-1 h-8 w-full rounded-[var(--radius-sm)] border border-[var(--border-strong)] bg-[var(--bg-surface-2)] px-2 text-[12px] text-[var(--text-primary)]"
+                value={draft.kind}
+                disabled={Boolean(editing)}
+                onChange={(event) =>
+                  setDraft({ ...draft, kind: event.target.value as PlanDraft['kind'] })
+                }
+              >
+                <option value="plan">{t.kindLabel.plan}</option>
+                <option value="credit">{t.kindLabel.credit}</option>
+              </select>
+            </label>
+            <label className="text-[11.5px] text-[var(--text-tertiary)]">
               {t.tier}
               <Input className="mt-1" value={draft.tier} inputMode="numeric" onChange={(event) => setDraft({ ...draft, tier: event.target.value })} />
             </label>
@@ -283,14 +312,24 @@ export function BillingPlansPanel() {
               {t.periodDays}
               <Input className="mt-1" value={draft.periodDays} inputMode="numeric" onChange={(event) => setDraft({ ...draft, periodDays: event.target.value })} />
             </label>
-            <label className="text-[11.5px] text-[var(--text-tertiary)]">
-              {t.dailyReport}
-              <Input className="mt-1" value={draft.dailyReport} inputMode="numeric" onChange={(event) => setDraft({ ...draft, dailyReport: event.target.value })} />
-            </label>
-            <label className="text-[11.5px] text-[var(--text-tertiary)]">
-              {t.dailyDeepAsk}
-              <Input className="mt-1" value={draft.dailyDeepAsk} inputMode="numeric" onChange={(event) => setDraft({ ...draft, dailyDeepAsk: event.target.value })} />
-            </label>
+            {/* 额度包隐藏 daily 字段：服务端会强制为 0（§28.10.3.1 第 1 条），
+                让管理员填一个注定被丢弃的数字是最坏的交互。 */}
+            {draft.kind === 'plan' ? (
+              <>
+                <label className="text-[11.5px] text-[var(--text-tertiary)]">
+                  {t.dailyReport}
+                  <Input className="mt-1" value={draft.dailyReport} inputMode="numeric" onChange={(event) => setDraft({ ...draft, dailyReport: event.target.value })} />
+                </label>
+                <label className="text-[11.5px] text-[var(--text-tertiary)]">
+                  {t.dailyDeepAsk}
+                  <Input className="mt-1" value={draft.dailyDeepAsk} inputMode="numeric" onChange={(event) => setDraft({ ...draft, dailyDeepAsk: event.target.value })} />
+                </label>
+              </>
+            ) : (
+              <p className="rounded-[var(--radius-sm)] border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] px-2.5 py-1.5 text-[11px] leading-relaxed text-[var(--text-tertiary)] sm:col-span-2">
+                {t.kindHint}
+              </p>
+            )}
             <label className="text-[11.5px] text-[var(--text-tertiary)]">
               {t.grantReport}
               <Input className="mt-1" value={draft.grantReport} inputMode="numeric" onChange={(event) => setDraft({ ...draft, grantReport: event.target.value })} />
@@ -324,6 +363,9 @@ export function BillingPlansPanel() {
           </div>
 
           <p className="mt-2 text-[11px] text-[var(--text-tertiary)]">{t.unlimitedHint}</p>
+          {draft.kind === 'plan' ? (
+            <p className="mt-1 text-[11px] text-[var(--text-tertiary)]">{t.featuresHint}</p>
+          ) : null}
 
           <div className="mt-4 flex justify-end gap-2">
             <Button variant="ghost" onClick={() => setEditorOpen(false)} disabled={save.isPending}>

@@ -45,14 +45,17 @@ def test_billing_scopes_are_registered() -> None:
         "billing.order": Limit(60, 10),
         "billing.mock_pay": Limit(60, 20),
         "billing.sync": Limit(60, 6),
+        # ★v4 / P2-4（§28.10.3.6）：`pay-params` 是收银台自愈的回源端点，只读且幂等，
+        # 页面加载 + 每次重试都会调，且多标签页会并发 ⇒ 不能复用 `billing.sync` 的 60/6。
+        "billing.pay_params": Limit(60, 20),
         "billing.notify": Limit(60, 120),
         "billing.notify_global": Limit(60, 600),
         "billing.admin_write": Limit(60, 30),
     }
     for scope, limit in billing.items():
         assert RATE_LIMITS[scope] == limit, scope
-    # 23 = 旧 17 + 计费 6（spec §28.3.4 的 ★v2 终值）。
-    assert len(RATE_LIMITS) == 23
+    # 24 = 旧 17 + 计费 7（v2 的 6 加上 v4 的 `billing.pay_params`）。
+    assert len(RATE_LIMITS) == 24
     assert list(RATE_LIMITS) == list(dict.fromkeys(RATE_LIMITS)), "scope 名不得重复"
 
 
@@ -67,8 +70,15 @@ def test_every_policy_rate_scope_exists() -> None:
     missing = sorted(used - set(RATE_LIMITS))
     assert missing == [], f"policy 引用了未定义的 scope：{missing}"
 
-    # 计费域的六个 scope 必须真的被策略表引用（不能只是常量）。
-    for scope in ("billing.order", "billing.mock_pay", "billing.sync", "billing.notify", "billing.admin_write"):
+    # 计费域的 scope 必须真的被策略表引用（不能只是常量）。
+    for scope in (
+        "billing.order",
+        "billing.mock_pay",
+        "billing.sync",
+        "billing.pay_params",
+        "billing.notify",
+        "billing.admin_write",
+    ):
         assert scope in used, f"{scope} 定义了却没有策略引用"
 
 

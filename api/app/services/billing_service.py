@@ -49,6 +49,7 @@ from .billing_core import (
 from .billing_errors import (
     BillingDisabled,
     BillingGatewayIncomplete,
+    FeatureNotInPlan,
     FreePlanLocked,
     MockPayForbidden,
     NothingToRenew,
@@ -66,7 +67,10 @@ from .billing_errors import (
     SubscriptionNotFound,
 )
 from .billing_payments import (
+    BALANCE_RESOURCES,
     assert_mock_payable,
+    balance,
+    buy_pay_params,
     cancel_order,
     cancel_subscription,
     mock_pay,
@@ -87,6 +91,7 @@ __all__ = [
     # 错误码（附录 A）
     "BillingDisabled",
     "BillingGatewayIncomplete",
+    "FeatureNotInPlan",
     "FreePlanLocked",
     "MockPayForbidden",
     "NothingToRenew",
@@ -111,7 +116,10 @@ __all__ = [
     "list_orders",
     "record_notified",
     # 用户动作
+    "BALANCE_RESOURCES",
     "assert_mock_payable",
+    "balance",
+    "buy_pay_params",
     "cancel_order",
     "cancel_subscription",
     "mock_pay",

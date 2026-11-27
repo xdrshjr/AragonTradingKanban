@@ -1,6 +1,8 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
+import { Coins } from 'lucide-react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 
@@ -77,7 +79,12 @@ export function PricingClient({ initialPlans, authenticated }: PricingClientProp
     }
   }
 
-  if (initialPlans.length === 0) {
+  // 只渲染订阅套餐。RSC 传进来的已经是 `?kind=plan`，这里再过滤一次是防御：
+  // 万一有人把 `?kind=all` 的结果直接丢进来，充值包也不该出现在定价页
+  // （两条商品线的文案与 CTA 完全不同，混排就是灾难）。
+  const plans = initialPlans.filter((plan) => plan.kind !== 'credit');
+
+  if (plans.length === 0) {
     return (
       <div className="rounded-[var(--radius-lg)] border border-dashed border-[var(--border-strong)] px-4 py-12 text-center">
         <p className="text-[13px] font-medium text-[var(--text-secondary)]">{copyBilling.common.loadFailed}</p>
@@ -91,11 +98,26 @@ export function PricingClient({ initialPlans, authenticated }: PricingClientProp
   return (
     <div className={cn('flex flex-col gap-6')}>
       <PlanCards
-        plans={initialPlans}
+        plans={plans}
         currentPlanId={entitlement.data?.planId ?? null}
         pendingPlanId={pendingPlanId}
         onSelect={handleSelect}
       />
+
+      {/* ★G-1：定价页也要有"去看看额度包"的横向入口。
+          只在定价页放订阅、在订阅中心放充值，会让"想买次数"的用户没有路径。 */}
+      <Link
+        href="/billing/recharge"
+        className="flex items-center justify-between gap-3 rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface-1)] px-4 py-3 transition-colors hover:border-[var(--border-strong)]"
+      >
+        <span className="flex items-center gap-2 text-[12.5px] text-[var(--text-secondary)]">
+          <Coins className="size-4 text-[var(--accent)]" aria-hidden="true" />
+          {copyBilling.recharge.subtitle}
+        </span>
+        <span className="shrink-0 text-[12px] font-medium text-[var(--accent)]">
+          {copyBilling.nav.recharge} →
+        </span>
+      </Link>
       <section aria-labelledby="pricing-compare">
         <h2
           id="pricing-compare"
@@ -103,7 +125,7 @@ export function PricingClient({ initialPlans, authenticated }: PricingClientProp
         >
           {copyBilling.plan.compareTitle}
         </h2>
-        <PlanCompare plans={initialPlans} />
+        <PlanCompare plans={plans} />
       </section>
     </div>
   );

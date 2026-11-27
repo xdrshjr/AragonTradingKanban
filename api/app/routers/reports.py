@@ -27,7 +27,14 @@ from ..schemas.report import (
 from ..schemas.run import RunOut
 from ..security import deps, objects
 from ..security.principal import Principal
-from ..services import audit_service, cost_service, quota_service, report_library, report_service
+from ..services import (
+    audit_service,
+    billing_entitlements,
+    cost_service,
+    quota_service,
+    report_library,
+    report_service,
+)
 from ..services.audit_service import AuditTarget
 from ..services.exporter import export_filename, render_html, render_markdown
 from ..services.run_manager import RunManager, get_manager
@@ -307,7 +314,18 @@ def export_report(
     report_id: str,
     format: str = Query(default="html"),
     db: Session = Depends(get_db),
+    principal: Principal = Depends(deps.get_principal),
 ) -> Response:
+    # ★D-28-24 闸门一（G-4）：导出是定价页承诺的第一个"真能力"，必须真的拦得住。
+    #
+    # 位置在 `ExportUnsupported` **之前**：一个连套餐都不含导出的用户，不该先被
+    # "pdf 不支持"这种参数级提示分心。
+    #
+    # 签名里必须补 `principal` 依赖（P1-6）：加闸门需要 `user_id`，而本函数原来
+    # 只有 `report_id` / `format` / `db`（E-R24）。guest 不需要特判 —— `user_id` 为
+    # None ⇒ 按 `free` 判定 ⇒ 无 `cap:export` ⇒ 403 `feature_not_in_plan`，
+    # `detail.planId == 'free'`（AC-351c：不 500、不静默放行）。
+    billing_entitlements.require_feature(db, principal, "export")
     report = report_service.get(db, report_id)
     if report is None:
         raise ReportNotFound()
