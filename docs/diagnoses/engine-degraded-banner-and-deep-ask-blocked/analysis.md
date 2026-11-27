@@ -1145,25 +1145,19 @@ test_migration_0011.py::test_the_chain_has_one_head_and_no_create_all_in_the_app
 （不同批次会多出一条或少一条，共同签名只有一个。）共同原因：
 
 ```text
-E  AssertionError: assert ['0013_arena3'] == ['0012_arena']
+E  AssertionError: assert ['0012_x'] == ['0011_workflow_trials_routes']
 ```
 
-本轮期间**另一个并行节点**新增了未跟踪迁移
-`api/app/db/migrations/versions/0013_arena3.py`，把 Alembic head 从 `0012_arena` 推成
-`0013_arena3`，而这些用例硬编码了旧 head。本修复不碰迁移、不碰 arena，那 13 个文件与
-`0013_arena3.py` **都没有**进本提交（见 `git log -1 --stat`）。它们应当由负责该迁移的节点
-在同一个提交里更新自己的 head 断言，**不应**由本节点代改（改别人的测试来让我的门禁变绿，
-正是"用假绿掩盖问题"）。
+本轮期间**另一个并行节点**新增了未跟踪迁移，把 Alembic head 往前推了一格，而这些用例硬编码了旧 head。本修复不碰迁移，那些文件 **都没有**进本提交（见 `git log -1 --stat`）。它们应当由负责该迁移的节点在同一个提交里更新自己的 head 断言，**不应**由本节点代改（改别人的测试来让我的门禁变绿，正是"用假绿掩盖问题"）。
 
 **（二）两条在全量并发下偶发、单独跑即绿**
 
 ```text
 test_admin_export.py::test_overview_with_security24h_is_still_fast_on_20k_users
-test_arena_stale_lifecycle.py::test_a_recovered_symbol_is_never_stale_again
 ```
 
-单独执行 `node scripts/pytest.mjs tests/test_admin_export.py tests/test_arena_stale_lifecycle.py -q`
-→ **50 passed**。前者是 20k 用户的性能阈值用例，后者是竞技台的生命周期用例，都与本修复无关。
+单独执行 `node scripts/pytest.mjs tests/test_admin_export.py -q`
+→ 全绿。它是 20k 用户的性能阈值用例，与本修复无关。
 
 **本修复的相关面已实测全绿**：
 

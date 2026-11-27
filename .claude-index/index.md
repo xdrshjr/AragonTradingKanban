@@ -141,7 +141,6 @@ Entry: `web/app/layout.tsx`
   - `/`（落地页 + `LandingSearch`）· `/[symbol]`（工作台，含 `loading.tsx` / `not-found.tsx`）· `/reports`
   - `/account` · `/account/password` · `/login` · `/register` · `/recover`
   - `/admin`（+ `users` / `invites` / `quota` / `audit` / `settings` / `workflows` / `workflows/[id]`）
-  - `/arena/[seasonId]`（+ `contestants` / `contestants/[contestantId]` / `report`）· `/arena/seasons` — **目录已建、页面文件尚未落地**
   - `/blocked/wechat`（微信拦截指引页）+ `release/route.ts`（签发 60 秒通行 Cookie）
   - `error.tsx` — 全局错误边界
 - **`middleware.ts`** — 路由级会话/权限前置判定 + 微信 UA rewrite
@@ -376,7 +375,6 @@ Entry: `deploy/deploy.ps1`
 | reports/ · account/ · account/password/ · login/ · register/ · recover/ | 报告库、账号、改密、登录、注册、找回 |
 | admin/（+ users/invites/quota/audit/settings/workflows/[id]） | 后台页签 |
 | blocked/wechat/page.tsx · blocked/wechat/release/route.ts | 微信拦截指引页与 60 秒通行 Cookie 签发 |
-| arena/seasons · arena/[seasonId]/{contestants,report} | 竞技场路由目录（页面尚未落地，仅骨架） |
 | globals.css | Tailwind 4 入口与全局样式 |
 
 ### web/components/shell/ · chart/
@@ -431,7 +429,6 @@ Entry: `deploy/deploy.ps1`
 | auth/（23 个文件） | 登录注册、改密、验证码、密码强度、额度环、恢复码、注销、角色徽标、用户菜单 |
 | admin/（19 个文件） | 后台外壳、概览、用户、邀请码、额度申请、审计、设置、导出 |
 | ui/（18 个文件） | Radix 之上的原子组件（Button / Dialog / Tabs / Splitter / Toast / Tooltip …） |
-| arena/profile · arena/report/ | 竞技场组件目录（空目录，待实现） |
 
 ### web/lib/
 | File | Description |

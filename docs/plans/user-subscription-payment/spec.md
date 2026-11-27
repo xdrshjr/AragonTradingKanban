@@ -16,7 +16,7 @@
 | 项 | 值 |
 | --- | --- |
 | 需求原文 | 给项目增加**用户订阅与支付**：支持用户订阅；**免费版 / 基础版 / 高级版 / 企业版**四档，价格 **0.1 / 0.2 / 0.5 元**；支付走 **Zpay**（按 ZPAY SKILL 完成调用适配）；**先不真接**，留给**根管理员在设置页面配置**；**默认模拟支付**——走完流程即订阅/充值成功，无需真扣款（根管理员可切真/假）；需要**订阅凭证**与**查看、修改订阅**的交互界面；**管理员可增删改查用户订阅**；**订阅与用户 API 调用要绑定融合**；其余未想到的由设计者完善 |
-| 已有能力（不可回退） | 三栏工作台；`aragon.research.report/v1` 结构化报告；报告库；追问 cite/deep；全文检索；定时刷新；成本面板；SSE 进度流；RBAC 四主体（guest/user/admin/root）+ `service` 降权主体；额度账本引擎（预留 / 退还 / 赠送 / 申请）；管理后台七个页签；审计只追加；运行时设置 KV；微信拦截；竞技台（§12）。**门禁判据是「`pytest --collect-only` 实测数量不得低于改动前」**（CLAUDE.md），不是某个固定数字 |
+| 已有能力（不可回退） | 三栏工作台；`aragon.research.report/v1` 结构化报告；报告库；追问 cite/deep；全文检索；定时刷新；成本面板；SSE 进度流；RBAC 四主体（guest/user/admin/root）+ `service` 降权主体；额度账本引擎（预留 / 退还 / 赠送 / 申请）；管理后台七个页签；审计只追加；运行时设置 KV；微信拦截。**门禁判据是「`pytest --collect-only` 实测数量不得低于改动前」**（CLAUDE.md），不是某个固定数字 |
 | 本轮要做 | Q1 套餐目录（DB 化，管理员可增删改查）　Q2 订单与支付事件（幂等账本）　Q3 Zpay 适配层（签名 / 下单 / 异步通知 / 同步回跳 / 主动查单）　Q4 **模拟支付**通道（默认）　Q5 权益解析与额度引擎融合（`effective_limit` 单一真源）　Q6 用户侧界面：`/pricing` 定价页、`/billing` 订阅中心、`/billing/checkout/[outTradeNo]` 收银台、`/billing/result` 结果页、订阅凭证卡片　Q7 管理后台 `/admin/billing`：概览 / 套餐 / 订阅 / 订单 / **网关设置（root 专属）**　Q8 权限、限速、审计、脱敏、错误码的完整接线　Q9 清扫与对账（过期订单、到期订阅、漏单补偿） |
 | 本轮**明确不做** | 真实退款打款（只做"标记已退款 + 撤销权益"，钱由运维在 Zpay 商户后台手工退，§28.9）；按套餐**封锁功能**（v1 只做额度与展示，§28.9-②）；自动续费扣款（无代扣授权通道）；发票 / 税务；多币种；优惠券 / 促销码；试用期（`trial` 状态位预留不启用）；组织 / 团队席位 |
 | 交付物 | v2：`api/` + `web/` 代码；迁移 **`0013_billing`**；`contracts/permissions.json` 增量；`AC-298`~`AC-333`；`M97`~`M105`。**v3 增量（§28.10）**：迁移 **`0014_plan_kind`**；`policy.py` +2 行（v4 修正）；`AC-334`~`AC-362b`（v4 新增 9 条）；`M106`~`M112`；前端 6 新 / 9 改。**v4 评审增量**：`cap:` 命名空间 + `KNOWN_FEATURES`、`GET /billing/balance`、`RATE_LIMITS` 7 项、`billing_errors.py` 落地、M106/M107 边界 |
@@ -132,13 +132,13 @@
 | E-R3 | `grant()` 是**普通调用**（非 `contextmanager`），返回 `QuotaLedger \| None`；`GRANT_MIN/MAX = -50..50` 硬夹紧 | `quota_service.py:63`、`404-445` |
 | E-R4 | `_stripe()` 返回 `zlib.crc32(...) % 64` 条带 `RLock`，可直接复用 | `quota_service.py:65-72` |
 | E-R5 | `LEDGER_REASONS` 现有 **9** 项；`quota_ledger.reason` 是 `String(20)`、**无** `reason` 的 `CheckConstraint`（只约束 `resource`/`source`）⇒ 加枚举值**不需要**重建表 | `api/app/models/quota.py`（`LEDGER_REASONS`、`__table_args__`） |
-| E-R6 | `audit_service.ACTIONS` 实测 **50** 项（末项 `arena.season.retry_settlement`）；`api/tests/test_audit.py:231` 硬断言 `== 50` | `api/app/services/audit_service.py:39-...`、`api/tests/test_audit.py:231` |
+| E-R6 | `audit_service.ACTIONS` 实测 **53** 项；`api/tests/test_audit.py:231` 硬断言 `== 53` | `api/app/services/audit_service.py:39-...`、`api/tests/test_audit.py:231` |
 | E-R7 | `RATE_LIMITS` 实测 **17** 个 scope（文档 v1 写 16） | `api/app/security/ratelimit.py:17-38` |
 | E-R8 | `SECRET_FIELDS` 是**净新增机制**：现有只有 `registrationMode` / `INT_FIELDS` / `BOOL_FIELDS`，`get_all()` 逐字段手写输出，`update()` 用 `before[field] != new_value` 比对 ⇒ 只写字段**无法**参与该比对 | `api/app/services/settings_service.py:134-146`、`205-260` |
 | E-R9 | `SettingsOut` 现有 7 个字段，且 `/admin/settings` 的 GET/PATCH **已存在**并被 `admin.settings.manage` 守护 | `api/app/schemas/admin.py:SettingsOut`、`api/app/routers/admin.py:452-474` |
 | E-R10 | `check-bundle.mjs` 预算实测已改为 **245 kB**（v9 修订；v8 实测 239.7 只剩 0.3 kB 余量）；文档 v1 写 240 | `web/scripts/check-bundle.mjs:DEFAULT_BUDGET_KB` 注释 |
 | E-R11 | `permissions.json` 的 `version: 1` 明确记录"**结构**而非词表长度"；`web/lib/permissions.ts` **直接 import 该 JSON**（非生成物） | `contracts/permissions.json`、`web/lib/permissions.ts:16-24` |
-| E-R12 | 迁移头是 **`0012_agent_arena.py`** ⇒ 新迁移叫 `0013_billing` **正确** | `api/app/db/migrations/versions/` |
+| E-R12 | 迁移头是 **`0011_workflow_trials_routes.py`** ⇒ 新迁移叫 `0013_billing` | `api/app/db/migrations/versions/` |
 | E-R13 | `PENDING_ROUTES` 当前是**空 frozenset**；`route_keys()` 会拆分 `APIRouter(prefix=...)`，故策略表写**完整路径**可行 | `api/app/security/policy.py:393`、`404-432` |
 | E-R14 | **ZPAY SKILL 真实存在**：`~/.aragon-agent/skills/z-pay-install`（`skill_find` 命中）。其协议与 v1 臆造版有 4 处实质差异（见 P0-1） | skill `z-pay-install`（`SKILL.md`） |
 | E-R15 | `check_origin()` 对**无 `Origin` 头**的写请求直接放行（`if origin is None: return`）⇒ 网关回调**本就不用**进 CSRF 豁免集合 | `api/app/security/csrf.py:check_origin()` |
@@ -1056,7 +1056,7 @@ CREATE UNIQUE INDEX ux_quota_purchase_reason ON quota_ledger(ref_id, reason)
 "service": { "minus": [..., "billing.subscribe", "admin.billing.manage", "billing.gateway.manage"] }
 ```
 
-> `service` 三项全减：API 令牌泄露**不得**既能订阅又能改网关（与 §4.1 的竞技台处置同构）。
+> `service` 三项全减：API 令牌泄露**不得**既能订阅又能改网关。
 
 > **★v2（P1-10）三条负向断言必须与矩阵同时落地，否则"root 专属"只是文案。**
 > 实测（E-R11）：`service` 的 `inherits` 是 `admin`，`admin` 经 `@user` 继承到 `billing.subscribe`。

@@ -45,7 +45,7 @@ function isProtected(pathname: string): boolean {
  * ★为什么不能用 `request.nextUrl.clone()`：standalone 模式下 Next 用自身绑定地址
  * （`HOSTNAME=127.0.0.1 PORT=3000`）构造 `nextUrl`，于是 `redirect()` 会把用户送到
  * `https://localhost:3000/login` —— 浏览器解析到**用户自己的**本机端口，页面直接打不开。
- * 生产实测：`/account`、`/admin/*`、`/arena` 全部 307 到 localhost。
+ * 生产实测：`/account`、`/admin/*` 全部 307 到 localhost。
  *
  * 反过来 rewrite 不受影响：它是服务端内部跳转，不把 URL 交给浏览器。但**协议**仍必须
  * 纠正为 http（见 `blockWeChat()`），否则 Next 会对着明文端口做 TLS 握手。
