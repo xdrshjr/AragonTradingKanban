@@ -206,6 +206,11 @@ class Settings(BaseSettings):
     #: 部署在 nginx 后必须设 1：才信任 `X-Forwarded-For`（取**最右**）/ `-Proto` / `-Host`。
     trust_proxy: bool = False
     quota_tz: str = "Asia/Shanghai"
+    #: §28：站点的公开根地址（`https://aragontrading.online`），用于拼 Zpay 的
+    #: `notify_url` / `return_url`。**生产必须显式配置**：留空时真实支付一律
+    #: `503 billing_gateway_incomplete`，而不是下一张"永远确认不了到账"的单（R-10）。
+    #: 它是**部署事实**（域名 + 证书），不是运营可调参数，所以放环境变量而不是设置表。
+    public_base_url: str = ""
     auth_max_sessions_per_user: int = 10
     auth_session_abs_days: int = 30
     auth_session_idle_days: int = 7

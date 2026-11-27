@@ -1,11 +1,12 @@
 """Typed access to the `settings` KV table (spec §24.6.3).
 
-**M45–M47 subset.** This module only carries what the identity layer needs today:
-raw string get/set (with `INSERT … ON CONFLICT DO NOTHING` / upsert semantics), the key
-names and defaults of §24.6.3, and the two typed readers registration uses
-(`registration_mode`, `signup_bonus`). M48 owns the full typed surface — per-field
-validation (`invalid_setting`), `PATCH /admin/settings`, quota defaults — and extends
-this file rather than replacing it.
+It carries the whole typed surface now: raw string get/set (with `INSERT … ON CONFLICT DO
+NOTHING` / upsert semantics), the key names and defaults of §24.6.3, per-field validation
+(`invalid_setting`), quota defaults, the §27 switches, and — since §28 — the billing
+gateway configuration. The billing fields are deliberately **not** part of
+`SETTING_FIELDS`: they are root-only (`billing.gateway.manage`) and one of them is a
+write-only secret, so they have their own validator (`validate_billing_field`) and their
+own writer (`update_billing`).
 
 Every read goes to the database on each call (AC-199: "改设置后无需重启立即生效") —
 nothing here is cached.
@@ -35,6 +36,21 @@ KEY_WORKFLOW_ENABLED = "workflow.enabled"
 #: §27：微信内置浏览器访问拦截。`"1"` 是**出厂默认**——全新库不点任何按钮就已生效（§27.2.2）。
 KEY_SITE_WECHAT_BLOCK = "site.wechat_block_enabled"
 
+# ── §28：计费域的网关设置（**只**经 root 专属端点写入，见下方 BILLING_FIELDS）──────
+#: `mock` | `zpay`。出厂 **`mock`**：全新库不点任何按钮就能跑完整个支付流程（D-28-2）。
+KEY_BILLING_PROVIDER = "billing.provider"
+#: 下单总开关（紧急熔断）。
+KEY_BILLING_ORDERS_ENABLED = "billing.orders_enabled"
+#: 允许的支付方式。
+KEY_BILLING_ZPAY_ALIPAY = "billing.zpay_alipay"
+KEY_BILLING_ZPAY_WXPAY = "billing.zpay_wxpay"
+#: 网关根地址（必须 `http(s)://`）。
+KEY_BILLING_ZPAY_GATEWAY = "billing.zpay_gateway"
+#: 商户 ID。
+KEY_BILLING_ZPAY_PID = "billing.zpay_pid"
+#: 商户密钥。**write-only**：能写、不能读（D-28-9）。
+KEY_BILLING_ZPAY_KEY = "billing.zpay_key"
+
 RegistrationMode = Literal["open", "invite", "closed"]
 REGISTRATION_MODES: tuple[str, ...] = ("open", "invite", "closed")
 
@@ -49,6 +65,15 @@ DEFAULTS: dict[str, str] = {
     # §27：**存储默认**（缺行时的有效值）。`SettingsOut.wechatBlockEnabled` 的 `True`
     # 只是出参形状的兜底，两者分工写死在 §27.3.7，禁止再造第三个默认值。
     KEY_SITE_WECHAT_BLOCK: "1",
+    # §28：出厂 **mock**。需求原文"默认配置为，模拟支付"，所以这条默认值本身就是产品规则，
+    # 不是兜底值（D-28-2）。
+    KEY_BILLING_PROVIDER: "mock",
+    KEY_BILLING_ORDERS_ENABLED: "1",
+    KEY_BILLING_ZPAY_ALIPAY: "1",
+    KEY_BILLING_ZPAY_WXPAY: "1",
+    KEY_BILLING_ZPAY_GATEWAY: "https://zpayz.cn",
+    KEY_BILLING_ZPAY_PID: "",
+    KEY_BILLING_ZPAY_KEY: "",
 }
 
 #: §27：拦截页建议的开关缓存秒数（`GET /site/guard` 的 `ttlSec`）。改它会同时改
@@ -145,6 +170,42 @@ BOOL_FIELDS: dict[str, str] = {
 }
 SETTING_FIELDS: tuple[str, ...] = ("registrationMode", *INT_FIELDS, *BOOL_FIELDS)
 
+# ── §28：计费网关设置的三张白名单表（I-4）─────────────────────────────────────
+#
+# ★P1-4（越权面）：**`billing.*` 键不进 `SETTING_FIELDS`。**
+# 实测 `PATCH /admin/settings` 已存在且被 `admin.settings.manage` 守护，而 `admin` 角色持有它。
+# 若把计费键拼进 `SETTING_FIELDS`（或让 `get_all`/`update` 顺带接纳它们），那么 admin 就能
+# 绕开 root 专属的 `/admin/billing/settings` 直接改支付通道与密钥 —— D-28-10 当场失效。
+# 因此它们只走 `admin_billing` 的 root 专属端点，且 `validate_field` 对任何 `billing` 前缀
+# 的字段名一律拒绝（`BILLING_FIELD_PREFIX` 的显式拒绝见下方守卫）。
+BILLING_FIELD_PREFIX = "billing"
+
+#: 枚举型计费设置：wire 字段 → (settings key, 允许值集合)。
+ENUM_FIELDS: dict[str, tuple[str, frozenset[str]]] = {
+    "billingProvider": (KEY_BILLING_PROVIDER, frozenset({"mock", "zpay"})),
+}
+#: 字符串型计费设置：wire 字段 → (settings key, 最大长度)。
+#: 长度上限集中在这张表里，避免"密钥 128 / 网关 200"散落在三处（P2-3）。
+STR_FIELDS: dict[str, tuple[str, int]] = {
+    "zpayGateway": (KEY_BILLING_ZPAY_GATEWAY, 200),
+    "zpayPid": (KEY_BILLING_ZPAY_PID, 64),
+}
+#: 布尔型计费设置：wire 字段 → settings key。
+BILLING_BOOL_FIELDS: dict[str, str] = {
+    "billingOrdersEnabled": KEY_BILLING_ORDERS_ENABLED,
+    "zpayPayAlipay": KEY_BILLING_ZPAY_ALIPAY,
+    "zpayPayWxpay": KEY_BILLING_ZPAY_WXPAY,
+}
+#: **write-only** 密钥字段：wire 字段 → settings key（D-28-9）。
+#: `get_all` **不输出**它，只输出 `zpayKeySet` / `zpayKeyMasked`。
+SECRET_FIELDS: dict[str, str] = {"zpayKey": KEY_BILLING_ZPAY_KEY}
+#: 密钥字段的最大长度（P2-3：集中在这里，不散落）。
+SECRET_MAX_LEN = 128
+#: 全部计费 wire 字段（root 专属端点接受的就是这个集合）。
+BILLING_FIELDS: frozenset[str] = frozenset(
+    {*ENUM_FIELDS, *STR_FIELDS, *BILLING_BOOL_FIELDS, *SECRET_FIELDS}
+)
+
 
 def recovery_enabled(db: Session) -> bool:
     """`auth.recovery_enabled`. With no row the default is the **runtime** `AUTH_RECOVERY_ENABLED`
@@ -202,12 +263,207 @@ def wechat_block_effective(db: Session) -> bool:
     return wechat_block_enabled(db)
 
 
+# ── §28：计费网关设置的读写（root 专属端点的唯一实现）─────────────────────────
+
+
+def billing_provider(db: Session) -> str:
+    """`billing.provider`：`mock` | `zpay`。非法值一律当 `mock`（安全侧）。"""
+    raw = get_str(db, KEY_BILLING_PROVIDER)
+    return raw if raw in ("mock", "zpay") else "mock"
+
+
+def billing_orders_enabled(db: Session) -> bool:
+    """`billing.orders_enabled`：下单总开关（紧急熔断）。缺行 ⇒ 开启。"""
+    return get_str(db, KEY_BILLING_ORDERS_ENABLED) != "0"
+
+
+def _bool_setting(db: Session, key: str) -> bool:
+    """布尔计费项的统一读取：只有明确的 `"0"` 才算关闭。"""
+    return get_str(db, key) != "0"
+
+
+def billing_zpay_alipay(db: Session) -> bool:
+    return _bool_setting(db, KEY_BILLING_ZPAY_ALIPAY)
+
+
+def billing_zpay_wxpay(db: Session) -> bool:
+    return _bool_setting(db, KEY_BILLING_ZPAY_WXPAY)
+
+
+def billing_zpay_gateway(db: Session) -> str:
+    """网关根地址；空/非法回落出厂默认（否则真支付会拼出一个坏 URL）。"""
+    raw = (get_str(db, KEY_BILLING_ZPAY_GATEWAY) or "").strip()
+    if not raw.startswith(("http://", "https://")):
+        return str(DEFAULTS[KEY_BILLING_ZPAY_GATEWAY])
+    return raw.rstrip("/")
+
+
+def billing_zpay_pid(db: Session) -> str:
+    return (get_str(db, KEY_BILLING_ZPAY_PID) or "").strip()
+
+
+def billing_zpay_key(db: Session) -> str:
+    """商户密钥。**只在服务端出站请求里用**：不进日志、不进错误 detail、不进任何响应。"""
+    return (get_str(db, KEY_BILLING_ZPAY_KEY) or "").strip()
+
+
+def mask_secret(value: str) -> str:
+    """密钥的展示掩码：`"****" + 末 4 位`；不足 8 位只回 `"****"`。
+
+    不足 8 位时不回末 4 位：那等于把半个密钥印在页面上，而短密钥往往本身就是弱密钥。
+    """
+    if not value:
+        return ""
+    return f"****{value[-4:]}" if len(value) >= 8 else "****"
+
+
+def billing_settings(db: Session) -> dict[str, object]:
+    """后台「网关设置」页的出参（`BillingSettingsOut` 的唯一构造点）。
+
+    **绝不含密钥值**：只有 `zpayKeySet`（是否已设置）与 `zpayKeyMasked`（掩码）。
+    这是 D-28-9 在出参侧的落点，AC-329 直接断言这一点。
+    """
+    secret = billing_zpay_key(db)
+    out: dict[str, object] = {
+        "billingProvider": billing_provider(db),
+        "billingOrdersEnabled": billing_orders_enabled(db),
+        "zpayPayAlipay": billing_zpay_alipay(db),
+        "zpayPayWxpay": billing_zpay_wxpay(db),
+        "zpayGateway": billing_zpay_gateway(db),
+        "zpayPid": billing_zpay_pid(db),
+        "zpayKeySet": bool(secret),
+        "zpayKeyMasked": mask_secret(secret),
+    }
+    return out
+
+
+def public_base_url() -> str:
+    """`PUBLIC_BASE_URL`（拼 `notify_url` / `return_url`）。空 ⇒ 真支付不可用。
+
+    这是配置项而不是设置 KV：它是**部署事实**（域名），不是运营可调参数，
+    放进设置表会让"改域名"变成一次后台点击，而 nginx 与证书并不会跟着变。
+    """
+    return (get_settings().public_base_url or "").strip().rstrip("/")
+
+
+def validate_billing_field(field: str, value: object) -> str:
+    """校验一个计费字段，返回落库字符串；不合法抛 `422 invalid_setting`。
+
+    与 `validate_field` 分开是**故意的**（P1-4）：通用设置与计费设置是两套权限面，
+    共用一个校验入口迟早会有人把它们拼进同一张白名单。
+
+    Args:
+        field: wire 字段名（`billingProvider` / `zpayKey` / ...）。
+        value: 管理员提交的值。
+
+    Returns:
+        要写库的字符串。
+
+    Raises:
+        InvalidSetting: 字段未知或值不合法。
+    """
+    if field in SECRET_FIELDS:
+        if not isinstance(value, str) or len(value) > SECRET_MAX_LEN:
+            raise InvalidSetting(field=field)
+        return value
+    if field in BOOL_FIELDS:
+        # 复用通用布尔校验：`1` / `"true"` / `None` 一律拒绝（与 A-8 同样严格）。
+        return validate_field(field, value)
+    spec = ENUM_FIELDS.get(field)
+    if spec is not None:
+        _key, allowed = spec
+        if not isinstance(value, str) or value not in allowed:
+            raise InvalidSetting(field=field)
+        return value
+    str_spec = STR_FIELDS.get(field)
+    if str_spec is not None:
+        _key, max_len = str_spec
+        if not isinstance(value, str) or len(value) > max_len:
+            raise InvalidSetting(field=field)
+        if field == "zpayGateway" and value and not value.startswith(("http://", "https://")):
+            raise InvalidSetting("网关地址必须以 http:// 或 https:// 开头", field=field)
+        return value
+    if field in BILLING_BOOL_FIELDS:
+        if not isinstance(value, bool):
+            raise InvalidSetting(field=field)
+        return "1" if value else "0"
+    raise InvalidSetting(f"未知的计费设置项：{field}", field=field)
+
+
+def update_billing(
+    db: Session, patch: dict[str, object]
+) -> dict[str, dict[str, object]]:
+    """写入一组计费设置，返回 `{field: {"from": ..., "to": ...}}`（审计 detail）。
+
+    三条不变量（P1-3 + D-28-9）：
+
+    1. **SECRET 字段不回读**，也不进通用 `before[field]` 比对 —— 通用 `update()` 用
+       `before[field] != new_value` 判脏，而 `get_all()` 故意不输出密钥 ⇒ 那里必然 `KeyError`。
+       所以密钥走这条专用分支。
+    2. **空串 = 保持不变**（不是清空）。否则管理员只改网关地址时，会把密钥一起静默清掉。
+    3. `changes` 只记 `set` / `unset`，**绝不**把值写进去 ⇒ 审计 `detail` 天然不含密钥。
+
+    调用方负责提交。
+
+    Args:
+        db: 请求级会话。
+        patch: `{wire_field: value}`。
+
+    Returns:
+        实际发生变化的字段（审计用）。
+
+    Raises:
+        InvalidSetting: 任一字段非法（整批拒绝，不做半应用）。
+    """
+    if not patch:
+        raise InvalidSetting("没有可更新的设置项", field="")
+    cleaned = {field: validate_billing_field(field, value) for field, value in patch.items()}
+    current = billing_settings(db)
+    changes: dict[str, dict[str, object]] = {}
+    for field, stored in cleaned.items():
+        if field in SECRET_FIELDS:
+            key = SECRET_FIELDS[field]
+            if stored == "":  # ★空串 = 保持不变
+                continue
+            was_set = bool(billing_zpay_key(db))
+            before_label = "set" if was_set else "unset"
+            set_str(db, key, stored)
+            changes[field] = {"from": before_label, "to": "set"}
+            continue
+        if field in BILLING_BOOL_FIELDS:
+            key = BILLING_BOOL_FIELDS[field]
+            new_value = stored == "1"
+        elif field in ENUM_FIELDS:
+            key = ENUM_FIELDS[field][0]
+            new_value = stored
+        else:
+            key = STR_FIELDS[field][0]
+            new_value = stored
+        if current.get(field) != new_value:
+            set_str(db, key, stored)
+            changes[field] = {"from": current.get(field), "to": new_value}
+    return changes
+
+
 def validate_field(field: str, value: object) -> str:
     """Return the storage string for one admin-supplied value, or raise `422 invalid_setting`.
 
     Strictness is deliberate: JSON `true` is a Python `int`, `"3"` is a string, `3.0` is a
     float — none of them is silently coerced into a quota that changes who may spend money.
+
+    ★§28 / P1-4：任何 `billing` 前缀的字段在这里**显式拒绝**。它们只经 root 专属的
+    `/api/v1/admin/billing/settings` 写入；`admin` 持有 `admin.settings.manage`，
+    若这条通用 PATCH 能接纳计费字段，就等于把支付通道与密钥的写权限降级给了 admin。
+    这条守卫与"不把计费键拼进 `SETTING_FIELDS`"是同一件事的两面，缺一面都能绕过。
     """
+    # 两道都要有：`billingProvider` 之类的**键名**以 `billing` 开头，而 `zpayKey` /
+    # `zpayPid` / `zpayGateway` 的键名（`billing.zpay_*`）与字段名都**不**以 billing
+    # 开头。只判前缀会让后者落到下面"未知的设置项"分支 —— 行为上同样是 422，
+    # 但 `detail.field` 的语义与文案会误导排查者以为是自己拼错了字段名。
+    if isinstance(field, str) and (
+        field in BILLING_FIELDS or field.lower().startswith(BILLING_FIELD_PREFIX)
+    ):
+        raise InvalidSetting("该设置项只能由根管理员在计费设置中修改", field=field)
     if field == "registrationMode":
         if not isinstance(value, str) or value not in REGISTRATION_MODES:
             raise InvalidSetting(field=field)
@@ -234,6 +490,11 @@ def get_all(db: Session) -> dict[str, object]:
     # §27：后台面板显示**库里**的值，不是有效值（否则管理员会把"开启"看成"关闭"，
     # 而那个差异其实来自运维兜底；AC-WX-19 有专门断言）。
     out["wechatBlockEnabled"] = wechat_block_enabled(db)
+    # ★§28 / P1-4：**计费字段不在这里**。出参模型 `SettingsOut` 是固定字段的，
+    # 塞进去也会被丢弃；更重要的是计费值是 root 专属信息面，它的唯一读口是
+    # `GET /admin/billing/settings`（`AdminBillingSettingsOut`，密钥只有掩码）。
+    # 这条注释留在原处，是为了让下一个人不要"顺手把 billing 也加进来" ——
+    # 那会同时踩到 Pydantic 丢字段与权限面升级两个坑。
     return out
 
 

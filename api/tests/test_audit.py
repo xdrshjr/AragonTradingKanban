@@ -227,7 +227,9 @@ def test_retention_zero_disables_the_purge(session, frozen_now, monkeypatch: pyt
 
 
 def test_the_action_vocabulary_is_the_specified_one() -> None:
-    assert len(audit_service.ACTIONS) == len(set(audit_service.ACTIONS)) == 43  # §25：31 + 5；研究流程图 +5；迭代 2 +2
+    # ★计费（user-subscription-payment 附录 C / P1-6）：43 → 53，+10 条 `billing.*` 管理员动作。
+    # 三处联动缺一不可：词表 + 这条断言 + 文件末尾的端到端触发场景。
+    assert len(audit_service.ACTIONS) == len(set(audit_service.ACTIONS)) == 53
     assert "auth.login.success" in audit_service.ACTIONS and "root.password.cli_reset" in audit_service.ACTIONS
     assert set(audit_service.ACTIONS) >= PENDING_ACTIONS
     # 每个 action 都 ≤ 32 字符（`audit_log.action VARCHAR(32)`）。
@@ -397,7 +399,7 @@ def test_a_full_login_and_registration_never_logs_a_secret(
 def test_every_action_in_the_vocabulary_is_written_by_a_real_flow(
     auth_client, make_user, login_as, solve_captcha, frozen_now, instrument, sample_report, engine
 ) -> None:  # noqa: ANN001
-    """一个场景把 43 个动作各打一遍（经真实 HTTP / CLI / 引导，不是直接调 `record()`）。
+    """一个场景把 60 个动作各打一遍（经真实 HTTP / CLI / 引导，不是直接调 `record()`）。
 
     与"词表反查 grep"互补：grep 证明字符串**写在了**某处，这条证明那处**真的会被执行**。
     """
@@ -586,6 +588,92 @@ def test_every_action_in_the_vocabulary_is_written_by_a_real_flow(
     assert admin.put(f"{wf}/routing", json={"HK": wf_a}).status_code == 200  # workflow.route
     trial = admin.post(f"{wf}/{wf_a}/trials", json={"source": "builtin", "symbol": "000001"})
     assert trial.status_code == 202, trial.text  # workflow.trial
+
+    # ── 计费域（§28 / 附录 C）：10 个管理员动作经真实 HTTP 各触发一次 ──────────────
+    # 用户侧支付**不写** audit_log（高频，且 payment_events 已是账本），所以这里只打后台动作。
+    billing_url = f"{admin_url}/billing"
+
+    # billing.plan.create：新建一个额度包（周期赠送 > 0 才能当充值包卖，P1-9）。
+    created_plan = admin.post(
+        billing_url + "/plans",
+        json={
+            "name": "审计额度包",
+            "tier": 1,
+            "priceCents": 30,
+            "periodDays": 30,
+            "dailyReportLimit": 0,
+            "dailyDeepAskLimit": 0,
+            "periodGrantReport": 10,
+            "periodGrantDeepAsk": 0,
+            "features": ["审计用"],
+            "isActive": True,
+            "sortOrder": 9,
+        },
+    )
+    assert created_plan.status_code == 201, created_plan.text
+    audit_plan_id = created_plan.json()["id"]
+
+    # billing.plan.update：改一下排序（`free` 之外的可改字段）。
+    assert (
+        admin.patch(f"{billing_url}/plans/{audit_plan_id}", json={"sortOrder": 8}).status_code == 200
+    )  # billing.plan.update
+
+    # billing.subscription.create：给一个全新用户开卡（须无 active 订阅）。
+    grantee = make_user("flow_grantee")
+    created_sub = admin.post(
+        f"{billing_url}/subscriptions", json={"userId": grantee.id, "planId": "basic", "days": 30}
+    )
+    assert created_sub.status_code == 201, created_sub.text  # billing.subscription.create
+    audit_sub_id = created_sub.json()["id"]
+
+    # billing.subscription.update：改到期日。
+    assert (
+        admin.patch(
+            f"{billing_url}/subscriptions/{audit_sub_id}",
+            json={"periodEnd": created_sub.json()["periodEnd"]},
+        ).status_code
+        == 200
+    )  # billing.subscription.update
+
+    # billing.subscription.cancel：软取消（同一行）。
+    assert admin.delete(f"{billing_url}/subscriptions/{audit_sub_id}").status_code == 204  # billing.subscription.cancel
+
+    # billing.orders.toggle / billing.gateway.update：改总开关与网关地址（root 专属）。
+    gateway_patch = root.patch(
+        f"{billing_url}/settings", json={"zpayGateway": "https://zpayz.cn", "billingOrdersEnabled": True}
+    )
+    assert gateway_patch.status_code == 200, gateway_patch.text
+    # 两个动作各有写入点：`billingOrdersEnabled` 改了就写 `billing.orders.toggle`，
+    # `zpayGateway` 变化则写 `billing.gateway.update`。第二次显式翻转一次以确保两侧都触发。
+    assert (
+        root.patch(f"{billing_url}/settings", json={"billingOrdersEnabled": False}).status_code == 200
+    )  # billing.orders.toggle
+    assert (
+        root.patch(f"{billing_url}/settings", json={"billingOrdersEnabled": True}).status_code == 200
+    )  # billing.orders.toggle
+    assert (
+        root.patch(f"{billing_url}/settings", json={"zpayGateway": "https://zpayz.cn"}).status_code == 200
+    )
+
+    # billing.order.mark_paid / billing.order.refund：先造一张真实订单，再各打一次。
+    buyer = make_user("flow_buyer")
+    buyer_client = client()
+    login_as(buyer_client, buyer)
+    # 用户侧前缀是 `/api/v1/billing`（后台是 `/api/v1/admin/billing`），两者不可混用。
+    order_resp = buyer_client.post(
+        "/api/v1/billing/orders", json={"planId": "basic", "kind": "subscribe"}
+    )
+    assert order_resp.status_code == 201, order_resp.text
+    order_id = order_resp.json()["orderId"]
+    assert (
+        admin.post(f"{billing_url}/orders/{order_id}/mark-paid").status_code == 200
+    )  # billing.order.mark_paid
+    assert (
+        admin.post(f"{billing_url}/orders/{order_id}/refund", json={"reason": "审计用例"}).status_code == 200
+    )  # billing.order.refund
+
+    # billing.plan.delete：软下架（恒软删，AC-300）。
+    assert admin.delete(f"{billing_url}/plans/{audit_plan_id}").status_code == 204  # billing.plan.delete
 
     # 离线 CLI
     assert cli.main(["reset-root-password", "--password", "Recovered-Root-Pass-5k"]) == 0

@@ -4,7 +4,7 @@ import { forwardRef, type ButtonHTMLAttributes } from 'react';
 
 import { cn } from '@/lib/cn';
 
-export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'accent-ghost';
+export type ButtonVariant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'warning' | 'accent-ghost';
 export type ButtonSize = 'sm' | 'md' | 'lg';
 
 export interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
@@ -23,6 +23,9 @@ const VARIANTS: Record<ButtonVariant, string> = {
     'bg-[var(--bg-surface-2)] text-[var(--text-primary)] border border-[var(--border-strong)] hover:bg-[var(--bg-surface-3)]',
   ghost: 'bg-transparent text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]',
   danger: 'bg-[var(--danger-weak)] text-[var(--danger)] border border-[var(--danger)]/40 hover:bg-[var(--danger)]/20',
+  // ★模拟支付按钮的配色（spec §28.2.8-3）：它是一个“不会扣款”的确认，
+  // 既不是主行动（primary）也不是危险动作（danger）。amber 是这一语义在全站的唯一表达。
+  warning: 'bg-[var(--warn-weak)] text-[var(--warn)] border border-[var(--warn)]/45 hover:bg-[var(--warn)]/20',
   'accent-ghost':
     'bg-[var(--accent-weak)] text-[var(--accent)] border border-[var(--accent)]/30 hover:bg-[var(--accent)]/20',
 };

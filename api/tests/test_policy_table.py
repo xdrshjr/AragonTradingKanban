@@ -30,7 +30,12 @@ from app.security.policy import PENDING_ROUTES, POLICIES, verify_against_app
 
 PRINCIPALS = ("guest", "user", "admin", "root", "service")
 LOGOUT = ("POST", "/api/v1/auth/logout")
-REAL_KEYS = sorted(key for key in POLICIES if key not in PENDING_ROUTES and key != LOGOUT)
+
+REAL_KEYS = sorted(
+    key
+    for key in POLICIES
+    if key not in PENDING_ROUTES and key != LOGOUT
+)
 PENDING_KEYS = sorted(PENDING_ROUTES)
 
 
@@ -221,8 +226,14 @@ def test_pending_routes_are_only_the_me_and_admin_families() -> None:
     # §25：+3 条 /auth（recover / recovery-key / account）+3 条 /admin（两个导出 + bulk-quota）= 88。
     # 研究流程图：+24 条 /admin/workflows（20 条管理 + 4 条 AI 助手）= 112。
     # ★§27（P1-3）：122 → 123，+1 条 = `GET /api/v1/site/guard`（微信拦截开关，public）。
-    assert len(POLICIES) == 123  # 研究流程图迭代 2：112 + 10（starters、routing×2、trials×3、runs、trace、findings×2）
-    families = {"me": 4, "admin": 59, "auth": 14}
+    # ★§28（user-subscription-payment §28.3）：123 → 151，+28 条 =
+    # 用户侧 11（plans / me / orders×3 / mock-pay / sync / cancel / receipt / subscription×2）
+    # + 网关回调 3（notify 的 GET 与 POST、return）
+    # + 后台 14（overview、plans×4、subscriptions×4、
+    #   orders×3、settings×2）。
+    assert len(POLICIES) == 151
+    # `admin` 由 67 → 73（+ 计费管理端）；`/billing` 独立一族 14 条（11 用户侧 + 3 回调）。
+    families = {"me": 4, "admin": 73, "auth": 14, "billing": 14}
     for family, expected in families.items():
         assert len([key for key in POLICIES if key[1].startswith(f"/api/v1/{family}/")]) == expected, family
 

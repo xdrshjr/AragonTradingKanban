@@ -302,6 +302,109 @@ _api(
 _api("POST", "/admin/workflows/{template_id}/findings/{message_id}/{finding_id}/dismiss", _WF)
 
 
+# ── /billing（用户侧计费，user-subscription-payment §28.3.1）──────────────────
+# 定价页必须**游客可看**（`billing.read` 授予 guest），但下单一律 `billing.subscribe`（user）。
+# `service` 主体在附录 A 里把 `billing.subscribe` 减掉 ⇒ 令牌不能拿来买东西（AC-331）。
+_BR = "billing.read"
+_BS = "billing.subscribe"
+_api("GET", "/billing/plans", _BR, public_note="公开定价页：游客可看，但不能下单")
+_api("GET", "/billing/me", _BS, public_note="钉 Cache-Control: no-store（买完立刻变）")
+_api("GET", "/billing/orders", _BS)
+_api(
+    "POST",
+    "/billing/orders",
+    _BS,
+    rate="billing.order",
+    public_note="金额只从库里取（AC-302）；5 分钟内同套餐同类型复用旧单（AC-304）",
+)
+_api("GET", "/billing/orders/{order_id}", _BS, object_rule="不属于本人 → 404（不泄露存在性，AC-310）")
+_api(
+    "POST",
+    "/billing/orders/{order_id}/mock-pay",
+    _BS,
+    rate="billing.mock_pay",
+    object_rule="不属于本人 → 404；provider≠mock → 403 mock_pay_forbidden（★P0 护栏）",
+)
+_api("POST", "/billing/orders/{order_id}/sync", _BS, rate="billing.sync", object_rule="不属于本人 → 404")
+_api("POST", "/billing/orders/{order_id}/cancel", _BS, object_rule="不属于本人 → 404")
+_api("GET", "/billing/orders/{order_id}/receipt", _BS, object_rule="不属于本人 → 404")
+_api("POST", "/billing/subscription/cancel", _BS, public_note="立即失效、不退款（AC-326）")
+_api(
+    "POST",
+    "/billing/subscription/change",
+    _BS,
+    rate="billing.order",
+    public_note="等价于下换套餐订单；同套餐由服务端改判为续费单（P1-8 ①）",
+)
+
+# ── /billing/zpay（网关回调，public，无 Cookie）────────────────────────────────
+# ★不需要改 `csrf.py`：实测 `check_origin()` 对**无 `Origin` 头**的请求直接放行，
+# 服务器之间调用不带 `Origin`。这里只保证不挂任何依赖 Cookie/Origin 的依赖项。
+# notify 的规范方法是 **GET**；POST 只是容错（P0-1 ★v2 第 ④ 条）。
+_api(
+    "GET",
+    "/billing/zpay/notify",
+    rate="billing.notify",
+    public_note="纯文本 success/fail，HTTP 恒 200；限速按 IP",
+)
+_api(
+    "POST",
+    "/billing/zpay/notify",
+    rate="billing.notify",
+    public_note="容错分支，与 GET 同一套校验与应用路径",
+)
+_api("GET", "/billing/zpay/return", public_note="只 302，绝不改状态（D-28-8）")
+
+# ── /admin/billing（后台计费，§28.3.3）────────────────────────────────────────
+_AB = "admin.billing.manage"
+_api("GET", "/admin/billing/overview", _AB, public_note="收入 / 订阅分层 / 转化 / 待处理")
+_api("GET", "/admin/billing/plans", _AB, public_note="含下架项")
+_api("POST", "/admin/billing/plans", _AB, rate="billing.admin_write", public_note="审计 billing.plan.create")
+_api(
+    "PATCH",
+    "/admin/billing/plans/{plan_id}",
+    _AB,
+    rate="billing.admin_write",
+    public_note="free 不可改名/改价/下架 → 422 free_plan_locked",
+)
+_api(
+    "DELETE",
+    "/admin/billing/plans/{plan_id}",
+    _AB,
+    rate="billing.admin_write",
+    public_note="恒软下架（is_active=0），响应头 X-Soft-Deleted: 1",
+)
+_api("GET", "/admin/billing/subscriptions", _AB)
+_api("POST", "/admin/billing/subscriptions", _AB, rate="billing.admin_write", public_note="已有 active → 409")
+_api("PATCH", "/admin/billing/subscriptions/{subscription_id}", _AB, rate="billing.admin_write")
+_api("DELETE", "/admin/billing/subscriptions/{subscription_id}", _AB, rate="billing.admin_write", public_note="软取消")
+_api("GET", "/admin/billing/orders", _AB)
+_api(
+    "POST",
+    "/admin/billing/orders/{order_id}/mark-paid",
+    _AB,
+    rate="billing.admin_write",
+    public_note="对账兜底；走同一个 apply_payment（P1-12）",
+)
+_api(
+    "POST",
+    "/admin/billing/orders/{order_id}/refund",
+    _AB,
+    rate="billing.admin_write",
+    public_note="标记退款 + 撤销权益；**不打款**（§28.9-1）",
+)
+# ★D-28-10 / P1-4：网关设置**只授予 root**。admin 持有 `admin.settings.manage`，
+# 若复用它会违背需求原文"留给根管理员配置"，所以这里用独立的 `billing.gateway.manage`。
+_api("GET", "/admin/billing/settings", "billing.gateway.manage", public_note="密钥只回 zpayKeySet / zpayKeyMasked")
+_api(
+    "PATCH",
+    "/admin/billing/settings",
+    "billing.gateway.manage",
+    rate="billing.admin_write",
+    public_note="zpayKey 留空=保持不变；切 zpay 缺 pid/key/publicBaseUrl → 422",
+)
+
+
 #: ★TEMPORARY. Table rows whose route does not exist yet. Empty since M50 (`/me/*` left with M48,
 #: `/admin/*` with M50); kept as the mechanism for the next milestone that registers rows early. An entry
 #: here whose route *does* exist makes `verify_against_app()` raise, so the set cannot rot.
