@@ -49,6 +49,13 @@ class ResolvedWorkflow:
 
     version_id: str | None  # None ⇒ the code-owned built-in
     label: str  # "标准五段式研究 v3" (denormalised for lists and the overlay)
+    #: How this result was reached (§11.3.2.1 前置改动 0, RV3-2). The visibility projection
+    #: (`routers/workflows_public.py`) must be able to tell "a market route matched" from
+    #: "the site default matched" **without** re-reading `workflow_routes` — that would be the
+    #: second place that computes "which workflow is in effect" (C-V2). Defaulted so every
+    #: existing construction site keeps its meaning; only `resolve_for_run` / `resolve_route`
+    #: set it explicitly.
+    source: str = "builtin-code"  # "route" | "default" | "builtin-code"
 
 
 def resolve_for_run(
@@ -76,7 +83,7 @@ def resolve_for_run(
         ).first()
         if row is not None:
             template, version = row
-            return ResolvedWorkflow(version.id, f"{template.name} v{version.version}"[:80])
+            return ResolvedWorkflow(version.id, f"{template.name} v{version.version}"[:80], "default")
     except Exception:  # noqa: BLE001 - never turn a workflow problem into a failed start
         logger.exception("resolve_for_run failed; falling back to the built-in workflow")
         db.rollback()

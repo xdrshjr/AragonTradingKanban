@@ -17,6 +17,7 @@ import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { notify } from '../ui/Toast';
 import { CreateWorkflowDialog } from './CreateWorkflowDialog';
 import { WorkflowListTable } from './WorkflowListTable';
+import { HealthCard } from './HealthCard';
 import { WorkflowRoutingCard } from './WorkflowRoutingCard';
 
 const t = copyWorkflow.list;
@@ -40,8 +41,9 @@ export function WorkflowListClient() {
   const toggle = useMutation({
     mutationFn: (enabled: boolean) => adminApi.workflows.setEnabled(enabled),
     onSuccess: () => {
-      notify.success(t.enabledSaved);
+      notify.success(copyWorkflow.feedback.switchSaved);
       invalidate();
+      void queryClient.invalidateQueries({ queryKey: adminKeys.workflowHealth });
     },
     onError: notifyFailure,
   });
@@ -95,9 +97,15 @@ export function WorkflowListClient() {
         }
       />
 
+      {/* 迭代 3（VG6）：四问四答健康卡，服务端一次聚合（C-V10）。 */}
+      <HealthCard />
+      {/* 迭代 3（§11.3.5 / P1 RV3-8）：**不做乐观更新** —— checked 只来自服务端数据，
+          在飞时靠 aria-busy + 「正在保存…」表达，失败只需 toast，无需回滚。 */}
       {data ? (
         <label
           htmlFor="workflow-enabled-switch"
+          aria-busy={toggle.isPending || undefined}
+          data-testid="wf-enabled-switch"
           className="mb-4 flex cursor-pointer items-center gap-3 rounded-[var(--radius-md)] border border-[var(--border-subtle)] bg-[var(--bg-surface-1)] px-3.5 py-2.5 text-[12.5px]"
         >
           <input
@@ -110,7 +118,13 @@ export function WorkflowListClient() {
             className="size-4 accent-[var(--accent)]"
           />
           <span className="font-medium text-[var(--text-primary)]">{t.enabledLabel}</span>
-          <span className="text-[11.5px] text-[var(--text-tertiary)]">{data.enabled ? t.enabledOn : t.enabledOff}</span>
+          <span className="text-[11.5px] text-[var(--text-tertiary)]">
+            {toggle.isPending
+              ? copyWorkflow.feedback.savingSwitch
+              : data.enabled
+                ? t.enabledOn
+                : t.enabledOff}
+          </span>
         </label>
       ) : null}
 
@@ -123,7 +137,8 @@ export function WorkflowListClient() {
       ) : items.length === 0 ? (
         <EmptyState
           title={t.empty}
-          hint={t.emptyHint}
+          hint={[t.emptyHint, copyWorkflow.guide.step1, copyWorkflow.guide.step2,
+            copyWorkflow.guide.step3].join('\n')}
           action={
             <Button variant="primary" onClick={() => setCreating({ initialFrom: 'builtin' })}>
               {t.create}

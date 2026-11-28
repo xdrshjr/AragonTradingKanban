@@ -96,6 +96,11 @@ export interface ReportPanelProps {
   range?: { from: string; to: string } | null;
   onClearRange?: () => void;
   /**
+   * 迭代 3（`workflow-entry-visibility` §11.3.3.3）：管理员才看到报告头部的
+   * 「管理此流程」深链；非管理员 DOM 里不存在该链接（AC-V4）。
+   */
+  isAdmin?: boolean;
+  /**
    * ★v6 G1：`capabilities.features.grounding`。`false` 时**整个可信度层不渲染**
    * （徽标、点、脚注都不出现），而不是渲染一个空壳（§19.2 的"E 层无悬挂分支"）。
    */
@@ -310,6 +315,7 @@ export function ReportPanel(props: ReportPanelProps) {
       <section aria-label="投研报告" className="flex h-full min-w-0 flex-col bg-[var(--bg-canvas)]">
         <EmptyReportState
           instrumentName={instrumentName}
+          instrumentSymbol={instrumentSymbol}
           onGenerate={onGenerate}
           generating={generating}
           disabled={generateDisabled}

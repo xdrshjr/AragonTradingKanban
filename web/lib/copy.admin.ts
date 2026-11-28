@@ -32,6 +32,10 @@ export const copyAdmin = {
     /** §28：计费管理（套餐 / 订阅 / 订单 / 网关）。 */
     billing: '计费',
     pendingBadge: '{n} 条待处理',
+    /** §11.3.4：入口分级而非消失——没有权限的入口仍在原位，只是说明缺哪个权限。 */
+    needsPermission: '需要 {permission} 权限，请联系 root 授予',
+    /** 拒绝态里的出口（去 `/admin` 概览）。 */
+    backToAdmin: '返回管理后台',
   },
   /** 共用原语（ConfirmDialog / RoleBadge / StatusDot）用到的通用词。 */
   common: {

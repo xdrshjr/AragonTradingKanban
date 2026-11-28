@@ -257,9 +257,13 @@ def test_pending_routes_are_only_the_me_and_admin_families() -> None:
     #   orders×3、settings×2）。
     # ★§28.10.4（迭代 2）：151 → 153，+2 条 = `GET /billing/orders/{order_id}/pay-params`
     # 与 `GET /billing/balance`。后台**零新路由**（PATCH 只收紧校验、overview 只加字段）。
-    assert len(POLICIES) == 153
-    # `/admin` 由 67 → 73（+ 6 条）；`/billing` 独立一族 16 条（13 用户侧 + 3 回调）。
-    families = {"me": 4, "admin": 73, "auth": 14, "billing": 16}
+    # ★迭代 3（workflow-entry-visibility §11.5.1）：153 → 156，+3 条 =
+    # `GET /workflows/effective`（report.generate）、
+    # `GET /reports/{report_id}/workflow-outline`（report.manage_own）、
+    # `GET /admin/workflows/health`（admin.workflow.manage）。
+    assert len(POLICIES) == 156
+    # `/admin` 由 67 → 73（+ 6 条）→ 74（+1 条健康卡）；`/billing` 独立一族 16 条（13 用户侧 + 3 回调）。
+    families = {"me": 4, "admin": 74, "auth": 14, "billing": 16}
     for family, expected in families.items():
         assert len([key for key in POLICIES if key[1].startswith(f"/api/v1/{family}/")]) == expected, family
 

@@ -7,6 +7,7 @@
  */
 
 import { apiBase, makeRequest, queryString, sseBase, type ApiContext } from './api';
+import type { WorkflowHealth } from './workflow/effective';
 import type {
   AdminBulkQuotaBody,
   AdminBulkQuotaResult,
@@ -258,6 +259,8 @@ export function createAdminApi(ctx: ApiContext = {}) {
       setEnabled: (enabled: boolean) =>
         request<{ enabled: boolean }>('/admin/workflows/enabled', { method: 'PUT', body: { enabled } }),
       defaultSummary: () => request<DefaultSummary>('/admin/workflows/default-summary'),
+      /** 迭代 3（§11.3.7）：四问四答健康卡，服务端一次聚合（C-V10）。 */
+      health: () => request<WorkflowHealth>('/admin/workflows/health'),
       // ── 迭代 2 · 模板库与市场路由（§10.5.1）──
       starters: () => request<{ items: StarterSummary[] }>('/admin/workflows/starters'),
       routing: () => request<RoutingView>('/admin/workflows/routing'),

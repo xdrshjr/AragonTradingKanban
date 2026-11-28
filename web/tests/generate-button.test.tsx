@@ -13,6 +13,13 @@ import { GUEST, renderWithMe, resetAuthUi, userMe } from './authHarness';
  */
 
 const fetchMock = vi.fn();
+/** 只统计**写**请求：AC-200 的原意是"点击不得创建生成"，读接口的 GET 不算。 */
+function postCalls(): unknown[][] {
+  return fetchMock.mock.calls.filter(([, init]) => {
+    const method = (init as RequestInit | undefined)?.method ?? 'GET';
+    return method.toUpperCase() !== 'GET';
+  });
+}
 
 beforeEach(() => {
   resetAuthUi();
@@ -37,7 +44,7 @@ describe('GenerateButton 三态（AC-200）', () => {
     await userEvent.click(button);
 
     expect(onGenerate).not.toHaveBeenCalled();
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(postCalls()).toHaveLength(0);
     const ui = useAuthUi.getState();
     expect(ui.authOpen).toBe(true);
     expect(ui.authTab).toBe('login');
@@ -82,7 +89,7 @@ describe('GenerateButton 三态（AC-200）', () => {
 
     await userEvent.click(button);
     expect(onGenerate).not.toHaveBeenCalled();
-    expect(fetchMock).not.toHaveBeenCalled();
+    expect(postCalls()).toHaveLength(0);
     expect(useAuthUi.getState().quotaOpen).toBe(true);
   });
 
@@ -104,7 +111,7 @@ describe('GenerateButton 三态（AC-200）', () => {
   it('生成进行中：loading + aria-busy，防止双击', async () => {
     const onGenerate = vi.fn();
     renderWithMe(<GenerateButton onGenerate={onGenerate} generating>生成投研报告</GenerateButton>, { me: userMe('admin') });
-    const button = screen.getByRole('button');
+    const button = screen.getByRole('button', { name: /生成投研报告/ });
     expect(button).toBeDisabled();
     expect(button).toHaveAttribute('aria-busy', 'true');
   });

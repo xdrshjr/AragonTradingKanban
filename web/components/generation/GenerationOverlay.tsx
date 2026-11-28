@@ -44,6 +44,11 @@ export interface GenerationOverlayProps {
   onOpenKeyDrawer?: () => void;
   /** ★v9（K6）：`openLog` 展开日志区。 */
   onOpenLog?: () => void;
+  /**
+   * 迭代 3（`workflow-entry-visibility` §11.3.3.2）：时间线点击某一步时跳到报告对应章节。
+   * 缺省 ⇒ 点击只高亮该步（报告尚未渲染时的设计内行为，`title` 会写「报告生成后可跳转」）。
+   */
+  onJumpToStep?: (key: string) => void;
 }
 
 /**
@@ -60,6 +65,7 @@ export function GenerationOverlay({
   onOpenReport,
   onOpenKeyDrawer,
   onOpenLog,
+  onJumpToStep,
   hidden = false,
   aboveAssistant = false,
 }: GenerationOverlayProps) {
@@ -246,7 +252,9 @@ export function GenerationOverlay({
             })}
           </ol>
 
-          {state.workflow ? <WorkflowTimeline workflow={state.workflow} /> : null}
+          {state.workflow ? (
+            <WorkflowTimeline workflow={state.workflow} onJumpToStep={onJumpToStep} />
+          ) : null}
 
           <div className="max-h-[168px] overflow-y-auto px-3 py-2">
             {state.streamText ? (

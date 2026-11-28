@@ -82,7 +82,7 @@ export function ReportHeader(props: ReportHeaderProps) {
 }
 
 function ReportMetadata({
-  detail, onJump, groundingEnabled = true,
+  detail, onJump, groundingEnabled = true, isAdmin = false,
 }: ReportHeaderProps) {
   const { doc, report: summary } = detail;
   const stance = doc.rating.stance;
@@ -126,7 +126,11 @@ function ReportMetadata({
         />
       ) : null}
       {/* ★v16：按哪个研究流程生成的；旧报告无 `quality.workflow` ⇒ 不渲染。 */}
-      <WorkflowMeta workflow={summary.quality.workflow ?? null} />
+      <WorkflowMeta
+        workflow={summary.quality.workflow ?? null}
+        reportId={summary.id}
+        isAdmin={isAdmin ?? false}
+      />
 
       <span className="report-time text-[10.5px] text-[var(--text-tertiary)]" suppressHydrationWarning>
         <span>{copy.report.generatedAt} {relativeTime(summary.generatedAt)}</span>
@@ -141,6 +145,7 @@ function ReportActions({
   reports, generating, generateDisabled, onGenerate, onExport,
   onSelectVersion, onTogglePin, onToggleArchive, onDelete,
   diffCount, onCompare, scheduleEnabled, onOpenSchedule, compareTriggerRef,
+  instrumentSymbol, isAdmin = false,
   view = 'tabs', onViewChange,
 }: ReportHeaderProps) {
   return (
@@ -192,6 +197,8 @@ function ReportActions({
         disabled={generateDisabled}
         size="sm"
         variant="secondary"
+        symbol={instrumentSymbol ?? undefined}
+        isAdmin={isAdmin}
       >
         <RefreshCw className="size-3" aria-hidden="true" />
         {generating ? copy.report.generating : copy.report.regenerate}

@@ -333,5 +333,85 @@
     "rationaleMax": 200,
     "evidenceMaxBytes": 6144,
     "evidenceMaxSteps": 30
+  },
+  "effectiveView": {
+    "path": "/api/v1/workflows/effective",
+    "permission": "report.generate",
+    "sources": [
+      "route",
+      "default",
+      "builtin-code"
+    ],
+    "fields": [
+      "enabled",
+      "source",
+      "templateId",
+      "templateName",
+      "version",
+      "market",
+      "label",
+      "steps",
+      "gates",
+      "estimatedMinutes"
+    ],
+    "forbidden": [
+      "prompt",
+      "system",
+      "messages",
+      "role",
+      "sections",
+      "upstream",
+      "level",
+      "nodeId",
+      "key_to_node",
+      "hash"
+    ],
+    "notes": [
+      "label 由服务端拼（含 `· 港股` 后缀），前端不再拼（C-V7）",
+      "estimatedMinutes 来自 doc.policy.maxDurationMinutes，无值为 null，前端整句隐藏",
+      "enabled=0 与「无默认模板」都是 200，不是错误"
+    ]
+  },
+  "outline": {
+    "path": "/api/v1/reports/{report_id}/workflow-outline",
+    "permission": "report.manage_own | report.manage_any",
+    "stepOutcomes": [
+      "done",
+      "skipped",
+      "unseen"
+    ],
+    "fields": [
+      "available",
+      "templateName",
+      "version",
+      "source",
+      "adherence",
+      "counts",
+      "traceAvailable",
+      "steps",
+      "gates"
+    ],
+    "notes": [
+      "unseen 一律渲染「未观测到」，不写「未执行」「跳过」（C-V8 / R-W31）",
+      "报告→run 先读 reports.run_id，再反查 runs.report_id；非唯一即降级（RV3-7 / R-V9）",
+      "他人报告 404（不泄露存在性）"
+    ]
+  },
+  "health": {
+    "path": "/api/v1/admin/workflows/health",
+    "permission": "admin.workflow.manage",
+    "fields": [
+      "enabled",
+      "default",
+      "routes",
+      "lastTrial",
+      "usage7d",
+      "sampleSufficient"
+    ],
+    "minSamples": 5,
+    "notes": [
+      "服务端一次聚合，前端不拼装（C-V10）",
+      "sampleSufficient=false（样本 < 5）时灰显不出比例（R-W22 / R-V10）"
+    ]
   }
 }

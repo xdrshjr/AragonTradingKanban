@@ -344,6 +344,9 @@ export function AppShell({
   const me = useMe();
   const canProbe = useCan('engine.probe');
   const canEditWatchlist = useCan('watchlist.own');
+  // 迭代 3（§11.3.3.3 / AC-V4）：报告头部的「管理此流程」深链只对管理员渲染。
+  // 它与后台导航用同一个权限键，否则会出现“能进编辑器但报告里没入口”。
+  const canManageWorkflow = useCan('admin.workflow.manage');
 
   const quoteQuery = useQuery({
     queryKey: ['quote', selectedId],
@@ -497,6 +500,7 @@ export function AppShell({
             range={reading?.range ?? null}
             onClearRange={reading?.onClearRange}
             groundingEnabled={groundingEnabled}
+            isAdmin={canManageWorkflow}
             history={history}
           />
         </div>

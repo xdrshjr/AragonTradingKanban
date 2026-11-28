@@ -61,7 +61,9 @@ def resolve_route(db: Session, market: str | None) -> ResolvedWorkflow | None:
     from .workflow_runtime import ResolvedWorkflow
 
     template, version = target
-    return ResolvedWorkflow(version.id, f"{template.name} v{version.version} · {MARKET_LABELS[market]}"[:80])
+    return ResolvedWorkflow(
+        version.id, f"{template.name} v{version.version} · {MARKET_LABELS[market]}"[:80], "route"
+    )
 
 
 def routed_markets(db: Session, template_id: str) -> list[str]:

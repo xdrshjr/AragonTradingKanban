@@ -14,6 +14,7 @@ import { copyAdmin } from '@/lib/copy.admin';
 import { UserMenu } from '../auth/UserMenu';
 import { BrandMark } from '../ui/BrandMark';
 import { ThemeSelect } from '../ui/ThemeSelect';
+import { notify } from '../ui/Toast';
 import { adminKeys } from './keys';
 
 interface NavItem {
@@ -28,6 +29,14 @@ interface NavItem {
 }
 
 const ICON = 'size-3.5 shrink-0';
+
+/** 研究流程入口要的权限（§11.3.4）：导航项与页面守卫共用同一个键字面量。 */
+const WORKFLOW_PERMISSION = 'admin.workflow.manage';
+
+/** 无权限项的说明文案：一个真源，组件里不内联中文。 */
+function deniedHint(permission: string): string {
+  return fill(copyAdmin.nav.needsPermission, { permission });
+}
 
 function isActive(pathname: string | null, item: NavItem): boolean {
   if (!pathname) return false;
@@ -55,7 +64,9 @@ function isFullBleedPath(pathname: string | null): boolean {
 export function AdminShell({ children, fullBleed }: { children: React.ReactNode; fullBleed?: boolean }) {
   const pathname = usePathname();
   const canRead = useCan('admin.quota.manage');
-  const canWorkflow = useCan('admin.workflow.manage');
+  const canWorkflow = useCan(WORKFLOW_PERMISSION);
+  // 导航项的权限名 → 是否授予（§11.3.4：无权限的项仍然列出，只是降级为“说明”）。
+  const granted: Record<string, boolean> = { [WORKFLOW_PERMISSION]: canWorkflow };
   const bleed = fullBleed ?? isFullBleedPath(pathname);
 
   // 待处理额度申请的红点数字：失败就安静（它只是个提示，不该让整个外壳报错）。
@@ -78,15 +89,14 @@ export function AdminShell({ children, fullBleed }: { children: React.ReactNode;
       icon: <KeyRound className={ICON} aria-hidden="true" />,
       badge: pendingCount,
     },
-    ...(canWorkflow
-      ? [
-          {
-            href: '/admin/workflows',
-            label: copyAdmin.nav.workflows,
-            icon: <Workflow className={ICON} aria-hidden="true" />,
-          },
-        ]
-      : []),
+    // ★§11.3.4「入口分级而非消失」：研究流程入口**永远列出**。没有权限时仍是同一个
+    // <Link>（键盘可达、可聚焦），但 aria-disabled + data-denied，点击只解释缺哪个权限。
+    {
+      href: '/admin/workflows',
+      label: copyAdmin.nav.workflows,
+      icon: <Workflow className={ICON} aria-hidden="true" />,
+      permission: WORKFLOW_PERMISSION,
+    },
     { href: '/admin/audit', label: copyAdmin.nav.audit, icon: <History className={ICON} aria-hidden="true" /> },
     // ★§28（user-subscription-payment）：计费管理入口。`admin` 与 `root` 都进得来
     // （`admin.billing.manage`），但页签里的「网关设置」只对 root 显示 ——
@@ -161,17 +171,35 @@ export function AdminShell({ children, fullBleed }: { children: React.ReactNode;
           <ul className="flex gap-0.5 overflow-x-auto px-2 min-[900px]:flex-col min-[900px]:overflow-visible min-[900px]:p-3">
             {items.map((item) => {
               const active = isActive(pathname, item);
+              // 权限是否授予在渲染前一次性读出（hook 不能进 map）。
+              const denied = item.permission !== undefined && granted[item.permission] !== true;
+              const hint = denied && item.permission ? deniedHint(item.permission) : null;
               return (
                 <li key={item.href} className="shrink-0">
                   <Link
                     href={item.href}
                     data-admin-nav="true"
+                    data-denied={hint ? 'true' : undefined}
+                    aria-disabled={hint ? 'true' : undefined}
+                    // 带权限的入口固定 tabIndex=0：无权限时仍在 Tab 顺序里，键盘用户也能听到原因（不用 <span>）。
+                    tabIndex={item.permission ? 0 : undefined}
+                    title={hint ?? undefined}
+                    onClick={
+                      hint
+                        ? (event) => {
+                            // 不导航：入口留在原位，只解释缺哪个权限——这就是“分级而非消失”。
+                            event.preventDefault();
+                            notify.info(hint);
+                          }
+                        : undefined
+                    }
                     aria-current={active ? 'page' : undefined}
                     className={cn(
                       'relative flex items-center gap-2 whitespace-nowrap border-b-2 border-transparent px-3 py-2.5 text-[12.5px] font-medium',
                       'text-[var(--text-tertiary)] transition-colors duration-[var(--dur-fast)]',
                       'hover:text-[var(--text-secondary)]',
                       'min-[900px]:rounded-[var(--radius-sm)] min-[900px]:border-b-0 min-[900px]:py-1.5 min-[900px]:hover:bg-[var(--bg-hover)]',
+                      hint && 'cursor-not-allowed opacity-60 hover:bg-transparent hover:text-[var(--text-tertiary)]',
                     )}
                   >
                     {item.icon}

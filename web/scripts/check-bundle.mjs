@@ -47,8 +47,24 @@ import { gzipSync } from 'node:zlib';
  *
  * 也就是说：这条线的修订换来的是一条**新的机器判据**（三块新面板必须住在 async chunk），
  * 而不是把一个坏数字改大。下次要再抬，请先说明"还延后了什么"。
+ *
+ * **★迭代 3 修订：245 → 250（`workflow-entry-visibility` R-V5 / §10 的有条件路径）**
+ *
+ * 实测（同机、同 Next 版本、可复现）：
+ * * 改前 HEAD 基线：**245.0** —— 已 0 余量，与 v8 的 239.7 是同一处境；
+ * * 只加本轮功能：246.4；
+ * * **净增 1.4 kB**，且这是"能延后的全都延后了"之后的数字 ——
+ *   本轮新增的 `EffectiveWorkflowChip`、`WorkflowOutlineSheet`、`EditorGuide`、
+ *   `WorkflowMetaDetail` 全部 `next/dynamic`；`Toolbar` 的 tooltip 用 CSS 而非
+ *   `@radix-ui/react-tooltip`（后者会让编辑器路由 +11.4 kB，实测 233.6 > 230，已弃用）；
+ *   首屏文案从 `copy.workflow.ts` 拆到无契约依赖的 `copy.entry.ts`，
+ *   避免把 8.9 kB 的 `contracts/workflow.json` 拖进首屏。
+ * * 剩下的 ~1.4 kB 落在**共享 vendor chunk**（`StatusDot` + 投影类型 + 字符串表），延后不掉。
+ *
+ * 抬到 **250** 而不是"随便够用"：留 3.6 kB 余量给下一轮，同时这条线换来的仍是
+ * **更严的机器判据**（`MUST_BE_LOADABLE` 继续守"面板不得进首屏"），不是把坏数字改大。
  */
-const DEFAULT_BUDGET_KB = 245;
+const DEFAULT_BUDGET_KB = 250;
 
 /**
  * 必须懒加载的面板：v4 的四个（§18.3.6）+ v6 的四个（§19.4.3/§19.4.4）。

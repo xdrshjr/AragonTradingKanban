@@ -48,6 +48,7 @@ from .routers import (
     instruments,
     me,
     reports,
+    reports_workflow,
     runs,
     schedules,
     search,
@@ -56,6 +57,8 @@ from .routers import (
     watchlist,
     workflows,
     workflows_assist,
+    workflows_health,
+    workflows_public,
     workflows_routing,
     workflows_trials,
 )
@@ -550,6 +553,9 @@ def create_app() -> FastAPI:
     app.include_router(symbols.router, prefix=api_prefix, dependencies=gated)
     app.include_router(instruments.router, prefix=api_prefix, dependencies=gated)
     app.include_router(reports.router, prefix=api_prefix, dependencies=gated)
+    # 迭代 3（workflow-entry-visibility）：报告级流程明细投影。字面量尾段 `/workflow-outline`
+    # 与 `reports.router` 的 `/{report_id}` 家族同前缀，但完整路径唯一，顺序无约束。
+    app.include_router(reports_workflow.router, prefix=api_prefix, dependencies=gated)
     app.include_router(runs.router, prefix=api_prefix, dependencies=gated)
     app.include_router(asks.router, prefix=api_prefix, dependencies=gated)
     app.include_router(search.router, prefix=api_prefix, dependencies=gated)
@@ -572,6 +578,12 @@ def create_app() -> FastAPI:
     app.include_router(admin_billing.router, prefix=api_prefix, dependencies=gated)
     # 研究流程图：先挂助手路由，使字面量 `/assists/…` 先于 `/{id}/…` 匹配。
     app.include_router(workflows_assist.router, prefix=api_prefix, dependencies=gated)
+    # 迭代 3：用户侧只读投影（`/workflows/effective`）。与 `/admin/workflows` 不同前缀，
+    # 但同样必须先于任何 `/{template_id}` 家族，故与下面三条同批挂载。
+    app.include_router(workflows_public.router, prefix=api_prefix, dependencies=gated)
+    # 迭代 3：后台健康卡（`/admin/workflows/health`）。字面量 `health` 必须先于 `workflows.router`
+    # 的 `/admin/workflows/{template_id}`，否则会被当成模板 id（与 `/default-summary` 同一约束）。
+    app.include_router(workflows_health.router, prefix=api_prefix, dependencies=gated)
     # 迭代 2：`/starters`、`/routing` 同为字面量路径，必须先于 `workflows.router` 的 `/{template_id}`。
     app.include_router(workflows_routing.router, prefix=api_prefix, dependencies=gated)
     # 迭代 2：试运行 / 运行记录 / 回放（`/trials/{id}`、`/runs/{id}/trace` 为字面量前缀路径，同样先挂）。

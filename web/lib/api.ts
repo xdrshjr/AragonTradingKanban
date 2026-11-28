@@ -63,6 +63,7 @@ import type {
   SearchResponse,
   SymbolSearchHit,
 } from './types';
+import type { EffectiveWorkflow, WorkflowOutline } from './workflow/effective';
 import { emitAuthEvent } from './authEvents';
 
 export class ApiError extends Error {
@@ -350,6 +351,23 @@ export function createApi(ctx: ApiContext = {}) {
     /** ★v14（U5 / §23.5.2）：把一份软删的版本救回来。未删除 ⇒ 409 `report_not_deleted`。 */
     restoreReport: (reportId: string) =>
       request<ReportSummary>(`/reports/${encodeURIComponent(reportId)}/restore`, { method: 'POST' }),
+
+    /**
+     * 迭代 3（`workflow-entry-visibility` §11.5.1）：报告的逐步骤流程明细。
+     *
+     * 三步降级都在服务端（计数 → 报告↔run 双指针 → 轨迹），因此这里拿到的一定是可渲染形状：
+     * `available=false` 表示该报告早于流程特性，`traceAvailable=false` 表示只有计数。
+     */
+    workflowOutline: (reportId: string) =>
+      request<WorkflowOutline>(`/reports/${encodeURIComponent(reportId)}/workflow-outline`),
+
+    /**
+     * 迭代 3（§11.3.2.1）：此刻对该标的发起生成会用到哪个流程。
+     *
+     * 服务端经 `resolve_for_run()` 解析（与真正发起生成同一条路径），前端**不复算**。
+     */
+    effectiveWorkflow: (symbol?: string | null) =>
+      request<EffectiveWorkflow>(`/workflows/effective${queryString({ symbol: symbol ?? undefined })}`),
 
     createReport: (instrumentId: string, body: CreateReportBody = {}, options: { override?: boolean } = {}) =>
       request<CreateRunResponse>(

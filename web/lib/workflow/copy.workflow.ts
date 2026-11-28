@@ -4,7 +4,9 @@
  */
 
 import { ROLES, SECTIONS } from './contract';
-import type { Adherence, Effort, NodeKind, Role, ValidationIssue, WorkflowOp } from './types';
+import { feedbackCopy, healthCopy, statusCopy } from './copy.admin.workflow';
+import { adherenceCopy, entryCopy, fillText, metaCopy } from './copy.entry';
+import type { Effort, NodeKind, Role, ValidationIssue, WorkflowOp } from './types';
 
 export const copyWorkflow = {
   nav: '研究流程',
@@ -86,20 +88,7 @@ export const copyWorkflow = {
     closeAssist: '收起 AI 助手',
     canvasLoading: '正在加载画布…',
   },
-  status: {
-    saved: '已自动保存',
-    saving: '保存中…',
-    offline: '离线，已缓存本地',
-    error: '保存失败',
-    rev: 'rev {n}',
-    steps: '步骤 {n}',
-    gates: '检查点 {n}',
-    budget: '估算 ≈ {est}/{max} 回合',
-    readonly: '只读',
-    problems: '问题',
-    errors: '{n} 个错误',
-    warnings: '{n} 个警告',
-  },
+  status: statusCopy,
   toasts: {
     synced: '已与服务器同步（有人改动了流程）',
     saveFailed: '保存失败，已重新同步',
@@ -112,7 +101,27 @@ export const copyWorkflow = {
   roles: { data: '数据核对', analysis: '分析', synthesis: '综合', review: '复核', custom: '自定义' } as Record<Role, string>,
   efforts: { light: '轻', normal: '中', deep: '深' } as Record<Effort, string>,
   kinds: { start: '开始', step: '步骤', gate: '检查点', note: '注释', end: '结束' } as Record<NodeKind, string>,
-  adherence: { full: '完全遵循', partial: '部分遵循', none: '未汇报', unreported: '未要求汇报' } as Record<Adherence, string>,
+  adherence: adherenceCopy,
+
+  entry: entryCopy,
+  meta: metaCopy,
+  feedback: feedbackCopy,
+  /** 编辑器首访引导与快捷键速查（VG5）。 */
+  guide: {
+    title: '三步开始配置研究流程',
+    step1: '从工具条拖入零件，或直接点按添加到视口中心',
+    step2: '从节点边缘拖出连线，表达「先做什么、再做什么」',
+    step3: '发布版本并设为默认：之后所有人的生成都按它研究',
+    dismiss: '知道了',
+    shortcutsTitle: '快捷键',
+    shortcutsHint: '按 ? 可再次打开',
+    assistEmpty: '告诉我你想改哪一步，我会给出可预览的改动',
+    assistNote: '改动先在幽灵预览里，你点应用才写进草稿',
+    tapToAdd: '点按添加',
+    dragToAdd: '拖入画布，或点按添加到视口中心',
+    dockHint: '预览 / 版本 / 试运行都在这里',
+  },
+  health: healthCopy,
   sections: Object.fromEntries(SECTIONS.map((section) => [section.id, section.label])) as Record<string, string>,
   opRejects: {
     unknown_node: '节点不存在',
@@ -139,15 +148,15 @@ export const copyWorkflow = {
     redone: '已重做',
     nothing: '没有可撤销的操作',
   },
+
 };
 
 export const ROLE_LABELS = copyWorkflow.roles;
 export { ROLES };
 
-/** `{name}` 占位替换（与 `lib/copy.ts::fill` 同语义，避免 lib 之间互相 import 的环）。 */
-export function fillText(template: string, values: Record<string, string | number>): string {
-  return template.replace(/\{(\w+)\}/g, (_, key: string) => String(values[key] ?? ''));
-}
+// `fillText` 的唯一实现在 `copy.entry.ts`（那里没有契约依赖）；这里 re-export，
+// 既有调用点一行不用改。
+export { fillText } from './copy.entry';
 
 // ── 校验问题码 → 句子 ────────────────────────────────────────────────────────
 

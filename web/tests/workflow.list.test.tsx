@@ -140,15 +140,21 @@ describe('研究流程列表页', () => {
 });
 
 describe('导航与设置卡片的权限裁剪（AC-W33）', () => {
-  it('admin / root 看到「研究流程」导航，user 看不到', () => {
+  it('admin / root 看到「研究流程」导航；user 也看到，但降级为拒绝态（§11.3.4 入口分级）', () => {
     vi.spyOn(adminApi, 'adminQuotaRequests').mockResolvedValue({ items: [], total: 0 });
     for (const role of ['admin', 'root'] as const) {
       const { unmount } = renderWithMe(<AdminShell>内容</AdminShell>, { me: userMe(role) });
-      expect(screen.getByRole('link', { name: '研究流程' })).toHaveAttribute('href', '/admin/workflows');
+      const link = screen.getByRole('link', { name: '研究流程' });
+      expect(link).toHaveAttribute('href', '/admin/workflows');
+      expect(link).not.toHaveAttribute('aria-disabled');
       unmount();
     }
+    // 没有 `admin.workflow.manage`：入口不再消失，而是留在原位并可被键盘聚焦。
     renderWithMe(<AdminShell>内容</AdminShell>, { me: userMe('user') });
-    expect(screen.queryByRole('link', { name: '研究流程' })).toBeNull();
+    const denied = screen.getByRole('link', { name: '研究流程' });
+    expect(denied).toHaveAttribute('href', '/admin/workflows');
+    expect(denied).toHaveAttribute('aria-disabled', 'true');
+    expect(denied).toHaveAttribute('data-denied', 'true');
   });
 
   it('编辑器路径下外壳全出血：隐藏 200px 导航且不套 max-w 容器', () => {

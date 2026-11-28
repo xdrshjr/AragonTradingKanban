@@ -222,6 +222,70 @@ def version_with_diff(db: Session, version: WorkflowVersion) -> dict[str, Any]:
     }
 
 
+# ── visibility projections (迭代 3, spec `workflow-entry-visibility` §11.6.3) ──
+#
+# Two **pure** functions (no DB, no compile) shared by `routers/workflows_public.py` and
+# `routers/reports_workflow.py`. They exist so neither router inlines its own reading of a
+# document or a trace — the same discipline as `resolve_for_run` (C-V2): one projection,
+# two readers.
+
+
+def _outline_title(title: str) -> str:
+    """Trim to the wire limit; the schema would raise otherwise and a long title is not a 500."""
+    text = (title or "").strip()
+    return text[:C.TITLE_MAX]
+
+
+def outline_projection(doc: WorkflowDoc) -> tuple[list[tuple[str, str]], list[tuple[str, str]], int | None]:
+    """`WorkflowDoc` → `([(node_id, title)], [(node_id, title)], estimatedMinutes)`.
+
+    Takes the **document**, not the compiled plan: a projection needs only a title and a
+    stable handle per node, so it never fails for lack of a `CompileContext` snapshot.
+    Prompt text, `role`, `sections`, edges and viewport are dropped here and cannot leak
+    through the response model (§11.3.2.1 point 4, R-V2).
+
+    The handle is `node.id`, **not** the compiled key: `workflow_compiler._assign_keys()`
+    numbers steps by `(topological level, document order)`, so `S1…Sn` cannot be derived
+    from the document alone. Callers that have a trace use the trace's own `key` + `nodeId`
+    pair (N-V1); callers without one number the rows in document order for display only.
+
+    `estimatedMinutes` comes from `doc.policy.maxDurationMinutes` — the only existing source
+    (RV3-3) — and is `None` when unset, which makes the UI hide the sentence rather than
+    print a made-up number.
+    """
+    steps = [(node.id, _outline_title(node.title)) for node in doc.nodes if node.kind == "step"]
+    gates = [(node.id, _outline_title(node.title)) for node in doc.nodes if node.kind == "gate"]
+    return steps, gates, doc.policy.maxDurationMinutes
+
+
+def display_keys(count: int, prefix: str) -> list[str]:
+    """`S1…Sn` / `G1…Gn` for rows that have no compiled key (no trace yet). Display only."""
+    return [f"{prefix}{index}" for index in range(1, count + 1)]
+
+
+def trace_outcomes(entries: Sequence[dict[str, Any]] | None) -> dict[str, str]:
+    """Trace entries → `{node_id: outcome}`.
+
+    Keyed by `nodeId` rather than by the compiled `key` (N-V1): the compiled key is assigned by
+    `workflow_compiler._assign_keys()` from the topological order, so a reader holding only the
+    stored document cannot reproduce it. The trace carries **both**, which is why this mapping
+    goes through `nodeId` and survives a document whose order changed after the run.
+
+    Never infers: a node the agent did not report is simply absent from the mapping, and the
+    caller renders it `"unseen"` — "not observed" is not "skipped" (C-V8 / R-W31).
+    """
+    if not entries:
+        return {}
+    outcomes: dict[str, str] = {}
+    for entry in entries:
+        node_id = entry.get("nodeId")
+        if not isinstance(node_id, str):
+            continue
+        state = entry.get("state")
+        outcomes[node_id] = "skipped" if state == "skip" else "done" if state == "done" else "unseen"
+    return outcomes
+
+
 # ── usage ────────────────────────────────────────────────────────────────────
 
 

@@ -1,95 +1,80 @@
-import { render, screen, within } from '@testing-library/react';
-import { describe, expect, it } from 'vitest';
+import { render, screen } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
 
-import { WorkflowTimeline } from '@/components/generation/WorkflowTimeline';
+import { ANNOUNCE_THROTTLE_MS, WorkflowTimeline } from '@/components/generation/WorkflowTimeline';
 import type { WorkflowProgressView } from '@/components/generation/useGenerationStream';
-import { WorkflowMeta } from '@/components/report/WorkflowMeta';
-import type { QualityWorkflow } from '@/lib/types';
 
-function view(overrides: Partial<WorkflowProgressView> = {}): WorkflowProgressView {
+/**
+ * 迭代 3 / AC-V13（`workflow-entry-visibility` §11.3.3.2）：时间线的当前步高亮、
+ * 点击跳章节、报告未就绪时**可见但无副作用**、以及 `aria-live` 播报节流。
+ */
+
+function progress(overrides: Partial<WorkflowProgressView> = {}): WorkflowProgressView {
   return {
     templateName: '标准五段式研究',
-    version: 3,
+    version: 4,
     fallback: false,
     total: 3,
     doneCount: 1,
     items: [
-      { key: 'S1', kind: 'step', title: '核对事实底座', level: 1, upstream: [], state: 'done', note: null },
-      { key: 'S2', kind: 'step', title: '技术面', level: 2, upstream: ['S1'], state: 'running', note: null },
-      { key: 'G1', kind: 'gate', title: '估值前核对', level: 3, upstream: ['S2'], state: 'pending', note: null },
-    ],
+      { key: 'S1', title: '核对事实底座', state: 'done', note: null, upstream: [] },
+      { key: 'S2', title: '技术面', state: 'running', note: null, upstream: ['S1'] },
+      { key: 'G1', title: '检查点：口径一致？', state: 'pending', note: null, upstream: ['S2'] },
+    ] as WorkflowProgressView['items'],
     ...overrides,
   };
 }
 
-describe('WorkflowTimeline（AC-W32）', () => {
-  it('✓ 完成 / ● 进行中 / ○ 待定，并显示 done/total', () => {
-    render(<WorkflowTimeline workflow={view()} />);
-    expect(screen.getByTestId('wf-item-S1')).toHaveAttribute('data-state', 'done');
-    expect(screen.getByTestId('wf-item-S2')).toHaveAttribute('data-state', 'running');
-    expect(screen.getByTestId('wf-item-G1')).toHaveAttribute('data-state', 'pending');
-    expect(screen.getByText('1/3')).toBeInTheDocument();
-    // 状态不只靠颜色：每一行都有文字标签。
-    expect(within(screen.getByTestId('wf-item-S2')).getByText('进行中')).toBeInTheDocument();
-    expect(within(screen.getByTestId('wf-item-G1')).getByText('待定')).toBeInTheDocument();
+describe('WorkflowTimeline（AC-V13）', () => {
+  it('正在跑的那一步带 aria-current="step"，其余没有', () => {
+    render(<WorkflowTimeline workflow={progress()} />);
+    expect(screen.getByTestId('wf-item-S2')).toHaveAttribute('aria-current', 'step');
+    expect(screen.getByTestId('wf-item-S1')).not.toHaveAttribute('aria-current');
+    expect(screen.getByTestId('wf-item-G1')).not.toHaveAttribute('aria-current');
   });
 
-  it('检查点以"检查点："前缀与分隔线样式呈现', () => {
-    render(<WorkflowTimeline workflow={view()} />);
-    expect(within(screen.getByTestId('wf-item-G1')).getByText(/检查点：/)).toBeInTheDocument();
+  it('点击某一步：回调收到该步 key，且高亮移到它上面', async () => {
+    const onJumpToStep = vi.fn();
+    render(<WorkflowTimeline workflow={progress()} onJumpToStep={onJumpToStep} />);
+
+    await userEvent.click(screen.getByRole('button', { name: 'S1 核对事实底座' }));
+
+    expect(onJumpToStep).toHaveBeenCalledWith('S1');
+    expect(screen.getByTestId('wf-item-S1')).toHaveAttribute('aria-current', 'step');
   });
 
-  it('无标记到达时全部待定，且从不出现"失败"字样', () => {
-    const pending = view({
-      doneCount: 0,
-      items: view().items.map((item) => ({ ...item, state: 'pending' as const })),
-    });
-    render(<WorkflowTimeline workflow={pending} />);
-    expect(screen.getAllByText('待定')).toHaveLength(3);
-    expect(screen.queryByText(/失败/)).toBeNull();
+  it('报告未就绪（无 onJumpToStep）：点击不报错、只高亮，title 说明「报告生成后可跳转」', async () => {
+    render(<WorkflowTimeline workflow={progress()} />);
+
+    const button = screen.getByRole('button', { name: 'S1 核对事实底座' });
+    await userEvent.click(button);
+
+    expect(screen.getByTestId('wf-item-S1')).toHaveAttribute('aria-current', 'step');
+    expect(button).toHaveAttribute('title', '报告生成后可跳转');
   });
 
-  it('回退时标题为"标准流程"', () => {
-    render(<WorkflowTimeline workflow={view({ fallback: true })} />);
-    expect(screen.getByTestId('workflow-timeline').textContent).toContain('标准流程');
-    expect(screen.getByTestId('workflow-timeline').textContent).not.toContain('v3');
-  });
-});
-
-const QUALITY: QualityWorkflow = {
-  templateName: '标准五段式研究',
-  version: 3,
-  source: 'published',
-  adherence: 'partial',
-  steps: { total: 6, started: 6, done: 4, skipped: 1 },
-  gates: { total: 2, done: 1 },
-};
-
-describe('WorkflowMeta（报告元信息）', () => {
-  it('显示「按『名称 vN』研究」，悬浮给出 AI 汇报了几步', () => {
-    render(<WorkflowMeta workflow={QUALITY} />);
-    const node = screen.getByTestId('workflow-meta');
-    expect(node.textContent).toContain('按『标准五段式研究 v3』研究');
-    expect(node).toHaveAttribute('title', 'AI 汇报了 6/8 步');
+  it('每一步都有可聚焦的按钮（键盘可达）与 aria-label', () => {
+    render(<WorkflowTimeline workflow={progress()} />);
+    for (const key of ['S1', 'S2', 'G1']) {
+      const row = screen.getByTestId(`wf-item-${key}`);
+      const button = row.querySelector('button');
+      expect(button).toHaveAttribute('tabindex', '0');
+      expect(button).toHaveAttribute('aria-label');
+    }
   });
 
-  it('旧报告（无 quality.workflow）不渲染', () => {
-    const { container } = render(<WorkflowMeta workflow={undefined} />);
-    expect(container).toBeEmptyDOMElement();
+  it('播报节流：同一进度不会重复写入 aria-live 内容', () => {
+    const { rerender } = render(<WorkflowTimeline workflow={progress()} />);
+    const live = screen.getByTestId('wf-timeline-announce');
+    const first = live.textContent;
+    rerender(<WorkflowTimeline workflow={progress()} />);
+    expect(live.textContent).toBe(first);
+    expect(ANNOUNCE_THROTTLE_MS).toBe(2000);
   });
 
-  it('adherence=none 或回退内置用弱色，不用警示色', () => {
-    render(<WorkflowMeta workflow={{ ...QUALITY, adherence: 'none', steps: null, gates: null }} />);
-    const node = screen.getByTestId('workflow-meta');
-    expect(node.className).toContain('text-tertiary');
-    expect(node.className).not.toMatch(/warn|danger/);
-    expect(node).toHaveAttribute('title', 'AI 未汇报步骤进度');
-  });
-
-  it('回退到内置流程时显示"标准流程"且不带版本', () => {
-    render(
-      <WorkflowMeta workflow={{ ...QUALITY, source: 'builtin-code', fallbackReason: 'compile_failed', version: null }} />,
-    );
-    expect(screen.getByTestId('workflow-meta').textContent).toContain('按『标准流程』研究');
+  it('空计划不渲染任何东西（未知模板时不出现空壳）', () => {
+    render(<WorkflowTimeline workflow={progress({ items: [], total: 0, doneCount: 0 })} />);
+    expect(screen.queryByTestId('workflow-timeline')).toBeNull();
   });
 });

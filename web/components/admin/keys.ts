@@ -18,6 +18,8 @@ export const adminKeys = {
   workflowDefault: ['admin', 'workflows', 'default-summary'] as const,
   workflowRouting: ['admin', 'workflows', 'routing'] as const,
   workflowStarters: ['admin', 'workflows', 'starters'] as const,
+  /** 研究流程健康度（§11.3.4 页面守卫用；与列表/详情各自一条 key）。 */
+  workflowHealth: ['admin', 'workflows', 'health'] as const,
   /** §28 计费域：五个页签各用一条 key，改完只需作废自己那一条。 */
   billingOverview: ['admin', 'billing', 'overview'] as const,
   billingPlans: ['admin', 'billing', 'plans'] as const,

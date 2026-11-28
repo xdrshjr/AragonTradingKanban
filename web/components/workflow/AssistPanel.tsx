@@ -178,6 +178,8 @@ export default function AssistPanel() {
             size="sm"
             variant="ghost"
             disabled={locked || state.busy}
+            // VG4：禁用必须给出原因，否则用户只看到"点不动"（静态守卫 AC-V11 守这一条）。
+            title={disabledReason ?? (state.busy ? assistCopy.busyBadge : undefined)}
             className="!h-6 !px-1.5 !text-[11px]"
             onClick={() => submit(assistCopy.chipPrompts[id])}
           >

@@ -181,7 +181,8 @@ describe('标题栏与状态栏', () => {
     });
     mount(1280, detail({ isBuiltin: true, name: '标准五段式研究', id: 'wf_builtin_standard' }));
     expect(useWorkflowStore.getState().readOnly).toBe(true);
-    expect(screen.getByRole('button', { name: '发布…' })).toBeDisabled();
+    // VG4（§11.3.5）：禁用改用 `aria-disabled` —— 按钮仍可聚焦、读屏可读，点击会给原因。
+    expect(screen.getByRole('button', { name: '发布…' })).toHaveAttribute('aria-disabled', 'true');
     await userEvent.click(screen.getByRole('button', { name: '复制为可编辑副本' }));
     await waitFor(() =>
       expect(create).toHaveBeenCalledWith({ name: '标准五段式研究 副本', from: { templateId: 'wf_builtin_standard' } }),

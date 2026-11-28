@@ -1,5 +1,6 @@
 'use client';
 
+import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useRef, useState, type CSSProperties } from 'react';
 
@@ -26,6 +27,11 @@ import { Splitter } from '../ui/Splitter';
 import { notify } from '../ui/Toast';
 import AssistPanel from './AssistPanel';
 import { EditorLeftRegion } from './EditorLeftRegion';
+// 首访引导只在编辑器路由、且只在"几乎空白画布"时出现：按需加载，不进编辑器首屏 chunk。
+const EditorGuide = dynamic(() => import('./EditorGuide').then((module) => module.EditorGuide), {
+  ssr: false,
+  loading: () => null,
+});
 import { EditorStatusBar } from './EditorStatusBar';
 import { EditorTitleBar } from './EditorTitleBar';
 import { PublishDialog } from './PublishDialog';
@@ -105,6 +111,7 @@ export function WorkflowEditor() {
   const narrow = useWorkflowStore((state) => state.narrow);
   const announce = useWorkflowStore((state) => state.announce);
   const locked = useWorkflowStore((state) => state.lockedByTemplate);
+  const nodeCount = useWorkflowStore((state) => state.doc?.nodes.length ?? 0);
   const cloneToEdit = useCloneToEdit();
   const drawer = width < BP_DRAWER;
 
@@ -124,6 +131,10 @@ export function WorkflowEditor() {
       className="flex h-full min-h-0 flex-col bg-[var(--bg-canvas)] text-[var(--text-primary)]"
     >
       <EditorTitleBar onPublish={() => setPublishOpen(true)} onClone={locked ? cloneToEdit : undefined} />
+      {/* 首访引导与 `?` 速查（VG5）：浮层，不挤压布局。 */}
+      <div className="relative">
+        <EditorGuide nodeCount={nodeCount} />
+      </div>
       {narrow && !locked ? (
         <div role="status" className="shrink-0 bg-[var(--bg-surface-2)] px-3 py-1 text-[12px] text-[var(--text-secondary)]">
           {t.mobileReadonly}
@@ -154,7 +165,9 @@ export function WorkflowEditor() {
           </>
         )}
       </div>
-      <EditorStatusBar showAssistToggle={drawer} onToggleAssist={() => setAssistOpen((open) => !open)} />
+      {/* 迭代 3（§11.3.6）：开关**恒真**。宽屏时右栏常驻却没有入口标识，用户不知道这里有 AI 助手；
+          开关只负责展开/聚焦，不隐藏右栏，避免「点一下界面变形」。 */}
+      <EditorStatusBar showAssistToggle onToggleAssist={() => setAssistOpen((open) => !open)} />
       {drawer ? (
         <Sheet open={assistOpen} onOpenChange={setAssistOpen}>
           <SheetContent title={t.rightRegion} className="min-[900px]:w-[400px]">

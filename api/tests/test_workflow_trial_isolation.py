@@ -193,6 +193,9 @@ def test_production_readers_do_not_see_trials(world) -> None:  # noqa: ANN001
 FILTERED = {
     "app/routers/admin.py",
     "app/routers/reports.py",
+    # 迭代 3（workflow-entry-visibility §11.3.3.1）：报告 → run 的回查带 `Run.is_production`
+    # ——试运行不产出报告，把它算进来只会得到"看似确定、实则错配"的逐步骤状态（R-V9）。
+    "app/routers/reports_workflow.py",
     "app/services/admin_overview.py",
     "app/services/admin_user_service.py",
     "app/services/cost_service.py",

@@ -789,3 +789,22 @@ class WorkflowFindingStale(Conflict):
 
     code = "workflow_finding_stale"
     message = "草稿已变化，请重新评审"
+
+
+# ── 迭代 3（`workflow-entry-visibility` §11.5.3）：可见性投影的两个稳定码 ──────────────
+# 两条都是“暂时读不到”，不是“服务器坏了”：`effective` 用 503 而不是 500，前端据此**静默**
+# 降级为“按内置研究流程”并挂 `data-state="error"`；`outline` 用 404 且不带存在性差异。
+
+
+class WorkflowOutlineUnavailable(NotFound):
+    """报告不存在、不属于调用者，或该报告没有可读的流程信息（一律 404，不泄露存在性）。"""
+
+    code = "workflow_outline_unavailable"
+    message = "该报告的流程明细不可用"
+
+
+class WorkflowEffectiveUnavailable(Unavailable):
+    """解析生效流程时编译/DB 出错。503 = “稍后可能就好”，不是 500（§11.5.3）。"""
+
+    code = "workflow_effective_unavailable"
+    message = "暂时读不到研究流程信息，本次按内置流程研究"

@@ -8,6 +8,14 @@ import { GenerateButton } from '../generation/GenerateButton';
 
 export interface EmptyReportStateProps {
   instrumentName: string;
+  /**
+   * 迭代 3（workflow-entry-visibility §11.3.2.2 / AC-V6）：标的代码。
+   *
+   * 必须传给 GenerateButton，否则「按『X vN』研究」芯片的
+   * GET /workflows/effective 不带 symbol，服务端只能按“无市场”解析，
+   * 市场路由的后缀（· 港股）就永远不会出现。
+   */
+  instrumentSymbol?: string | null;
   onGenerate: () => void;
   generating?: boolean;
   disabled?: boolean;
@@ -20,6 +28,7 @@ export interface EmptyReportStateProps {
  */
 export function EmptyReportState({
   instrumentName,
+  instrumentSymbol,
   onGenerate,
   generating,
   disabled,
@@ -49,7 +58,14 @@ export function EmptyReportState({
           ))}
         </ul>
         <div className="mt-4 flex flex-col items-center gap-2">
-          <GenerateButton onGenerate={onGenerate} generating={generating} disabled={disabled} size="lg" showQuota>
+          <GenerateButton
+            onGenerate={onGenerate}
+            generating={generating}
+            disabled={disabled}
+            size="lg"
+            symbol={instrumentSymbol ?? undefined}
+            showQuota
+          >
             {copy.report.generate}
           </GenerateButton>
           <p className="flex items-center gap-1.5 text-[11px] text-[var(--text-tertiary)]">

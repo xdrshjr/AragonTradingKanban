@@ -1,6 +1,6 @@
 'use client';
 
-import { AlertTriangle, ChevronDown, ChevronUp, XOctagon } from 'lucide-react';
+import { Activity, AlertTriangle, ChevronDown, ChevronUp, FlaskConical, History, ListTree, PlayCircle, XOctagon } from 'lucide-react';
 import dynamic from 'next/dynamic';
 
 import { cn } from '@/lib/cn';
@@ -18,13 +18,18 @@ const TrialPanel = dynamic(() => import('./TrialPanel').then((module) => module.
 const RunHistoryPanel = dynamic(() => import('./RunHistoryPanel').then((module) => module.RunHistoryPanel), { ssr: false });
 const VersionsPanel = dynamic(() => import('./VersionsPanel').then((module) => module.VersionsPanel), { ssr: false });
 
-const TABS: { id: DockTab; label: string }[] = [
-  { id: 'problems', label: canvasCopy.dock.problems },
-  { id: 'plan', label: canvasCopy.dock.plan },
-  { id: 'versions', label: canvasCopy.dock.versions },
-  { id: 'trial', label: canvasCopy.dock.trial },
-  { id: 'runs', label: canvasCopy.dock.runs },
-  { id: 'effect', label: canvasCopy.dock.effect },
+// 迭代 3（§11.3.6）：页签补 16px 图标 —— 28px 条里纯文字认不出来。
+const TABS: {
+  id: DockTab;
+  label: string;
+  icon: React.ComponentType<{ className?: string; 'aria-hidden'?: boolean }>;
+}[] = [
+  { id: 'problems', label: canvasCopy.dock.problems, icon: AlertTriangle },
+  { id: 'plan', label: canvasCopy.dock.plan, icon: ListTree },
+  { id: 'versions', label: canvasCopy.dock.versions, icon: History },
+  { id: 'trial', label: canvasCopy.dock.trial, icon: FlaskConical },
+  { id: 'runs', label: canvasCopy.dock.runs, icon: Activity },
+  { id: 'effect', label: canvasCopy.dock.effect, icon: PlayCircle },
 ];
 
 function CountBadges({ errors, warnings }: { errors: number; warnings: number }) {
@@ -92,6 +97,7 @@ export function BottomDock() {
                     : 'border-b-2 border-transparent text-[var(--text-tertiary)] hover:text-[var(--text-secondary)]',
                 )}
               >
+                <tab.icon className="mr-1 size-4 shrink-0" aria-hidden />
                 {tab.label}
                 {tab.id === 'problems' && validation ? (
                   <CountBadges errors={validation.errorCount} warnings={validation.warningCount} />

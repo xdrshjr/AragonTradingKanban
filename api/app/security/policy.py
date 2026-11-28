@@ -89,6 +89,15 @@ _api("GET", "/reports", public_note="scope=trash 需登录且仅“我的”（a
 _api("GET", "/reports/{report_id}", public_note="软删对象对非拥有者/非管理员 404")
 _api("GET", "/reports/{report_id}/blocks", public_note="软删对象对非拥有者/非管理员 404")
 _api("GET", "/reports/{report_id}/diff/{other_id}", public_note="软删对象对非拥有者/非管理员 404")
+# 迭代 3（workflow-entry-visibility §11.3.2.1）：用户侧只读投影。权限键是 **report.generate**
+# （`report.create` 在本项目不存在）；故意不要求 `admin.workflow.manage`，否则 VG1 对 99% 用户失效。
+# 纯读、高频、无副作用 → **不记审计**（记了会把 audit 表刷成日志）。
+_api(
+    "GET",
+    "/workflows/effective",
+    "report.generate",
+    public_note="与生成共用的唯一解析入口；enabled=0 也 200；钉 Cache-Control: private, no-store",
+)
 _api("GET", "/reports/{report_id}/export", "export.read", rate="guest.export")
 _api(
     "POST",
@@ -112,6 +121,14 @@ _api(
     object_rule="同 PATCH；管理员改他人的 → 审计 report.manage_other",
 )
 _api("POST", "/reports/{report_id}/restore", "report.manage_own", object_rule="同 PATCH")
+# 迭代 3（workflow-entry-visibility §11.5.1）：报告级流程明细的只读投影。他人报告 → 404（不泄露
+# 存在性）；无 trace 时 200 + traceAvailable:false。对象级校验在路由内（`objects.can_manage_report`）。
+_api(
+    "GET",
+    "/reports/{report_id}/workflow-outline",
+    "report.manage_own",
+    object_rule="拥有者 或 report.manage_any；否则 404（不泄露存在性）",
+)
 
 # ── runs ─────────────────────────────────────────────────────────────────────
 _api("POST", "/runs", public_note="恒 405（既有占位路由，不泄露存在性差异）")
@@ -249,6 +266,9 @@ _api("GET", "/admin/workflows", _WF)
 _api("POST", "/admin/workflows", _WF, public_note="审计 workflow.create")
 _api("PUT", "/admin/workflows/enabled", _WF, public_note="审计 settings.update（workflow.enabled）")
 _api("GET", "/admin/workflows/default-summary", _WF)
+# 迭代 3（§11.3.7）：后台健康卡 = 默认 / 路由 / 最近试运行 / 近 7 天用量，服务端一次聚合（C-V10）。
+# 字面量 `health` 与 `default-summary` 同批，必须先于 `/{template_id}`。
+_api("GET", "/admin/workflows/health", _WF, public_note="四问四答一次聚合，不缓存")
 # 迭代 2（§10.5.1）：模板库与市场路由。字面量路径，注册在 `/{template_id}` 之前。
 _api("GET", "/admin/workflows/starters", _WF, public_note="代码拥有的起步模板，只读（C-26）")
 _api("GET", "/admin/workflows/routing", _WF)

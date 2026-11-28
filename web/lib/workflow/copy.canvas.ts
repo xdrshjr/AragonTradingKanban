@@ -165,6 +165,35 @@ export const canvasCopy = {
     sectionTitleFiles: (name: string) => name,
   },
 
+
+  /** 迭代 3（§11.3.6）：编辑器首访引导与快捷键速查。 */
+  guide: {
+    title: '三步开始配置研究流程',
+    step1: '从工具条拖入零件，或直接点按添加到视口中心',
+    step2: '从节点边缘拖出连线，表达"先做什么、再做什么"',
+    step3: '发布版本并设为默认：之后所有人的生成都按它研究',
+    dismiss: '知道了',
+    shortcutsTitle: '快捷键',
+    shortcutsHint: '按 ? 再次打开',
+    openShortcuts: '查看快捷键',
+    dockHint: '预览 / 版本 / 试运行都在这里',
+    tapToAdd: '点按添加',
+    dragToAdd: '拖入画布，或点按添加到视口中心',
+  },
+  /** 图标按钮的可见 tooltip 文案（hover + focus 双通道，AC-V13）。 */
+  tooltip: {
+    undo: '撤销上一步修改',
+    redo: '重做被撤销的修改',
+    layout: '按阶段自动整理节点位置',
+    fit: '缩放到能看见全部节点',
+    zoomIn: '放大画布',
+    zoomOut: '缩小画布',
+    search: '按标题搜索节点',
+    addStep: '新增一个研究步骤',
+    addGate: '新增一个检查点',
+    addNote: '新增一条注释',
+  },
+
   dock: {
     problems: '问题',
     plan: '预览',
@@ -319,6 +348,23 @@ export const canvasCopy = {
     loadingDiff: '正在对比…',
   },
 } as const;
+
+/**
+ * 快捷键速查表的**单一真源**（迭代 3 / §11.3.6 / AC-V15）。
+ *
+ * `useEditorShortcuts` 注册的键位与这里必须一一对应：测试直接对表，
+ * 因此"文档说 ⌘J、实现却改成了别的键"这种漂移会在 CI 里红。
+ */
+export const EDITOR_SHORTCUTS: readonly { keys: string; label: string }[] = [
+  { keys: '⌘Z', label: '撤销' },
+  { keys: '⌘⇧Z', label: '重做' },
+  { keys: '⌘J', label: '打开 / 收起 AI 助手' },
+  { keys: '⌘⇧P', label: '发布' },
+  { keys: '?', label: '打开快捷键速查' },
+  { keys: 'Del', label: '删除选中节点' },
+  { keys: '⌘D', label: '复制选中节点' },
+  { keys: 'F2', label: '重命名' },
+];
 
 /** 词法层面的占位符扫描：只做高亮提示，权威判定仍是服务端报告。 */
 export const PLACEHOLDER_SCAN = /(\\)?\{\{\s*([^{}\s]+)\s*\}\}/g;
