@@ -261,9 +261,16 @@ def test_pending_routes_are_only_the_me_and_admin_families() -> None:
     # `GET /workflows/effective`（report.generate）、
     # `GET /reports/{report_id}/workflow-outline`（report.manage_own）、
     # `GET /admin/workflows/health`（admin.workflow.manage）。
-    assert len(POLICIES) == 156
-    # `/admin` 由 67 → 73（+ 6 条）→ 74（+1 条健康卡）；`/billing` 独立一族 16 条（13 用户侧 + 3 回调）。
-    families = {"me": 4, "admin": 74, "auth": 14, "billing": 16}
+    # ★Agent 竞技台（agent-arena §5.1/§5.2）：156 → 181，+25 条 =
+    # 观众侧 19 条（迭代 1 的 15 条 + 迭代 2 的 `attribution` / `replay` / `result` /
+    #   `leaderboard/all-time`）
+    # + 后台 14 条（迭代 1 的 10 条 + 迭代 2 的 `clone` / `symbols:import` /
+    #   `params:validate` / `preview`）。
+    assert len(POLICIES) == 189
+    # `/admin` 由 67 → 73（+ 6 条）→ 74（+1 条健康卡）→ 84（+10 条竞技台后台）
+    #   → 88（+4 条竞技台运营四能力）；
+    # `/billing` 独立一族 16 条（13 用户侧 + 3 回调）；`/arena` 独立一族 19 条。
+    families = {"me": 4, "admin": 88, "auth": 14, "billing": 16, "arena": 19}
     for family, expected in families.items():
         assert len([key for key in POLICIES if key[1].startswith(f"/api/v1/{family}/")]) == expected, family
 

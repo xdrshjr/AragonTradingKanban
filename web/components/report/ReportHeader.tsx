@@ -9,6 +9,7 @@ import { copy } from '@/lib/copy';
 import { sectionShortLabel } from '@/lib/evidence';
 import { costLabel, relativeTime } from '@/lib/format';
 import { missingCounts } from '@/lib/grounding';
+import { sectionTitle } from '@/lib/reportSections';
 import type { ReportDetail } from '@/lib/types';
 import { useScrollEdges } from '@/lib/useScrollEdges';
 import { GenerateButton } from '../generation/GenerateButton';
@@ -99,6 +100,10 @@ function ReportMetadata({
         <Tag title="上行空间">{doc.rating.upsidePct > 0 ? '+' : ''}{doc.rating.upsidePct.toFixed(1)}%</Tag>
       ) : null}
       {doc.provisional ? <Badge tone="warn">{copy.report.provisional}</Badge> : null}
+      {/* ★机构级（§15.1 / §13.2）：深度档位与 12 章覆盖度一览。
+          两个都**只在后端真的下发了才渲染** —— 老报告没有这两个键，界面不回填。 */}
+      <DepthBadge depthLevel={summary.quality.depthLevel} />
+      <CoverageBadge coverage={summary.quality.professionalCoverage} />
       {summary.status === 'degraded' ? (
         <Badge
           tone="warn"
@@ -137,6 +142,58 @@ function ReportMetadata({
         {' · '}<span>{costLabel(summary.costUsd, summary.costKnown, summary.quality.cost)}</span>
       </span>
     </div>
+  );
+}
+
+/**
+ * 深度档位徽标（★机构级 §15.1）。
+ *
+ * `null` = 老报告（v1–v12 都没有这个键，按纪律**不回填**）⇒ 什么都不渲染。
+ * `depthLevel < 2` 时给出弱化的「v1 深度」提示：读者需要知道"这份报告没做
+ * 资金面/同业/宏观"，而不是以为十二章本来就该长这样（§15.4 的横幅变体是另一个
+ * 入口，这里是常驻标记）。
+ */
+function DepthBadge({ depthLevel }: { depthLevel: number | null | undefined }) {
+  if (depthLevel === null || depthLevel === undefined) return null;
+  const institutional = depthLevel >= 2;
+  return (
+    <Tag title={`研报深度档位 ${depthLevel}（2 = 机构级十二章）`}>
+      深度 L{depthLevel}
+      {institutional ? '' : ' · 未含机构级章节'}
+    </Tag>
+  );
+}
+
+/**
+ * 覆盖度徽标（★机构级 §13.2 / AC-PR-41）。
+ *
+ * 只显示 `score` 与"实际/应有"两个数：读者能据此判断要不要往下读。
+ * `score` 的定义是 `blocksPresent / blocksExpected`（后端），前端**不重算** ——
+ * 重算就等于放假消息。缺章列表放进 `title`，悬停可查具体缺哪几章。
+ *
+ * 章级状态点（绿/黄/灰）画在**大纲里每一章右侧**（§15.1），不在这里重复：
+ * 报告头是"这份报告多完整"的一句话结论，三态点属于"哪一章有问题"的定位信息。
+ */
+function CoverageBadge({
+  coverage,
+}: {
+  coverage: ReportDetail['report']['quality']['professionalCoverage'];
+}) {
+  if (!coverage) return null;
+  const percent = Math.round((coverage.score ?? 0) * 100);
+  const missing = coverage.missing ?? [];
+  const missingTitles = missing.map((id) => sectionTitle(id)).join('、');
+  return (
+    <Badge
+      tone={percent >= 90 ? 'neutral' : 'warn'}
+      title={
+        missing.length > 0
+          ? `覆盖 ${coverage.sectionsPresent}/${coverage.sectionsExpected} 章 · 缺：${missingTitles}`
+          : `覆盖 ${coverage.sectionsPresent}/${coverage.sectionsExpected} 章`
+      }
+    >
+      覆盖 {percent}%
+    </Badge>
   );
 }
 

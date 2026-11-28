@@ -88,6 +88,12 @@ export default async function LandingPage() {
               {copyBilling.nav.pricing}
             </Link>
             <Link
+              href="/arena"
+              className="text-[11.5px] text-[var(--text-secondary)] underline-offset-2 hover:text-[var(--text-primary)] hover:underline"
+            >
+              {copy.arena.nav}
+            </Link>
+            <Link
               href="/reports"
               className="text-[11.5px] text-[var(--text-secondary)] underline-offset-2 hover:text-[var(--text-primary)] hover:underline"
             >

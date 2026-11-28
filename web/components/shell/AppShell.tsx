@@ -391,6 +391,14 @@ export function AppShell({
 
         <div className="ml-auto flex max-w-full flex-wrap items-center gap-2">
           {/* ★v14（U1）：`features.reportLibrary === false` 时**不渲染**（不留死链）。 */}
+          {/* Agent 竞技台（agent-arena §4.2）：所有登录用户可看；游客点进去由
+              路由守卫引导登录（`/arena` 已在 middleware 的受保护前缀里）。 */}
+          <Link
+            href="/arena"
+            className="inline-flex items-center gap-1 text-[11.5px] text-[var(--text-secondary)] underline-offset-2 hover:text-[var(--text-primary)] hover:underline"
+          >
+            {copy.arena.nav}
+          </Link>
           {features?.reportLibrary ? (
             <Link
               href="/reports"

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
 import { EVIDENCE_CONTRACT } from '@/lib/evidence';
+import { PRO_BLOCK_TYPES, RENDERABLE_BLOCK_TYPES } from '@/lib/blocks';
+import { PRO_SECTION_IDS, SECTION_GROUPS } from '@/lib/reportSections';
 import { BLOCK_TYPES } from '@/lib/types';
 import type { ChartKind, ReportQualityQuant } from '@/lib/types';
 import type {
@@ -269,16 +271,37 @@ describe('v6 mirror fields', () => {
 
   // ── 研报深度化（AC-RD-30 / AC-RD-33）────────────────────────────────────
 
-  it('chart.kind 枚举与后端 schema 逐值一致（含 band）', () => {
+  it('chart.kind 枚举与后端 schema 逐值一致（含 band 与 equity）', () => {
     const chartPayload = (schema.$defs?.chartPayload ?? {}) as JsonSchemaNode;
     const backend = (chartPayload.properties?.kind?.enum ?? []) as string[];
-    const frontend: ChartKind[] = ['line', 'bar', 'area', 'scatter', 'waterfall', 'band'];
+    const frontend: ChartKind[] = ['line', 'bar', 'area', 'scatter', 'waterfall', 'band', 'equity'];
     expect([...backend].sort()).toEqual([...frontend].sort());
   });
 
+  it('chart.variant 枚举与后端 schema 逐值一致（null 也在 enum 里）', () => {
+    const chartPayload = (schema.$defs?.chartPayload ?? {}) as JsonSchemaNode;
+    const backend = (chartPayload.properties?.variant?.enum ?? []) as unknown[];
+    expect([...backend]).toEqual(['forecast', 'scenario', 'drawdown', null]);
+  });
+
   it('contracts/report_evidence.json：前端读到的字段与契约自洽', () => {
-    expect(EVIDENCE_CONTRACT.version).toBe(1);
+    // ★机构级（spec §12.1 / §16.6）：`version` 1 → 2，因为新增了 `proSections` 等键。
+    // `sections` 的内容**一字不改**（下面那条断言原样保留，见 PR-P1-7）。
+    expect(EVIDENCE_CONTRACT.version).toBe(2);
     expect(Object.keys(EVIDENCE_CONTRACT.sections).sort()).toEqual(['news', 'outlook', 'technicals']);
+    // ★机构级（AC-PR-44）：四章新章走独立键 `proSections`，其键集合必须与
+    // `web/lib/reportSections.ts::PRO_SECTION_IDS` **完全一致**。
+    // 注意：这里断言的是 `proSections`，**不是** `sections` —— 两者本来就是不同的东西。
+    const proKeys = Object.keys(EVIDENCE_CONTRACT.proSections ?? {}).sort();
+    expect(proKeys).toEqual(['disclosure', 'flows', 'macro', 'peers']);
+    expect(proKeys).toEqual([...PRO_SECTION_IDS].sort());
+    for (const [id, spec] of Object.entries(EVIDENCE_CONTRACT.proSections ?? {})) {
+      expect(spec.title.length).toBeGreaterThan(0);
+      expect(spec.short.length).toBeGreaterThan(0);
+      // 分组必须是 `reportSections.ts` 认识的五个之一，否则大纲会把它塞进"其他"。
+      expect(SECTION_GROUPS.map((group) => group.id)).toContain(spec.group);
+      expect(PRO_SECTION_IDS).toContain(id);
+    }
     for (const spec of Object.values(EVIDENCE_CONTRACT.interpretations)) {
       expect(Object.keys(EVIDENCE_CONTRACT.sections)).toContain(spec.section);
       expect(spec.maxChars).toBeGreaterThan(0);
@@ -288,6 +311,19 @@ describe('v6 mirror fields', () => {
     for (const labels of Object.values(EVIDENCE_CONTRACT.metricsLabels)) expect(labels).toHaveLength(4);
     // 每个指标标签 ≤ 32 字符（schema 的 `metric.value` 上限同量级），避免契约把前端撑爆。
     for (const label of Object.values(EVIDENCE_CONTRACT.metricsLabels).flat()) expect(label.length).toBeLessThanOrEqual(12);
+  });
+
+  it('BLOCK_TYPES 是 14 项：新增 matrix 与 execSummary（§16.6 金标同步）', () => {
+    expect(BLOCK_TYPES).toHaveLength(14);
+    expect([...BLOCK_TYPES].sort()).toEqual(
+      [
+        'paragraph', 'heading', 'bullets', 'callout', 'metrics', 'table', 'chart',
+        'quote', 'timeline', 'comparables', 'scenario', 'divider', 'matrix', 'execSummary',
+      ].sort(),
+    );
+    // 渲染器分派用的镜像集合与字面量真源**同集合**（不是第二份实现）。
+    expect([...RENDERABLE_BLOCK_TYPES].sort()).toEqual([...BLOCK_TYPES].sort());
+    expect([...PRO_BLOCK_TYPES].sort()).toEqual(['execSummary', 'matrix']);
   });
 
   it('ReportQualityQuant 的必填键只有 version / status（老报告无此键，不回填）', () => {

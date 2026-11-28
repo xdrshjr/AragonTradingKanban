@@ -253,6 +253,11 @@ python -m app.cli unlock <用户名>                 # 解除登录锁定
 | `NEWS_WINDOW_DAYS` / `NEWS_KEEP` | `30` / `10` | 资讯窗口与入选条数（来源 S5…，上限 10） |
 | `NEWS_TIMEOUT_SEC` / `NEWS_CACHE_TTL_SEC` | `15` / `900` | 资讯超时（不与 `PROVIDER_TIMEOUT_SEC` 取小）与进程内缓存 |
 | `QUANT_PATHS` / `QUANT_MIN_BARS` | `3000` / `60` | 预测路径数（改动即改输出，仅测试与诊断）/ 出预测的最少日线根数 |
+| `REPORT_DEPTH_LEVEL` | `2` | ★本轮：报告深度档位 `0/1/2`。`2` = 机构级 12 章（生产默认）；`1` = 八章；`0` = 五章。历史报告 `quality_json` 无该键，读取侧一律按 `1` |
+| `REPORT_PRO_ENABLE_FLOWS` / `_PEERS` / `_MACRO` | `1` | ★本轮：三个数据域的 M0 闸门。实测不可得的市场落 `0`，该章降级为 callout（绝不用合成数据凑章数） |
+| `REPORT_PRO_SENSITIVITY_MAX_RUNS` | `25` | ★本轮：敏感性网格回测次数上限（5×5）。超预算时跳过该模块并留 callout |
+| `REPORT_PRO_EVENT_STUDY_MIN_N` | `5` | ★本轮：事件研究所需同类事件最少样本数；不足则返回 `available:false` + 真实样本说明 |
+| `REPORT_PRO_BACKTEST_BUDGET_SEC` | `45` | ★本轮：量化增值计算总预算（秒）。超时按优先级裁剪：保留 regime/scenarios，牺牲 sensitivity |
 | `RUN_RETENTION_DAYS` | `14` | 工作区与 `report_asks` 的保留期（同一窗口） |
 | `TRASH_RETENTION_DAYS` | `30` | ★v14：回收站窗口。软删的报告在此天数后由 `purge_trash()` **硬删**（全项目唯一硬删入口）；`0` 仅供测试 |
 | `ASK_DAILY_LIMIT` | `30` | 单报告 24h 内 `deep` 追问上限；超过 → `429 too_many_asks` |

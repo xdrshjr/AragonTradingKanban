@@ -35,7 +35,10 @@ from .numeric_claims import (
     numbers_in_text,
     snapshot_number_corpus,
 )
+from .report_evidence import pro_rules
 from .report_evidence.common import has_depth as snapshot_has_depth
+from .report_evidence.common import snapshot_depth_level
+from .report_evidence.professional import coverage_payload as professional_coverage_payload
 from .report_evidence.sections import ensure_sections as _ensure_sections
 from .report_evidence.stage import bind_and_clamp_sources, run_evidence_stage
 
@@ -189,6 +192,10 @@ class ValidationOutcome:
     workflow: dict[str, Any] | None = None
     #: research-report-depth §4.5: `quality.quant`；`None` = 五章模式 / 老报告（不回填）。
     quant: dict[str, Any] | None = None
+    #: ★本轮（spec §13.2 / PR-P0-2）：0/1/2 深度档位。落 `quality`，**不进** `ReportDoc`。
+    depth_level: int | None = None
+    #: ★本轮（spec §13.2 / AC-PR-41）：12 章覆盖度记分板；`None` = level 0/1。
+    professional_coverage: dict[str, Any] | None = None
 
     @property
     def quality(self) -> dict[str, Any]:
@@ -215,6 +222,12 @@ class ValidationOutcome:
             payload["workflow"] = self.workflow
         if self.quant is not None:
             payload["quant"] = self.quant
+        # ★本轮：两个新键都**只在有值时出现**——老报告没有它们，前端按可缺失读，
+        # 于是"没有这个键"不会被渲染成"深度 0 / 覆盖度 0"。
+        if self.depth_level is not None:
+            payload["depthLevel"] = self.depth_level
+        if self.professional_coverage is not None:
+            payload["professionalCoverage"] = self.professional_coverage
         # ★v12（S3 / C-48）：`clamp` 与 `prunedBlocks` 同类——**派生**，不新增构造参数。
         # 只在实际收敛过时出现：老报告没有这个键（§22.6.3 的"不回填"），前端按
         # `(q.clamp ?? {count: 0})` 读，于是"没有这个键"不会渲染成"收敛了 0 处"的矛盾。
@@ -298,8 +311,11 @@ def ensure_sections(doc: dict[str, Any], snapshot: dict[str, Any] | None = None)
 
     五章是原行为；`snapshot.quant` 存在（八章闸门）时按 `FULL_SECTION_ORDER` 补全，三个深度
     章节的空壳不进 `missing`（research-report-depth §10.3）。
+
+    ★本轮：档位从布尔升级为 0/1/2（`snapshot_depth_level`）。level 2 补 12 章，
+    四个新章的空壳**要**进 `missing`——它们缺失是真降级，不是"系统静默补空壳"。
     """
-    return _ensure_sections(doc, depth=snapshot_has_depth(snapshot))
+    return _ensure_sections(doc, depth_level=snapshot_depth_level(snapshot))
 
 
 def fill_metrics_from_snapshot(doc: dict[str, Any], snapshot: dict[str, Any]) -> bool:
@@ -689,6 +705,11 @@ def validate_doc(
         repaired, snapshot, repairs, schema, _clamp_node, mock=mock, has_signals=has_signals, has_depth=has_depth,
     )
     signal_quality_degraded, scoring_doc = stage.degraded, stage.scoring_doc
+    # ★本轮（spec §13.2）：`depthLevel` 与 `professionalCoverage` 都是**派生**值，
+    # 由「本次实际用了哪档」与「装配结果」决定，不接受模型或调用方自填。
+    # 临时文档（provisional）不是分析结论，两个键都留空（`None` ⇒ 不出现在 quality 里）。
+    depth_level = None if provisional else snapshot_depth_level(snapshot)
+    coverage = professional_coverage_payload(repaired, stage.professional) if stage.professional.active else None
     errors.extend(stage.errors)
     try:
         jsonschema.validate(repaired, schema)
@@ -708,6 +729,22 @@ def validate_doc(
 
     # 普通模型块可能含有不符合 Schema 的嵌套类型，结构错误直接走失败路径。
     # 评分视图在拼装前已锁定，最终指纹和缺口坐标只由存档文档生成。
+    #
+    # ★本轮评审（P0 回归）：这里**只**把「文档语义错误」并入 `errors`。
+    # `professional_problems()` 把两类问题混在一起：
+    #   ① 硬性块不齐 —— 这是**覆盖度缺口**，spec §3.2 明令「诚实降级不等于失败」，
+    #      同一份报告在 8 章档位下合格、在 12 章档位下不该因为模型少写一块就整份失败；
+    #      它应该表现为 `professionalCoverage.score` 下降 + `status=degraded`。
+    #   ② 情景概率和 ≠ 1 / 矩阵标签指向不存在的行列 / 执行摘要不是 3+3 ——
+    #      这些是**写坏的文档**（自相矛盾或不可渲染），保留为错误。
+    # 混在一起的后果实测：`test_run_manager` 的 mock 报告直接 `failed`，
+    # 错误信息是「机构级硬性块不齐：catalysts, flows, fundamentals, thesis」。
+    for problem in pro_rules.professional_problems(repaired, depth_level or 0):
+        if problem.startswith(pro_rules.COVERAGE_PREFIX):
+            repairs.append(problem)
+        else:
+            errors.append(problem)
+
     clamp = clamp_payload(repairs)
     if scoring_doc is not None and not errors and (reason := _model_grounding_repair(scoring_doc, snapshot)):
         repairs.append(reason)
@@ -756,6 +793,8 @@ def validate_doc(
         salvage=salvage,
         workflow=workflow,
         quant=stage.evidence.quant_quality,
+        depth_level=depth_level,
+        professional_coverage=coverage,
     )
     logger.info(
         "validate grounded=%.3f missing=%s pruned=%s status=%s errors=%s source=%s fact=%s/%s skipped=%s",
@@ -849,6 +888,15 @@ BLOCK_REQUIRED: dict[str, tuple[str, ...]] = {
     "comparables": ("peers",),
     "scenario": ("scenarios",),
     "divider": (),
+    # ★本轮（spec §16.2）：两个新块型的必填字段。这张表必须与 schema 的 `required`
+    # **逐字段**一致（`test_block_required_matches_the_schema` 守着）：漏一个字段的
+    # 后果不是"多留一块"，而是那条 `jsonschema.validate` 整份失败 ⇒ 用户拿到
+    # "这不是一份可用的投研报告"的卡片。
+    "matrix": ("title", "rows", "cols", "cells"),
+    "execSummary": (
+        "rating", "horizonDays", "confidence", "confidenceBasis",
+        "reasons", "risks", "asOf", "depthLevel",
+    ),
 }
 
 

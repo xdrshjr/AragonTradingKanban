@@ -28,3 +28,15 @@ def depth_flags(snapshot: dict[str, Any]) -> dict[str, bool]:
         "has_news": has_depth and news.get("version") == NEWS_VERSION and news.get("status") != "unavailable",
         "has_depth": has_depth,
     }
+
+
+def depth_level(snapshot: dict[str, Any]) -> int:
+    """★本轮：模板要用的 0/1/2 档位。
+
+    与校验侧共用同一个判据（`report_evidence.common.snapshot_depth_level`）：
+    两处各写一份"这次是几章"的规则，必然在某次改动后分叉，而分叉的表现是
+    「提示词让模型写 12 章、校验按 8 章收」——静默丢 4 章。
+    """
+    from ..services.report_evidence.common import snapshot_depth_level
+
+    return snapshot_depth_level(snapshot)

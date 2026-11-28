@@ -23,6 +23,8 @@ from ..db.session import SessionLocal
 from ..errors import MonthlyBudgetExceeded, RunConflict, TooManyRuns
 from ..logging import get_logger
 from ..models import Instrument, Schedule
+from .arena import get_engine as get_arena_engine
+from .arena import watchdog as arena_watchdog
 from .run_manager import get_manager
 from .scheduler import Scheduler
 
@@ -77,6 +79,12 @@ class SchedulerTicker:
         for item in due:
             if await self._trigger(item):
                 started += 1
+        # Agent 竞技台（agent-arena §4.1）：与 billing_sweep 同款的顺手清理。
+        # 看门狗只碰 DB（走 to_thread），引擎 nudge() 只 set 事件 —— 都不阻塞事件循环。
+        # 为什么挂在这里而不是引擎自循环里：引擎只在有 running 赛季时才有事做，
+        # 而卡死 tick 的清理与有没有赛季无关（暂停中的赛季也会留下 running tick）。
+        await asyncio.to_thread(arena_watchdog.sweep_once)
+        get_arena_engine().nudge()
         return started
 
     def _claim(self) -> list[dict]:

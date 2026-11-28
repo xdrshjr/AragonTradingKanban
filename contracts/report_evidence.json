@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "sections": {
     "news": {
       "title": "资讯与舆情",
@@ -53,7 +53,14 @@
     "calibration": "预测区间校准偏离",
     "ratingConflict": "评级与量化证据背离",
     "quantUnavailable": "本次量化计算未完成",
-    "shortHistory": "历史不足，技术面与预测未计算"
+    "shortHistory": "历史不足，技术面与预测未计算",
+    "overfit": "样本外表现显著弱于样本内",
+    "missingFlows": "资金面数据不适用或不可得",
+    "missingPeers": "同业可比公司数据不可得",
+    "missingMacro": "宏观数据样本不足",
+    "smallSample": "同类事件样本不足",
+    "syntheticOnly": "仅有示例数据来源",
+    "scenarioSumInvalid": "三情景概率之和不等于 1"
   },
   "forbidden": [
     "稳赚",
@@ -64,7 +71,12 @@
     "一定上涨",
     "一定下跌",
     "百分之百",
-    "100%确定"
+    "100%确定",
+    "翻倍",
+    "精准预测",
+    "内部消息",
+    "抄底",
+    "满仓买入"
   ],
   "captionPrefix": "系统计算｜",
   "captions": {
@@ -77,7 +89,19 @@
     "forecast": "系统计算｜概率预测",
     "ladder": "系统计算｜目标空间对照",
     "calibration": "系统计算｜预测校准",
-    "ledger": "系统计算｜上期预测复盘"
+    "ledger": "系统计算｜上期预测复盘",
+    "regime": "系统计算｜市场状态",
+    "resonance": "系统计算｜多周期共振",
+    "sensitivity": "系统计算｜参数敏感性",
+    "equity": "系统计算｜资金曲线与回撤",
+    "benchmark": "系统计算｜基准对比",
+    "scenarios": "系统计算｜三情景概率加权",
+    "horizon": "系统计算｜分层预测区间",
+    "flows": "系统计算｜资金面",
+    "sentiment": "系统计算｜情绪综合分",
+    "peers": "系统计算｜可比公司",
+    "macro": "系统计算｜宏观敏感度",
+    "disclosure": "系统计算｜数据源与截止时间"
   },
   "metricsLabels": {
     "news": [
@@ -97,6 +121,30 @@
       "证据覆盖",
       "分歧度",
       "3月80%区间"
+    ],
+    "macro": [
+      "相对强度",
+      "利率敏感",
+      "汇率敏感",
+      "商品联动"
+    ],
+    "peers": [
+      "PE 分位",
+      "PB 分位",
+      "PS 分位",
+      "同业溢价"
+    ],
+    "flows": [
+      "情绪分",
+      "换手分位",
+      "轮动位置",
+      "北向变动"
+    ],
+    "disclosure": [
+      "数据源",
+      "截止时间",
+      "延迟",
+      "口径"
     ]
   },
   "systemHeadings": {
@@ -104,5 +152,105 @@
     "signals": "近期信号",
     "backtest": "策略回测"
   },
-  "scenarioNotePrefix": "分位情景｜"
+  "scenarioNotePrefix": "分位情景｜",
+  "proSections": {
+    "macro": {
+      "title": "宏观与市场背景",
+      "short": "宏观",
+      "group": "facts"
+    },
+    "peers": {
+      "title": "同业对比与相对估值",
+      "short": "同业",
+      "group": "facts"
+    },
+    "flows": {
+      "title": "资金面与市场情绪",
+      "short": "资金",
+      "group": "evidence"
+    },
+    "disclosure": {
+      "title": "数据口径与合规声明",
+      "short": "合规",
+      "group": "disclosure"
+    }
+  },
+  "newsGrading": {
+    "weights": {
+      "S": 1.0,
+      "A": 0.6,
+      "B": 0.25
+    },
+    "labels": {
+      "S": "S 级 · 官方披露",
+      "A": "A 级 · 主流财经",
+      "B": "B 级 · 聚合来源"
+    },
+    "rule": "无 url 的资讯强制判 B"
+  },
+  "impactChannels": {
+    "revenue": "收入",
+    "cost": "成本",
+    "margin": "毛利率",
+    "multiple": "估值倍数",
+    "risk_premium": "风险溢价",
+    "liquidity": "流动性"
+  },
+  "regimeLabels": {
+    "trend_up": "上行趋势",
+    "trend_down": "下行趋势",
+    "range_low_vol": "震荡·低波",
+    "range_high_vol": "震荡·高波"
+  },
+  "sentimentBands": [
+    {
+      "max": 20,
+      "label": "极度悲观"
+    },
+    {
+      "max": 40,
+      "label": "悲观"
+    },
+    {
+      "max": 60,
+      "label": "中性"
+    },
+    {
+      "max": 80,
+      "label": "乐观"
+    },
+    {
+      "max": 100,
+      "label": "极度乐观"
+    }
+  ],
+  "quadrants": {
+    "leading": "领先",
+    "weakening": "走弱",
+    "lagging": "落后",
+    "improving": "改善"
+  },
+  "disclosure": {
+    "ratingDefinitions": [
+      {
+        "label": "增持",
+        "range": "预期 6 个月内相对收益 +10% 以上"
+      },
+      {
+        "label": "中性",
+        "range": "预期 6 个月内相对收益 -10% ~ +10%"
+      },
+      {
+        "label": "减持",
+        "range": "预期 6 个月内相对收益 -10% 以下"
+      },
+      {
+        "label": "观望",
+        "range": "暂不给出方向性判断"
+      }
+    ],
+    "disclaimer": "本报告由 Aragon Research Terminal 自动生成，仅供研究参考，不构成任何证券买卖建议或要约。报告中的价格、估值与预测均为基于历史数据的统计推断，不保证未来实现；历史回测结果不代表未来收益。使用者应自行核验数据并独立作出决策，据此操作风险自担。",
+    "aiDisclosure": "本报告由 AI 模型与确定性计算程序协同生成：表格、矩阵、图表与指标卡由系统从冻结快照计算（标注「系统计算」），文字解读由模型撰写并受事实接地与禁用词双重校验。生成时点、数据截止时间与引擎指纹记录在报告质量字段中。",
+    "reproducibility": "同一标的、同一 asOf 与同一量化参数下，系统计算部分可逐字节复现；模型撰写的文字部分不保证复现。"
+  }
 }

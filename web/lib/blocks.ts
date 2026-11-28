@@ -14,7 +14,8 @@
  * - 本模块是纯函数，没有副作用、不读 DOM、不读 `window`，服务端与客户端都可用。
  */
 
-import type { Block, Section } from './types';
+import type { Block, BlockType, Section } from './types';
+import { BLOCK_TYPES } from './types';
 
 /** 文档的最小形状 —— 只要求 `sections`，这样 RSC 传下来的 `ReportDoc` 直接可用。 */
 export interface DocumentWithSections {
@@ -106,4 +107,24 @@ export function parseBlockId(blockId: string): { sectionId: string; index: numbe
 export function sectionIdOf(blockId: string): string {
   const parsed = parseBlockId(blockId);
   return parsed ? parsed.sectionId : blockId;
+}
+
+/* ── ★机构级（spec §16.4）：块类型枚举镜像 ──────────────────────────────────── */
+
+/**
+ * 渲染器**必须**能分派的块类型全集。
+ *
+ * 这里刻意**不重写**那 14 个字面量：字面量的唯一真源是 `types.ts::BLOCK_TYPES`
+ * （它自己又要与后端 `report_doc.schema.json` 的 `$defs.block.anyOf` 逐值一致，
+ * `tests/contract.test.ts` 守着）。本模块只把它"以块的视角"再导出一次，让
+ * `ReportRenderer` 与测试都从同一处取集合，而不是各自 `import { BLOCK_TYPES }`。
+ */
+export const RENDERABLE_BLOCK_TYPES: readonly BlockType[] = BLOCK_TYPES;
+
+/** ★机构级新增的两个块型：`matrix`（矩阵热力）与 `execSummary`（首屏结论卡）。 */
+export const PRO_BLOCK_TYPES: readonly BlockType[] = ['matrix', 'execSummary'];
+
+/** 运行期守卫：未知块类型（未来 schema 新增、或损坏文档）返回 false。 */
+export function isRenderableBlockType(value: unknown): value is BlockType {
+  return typeof value === 'string' && (BLOCK_TYPES as readonly string[]).includes(value);
 }

@@ -170,6 +170,25 @@ class Settings(BaseSettings):
     #: 低于此根数不出预测。
     quant_min_bars: int = Field(default=60, ge=30, le=1000)
 
+    # ── ★本轮：机构级研报（spec §14.3）──────────────────────────────────
+    #: 报告深度档位 0/1/2。生产默认 2，回滚只需改这一项。
+    #: 环境变量名 `REPORT_DEPTH_LEVEL`（`.env` 用大写，代码与小节标题用 snake_case）。
+    #: **注意**：历史报告在 `quality_json` 里没有该键，读取侧一律按 1 处理
+    #: （`effective_depth_level()`），不要用 2 兜底。
+    report_depth_level: int = Field(default=2, ge=0, le=2)
+    #: M0 数据域闸门（R-12）：实测不可得的数据域在这里落 `False`，章节降级为 callout。
+    report_pro_enable_flows: bool = True
+    report_pro_enable_peers: bool = True
+    report_pro_enable_macro: bool = True
+    #: 敏感性网格回测次数上限（5×5）。超预算时该模块被跳过并留 callout（AC-PR-21）。
+    report_pro_sensitivity_max_runs: int = Field(default=25, ge=1, le=100)
+    report_pro_event_study_min_n: int = Field(default=5, ge=2, le=30)
+    #: 量化增值计算总预算（秒）。超时按优先级裁剪：保留 regime/scenarios，牺牲 sensitivity。
+    report_pro_backtest_budget_sec: int = Field(default=45, ge=5, le=600)
+    #: 机构级数据域（资金面/同业/宏观）的总超时（秒）。它们是阻塞网络 IO，
+    #: 实测单域可达 28s；超时即放弃整块载荷并降级为 8 章报告，绝不拖累主链路。
+    report_pro_timeout_sec: int = Field(default=6, ge=1, le=120)
+
     # ── Storage ──────────────────────────────────────────────────────────
     workspace_root: str = ""
     run_retention_days: int = 14

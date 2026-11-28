@@ -38,9 +38,10 @@ SCHEMA = APP / "agent" / "schemas" / "report_doc.schema.json"
 
 
 def test_schema_gains_only_the_band_kind_and_keeps_depth_eleven() -> None:
+    """★本轮：`equity` 是第三个也是最后一个新增 chart.kind（权益曲线+回撤双轴）。"""
     schema = json.loads(SCHEMA.read_text(encoding="utf-8"))
     kinds = schema["$defs"]["chartPayload"]["properties"]["kind"]["enum"]
-    assert kinds == ["line", "bar", "area", "scatter", "waterfall", "band"]
+    assert kinds == ["line", "bar", "area", "scatter", "waterfall", "band", "equity"]
     assert measure(SCHEMA).depth == 11
 
 
@@ -77,8 +78,20 @@ def test_contract_file_has_the_agreed_shape() -> None:
     assert payload["captionPrefix"] == "系统计算｜"
     assert all(v.startswith(payload["captionPrefix"]) for v in payload["captions"].values())
     assert set(payload["interpretations"]) == {"news", "technicals", "backtest", "outlook"}
-    assert {k: len(v) for k, v in payload["metricsLabels"].items()} == {"news": 4, "technicals": 4, "outlook": 4}
+    # ★本轮（spec §12.1 / PR-P1-11）：既有三章不动，四章新章各 4 项、每项 ≤12 字符。
+    assert {k: len(v) for k, v in payload["metricsLabels"].items()} == {
+        "news": 4, "technicals": 4, "outlook": 4,
+        "macro": 4, "peers": 4, "flows": 4, "disclosure": 4,
+    }
+    assert all(len(label) <= 12 for labels in payload["metricsLabels"].values() for label in labels)
+    # ★本轮（PR-P1-7）：`sections` 保持三章不动，四章新章走独立键 `proSections`。
+    assert payload["version"] == 2
+    assert list(payload["sections"]) == ["news", "technicals", "outlook"]
+    assert list(payload["proSections"]) == ["macro", "peers", "flows", "disclosure"]
     assert {"quantUnavailable", "shortHistory"} <= set(payload["systemCallouts"])
+    assert {"overfit", "missingFlows", "missingPeers", "missingMacro", "smallSample"} <= set(
+        payload["systemCallouts"]
+    )
     assert contract() == payload
 
 

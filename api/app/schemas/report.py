@@ -18,7 +18,8 @@ Stance = Literal["buy", "hold", "sell", "watch"]
 Severity = Literal["low", "medium", "high"]
 Tone = Literal["info", "warn", "insight"]
 CalloutTone = Literal["info", "warn", "insight"]
-ChartKind = Literal["line", "bar", "area", "scatter", "waterfall", "band"]
+ChartKind = Literal["line", "bar", "area", "scatter", "waterfall", "band", "equity"]
+BandVariant = Literal["forecast", "scenario", "drawdown"]
 ScenarioName = Literal["bear", "base", "bull"]
 
 
@@ -121,6 +122,8 @@ class ChartPayload(StrictModel):
     series: list[ChartSeries] = Field(min_length=1, max_length=6)
     unit: str | None = Field(default=None, max_length=16)
     note: str | None = Field(default=None, max_length=300)
+    #: ★本轮：`band` 的语义变体（预测扇形 / 三情景 / 回撤）。其余 kind 留空。
+    variant: BandVariant | None = None
 
 
 class ChartBlock(StrictModel):
@@ -177,6 +180,57 @@ class DividerBlock(StrictModel):
     type: Literal["divider"]
 
 
+# ── ★本轮：机构级新增块（字段全部扁平，见 spec §14.1.1 深度预算硬约束）─────
+
+
+class MatrixCell(StrictModel):
+    """矩阵单元格。**只许标量**：schema 深度余量只剩 1 层（spec §14.1.1）。"""
+
+    row: str = Field(min_length=1, max_length=24)
+    col: str = Field(min_length=1, max_length=24)
+    value: float | None = None
+    label: str = Field(default="", max_length=48)
+    #: 当前值所在格 / 最优格：前端用描边而非背景，保证打印与高对比可读。
+    highlight: bool = False
+
+
+class MatrixBlock(StrictModel):
+    """二维矩阵（共振矩阵 / 敏感性网格 / EPS×PE 目标价）。"""
+
+    type: Literal["matrix"]
+    title: str = Field(min_length=1, max_length=120)
+    rowLabel: str = Field(default="", max_length=24)
+    colLabel: str = Field(default="", max_length=24)
+    rows: list[str] = Field(min_length=1, max_length=12)
+    cols: list[str] = Field(min_length=1, max_length=12)
+    cells: list[MatrixCell] = Field(min_length=1, max_length=144)
+    valueFormat: Literal["number", "percent", "sharpe", "price"] = "number"
+    colorScale: Literal["diverging", "sequential"] = "diverging"
+    footnote: str = Field(default="", max_length=300)
+
+
+class ExecSummaryBlock(StrictModel):
+    """首屏结论卡（`thesis` 章首块）。
+
+    `reasons` / `risks` 是 `list[str]` 而**不是** `list[BulletItem]`：后者会多嵌一层
+    object，把 `depth` 顶到 12 以上，CLI 直接 `exit 2 result_schema_too_deep`
+    （spec §14.1.1 / R-11）。引用关系用文本内 `[S1]` 角标承载。
+    """
+
+    type: Literal["execSummary"]
+    rating: str = Field(min_length=1, max_length=16)
+    targetPrice: float | None = None
+    horizonDays: int = Field(ge=1, le=400)
+    upside: float | None = None
+    #: 系统计算，模型自填值会被覆盖（AC-PR-37）。
+    confidence: float = Field(ge=0, le=1)
+    confidenceBasis: str = Field(min_length=1, max_length=300)
+    reasons: list[str] = Field(min_length=3, max_length=3)
+    risks: list[str] = Field(min_length=3, max_length=3)
+    asOf: str = Field(min_length=8, max_length=40)
+    depthLevel: int = Field(ge=0, le=2)
+
+
 Block = Annotated[
     ParagraphBlock
     | HeadingBlock
@@ -189,7 +243,9 @@ Block = Annotated[
     | TimelineBlock
     | ComparablesBlock
     | ScenarioBlock
-    | DividerBlock,
+    | DividerBlock
+    | MatrixBlock
+    | ExecSummaryBlock,
     Field(discriminator="type"),
 ]
 
@@ -206,6 +262,8 @@ BLOCK_TYPES: tuple[str, ...] = (
     "comparables",
     "scenario",
     "divider",
+    "matrix",
+    "execSummary",
 )
 
 
@@ -241,7 +299,7 @@ class ReportDoc(StrictModel):
     rating: Rating
     summary: str = Field(min_length=10, max_length=600)
     keyMetrics: list[Metric] = Field(default_factory=list, max_length=12)
-    sections: list[Section] = Field(min_length=1, max_length=8)
+    sections: list[Section] = Field(min_length=1, max_length=12)
     risks: list[Risk] = Field(default_factory=list, max_length=10)
     sources: list[Source] = Field(default_factory=list, max_length=40)
     disclaimer: str = Field(min_length=4, max_length=300)
@@ -425,6 +483,21 @@ class QuantQuality(BaseModel):
     ledger: list[dict[str, Any]] = Field(default_factory=list)
 
 
+class ProfessionalCoverage(BaseModel):
+    """★本轮（spec §13.2 / AC-PR-41）：12 章覆盖度记分板。
+
+    `score` 的定义只有一个：`blocksPresent / blocksExpected`（期望块数按 §3.1 的
+    硬性块计）。`missing` 与页面上实际降级的章必须一致——覆盖度不能撒谎（§17.3 第 7 条）。
+    """
+
+    sectionsExpected: int = 0
+    sectionsPresent: int = 0
+    missing: list[str] = Field(default_factory=list)
+    blocksExpected: int = 0
+    blocksPresent: int = 0
+    score: float = 0.0
+
+
 class ReportQuality(BaseModel):
     groundedRatio: float = 1.0
     missingSections: list[str] = Field(default_factory=list)
@@ -450,6 +523,12 @@ class ReportQuality(BaseModel):
     workflow: WorkflowQuality | None = None
     #: research-report-depth §4.5：absent on reports made before the feature / `QUANT_ENABLED=0`.
     quant: QuantQuality | None = None
+    #: ★本轮（spec §13.2 / PR-P0-2）：0/1/2。**缺省 `None` 表示历史报告**，读取侧一律按
+    #: 1 处理（`effective_depth_level()`）。绝不给它 `= 2` 的默认值——那会让历史报告
+    #: 被当作 level 2 校验，立刻缺 4 章全红。
+    depthLevel: int | None = None
+    #: ★本轮：12 章覆盖度记分板。`None` = 本轮未启用（level 0/1 报告）。
+    professionalCoverage: ProfessionalCoverage | None = None
 
 
 class ReportSummary(BaseModel):
@@ -612,3 +691,29 @@ DEPTH_SECTION_IDS = ("news", "technicals", "outlook")
 FULL_SECTION_ORDER = (
     "thesis", "news", "fundamentals", "technicals", "valuation", "outlook", "risks", "catalysts",
 )
+
+#: ★本轮（spec §3.0）：`depth_level = 2` 的机构级四章。它们由 `assemble_professional`
+#: 生成、缺失时**必须**计 `missing` 并出 callout —— 与上面三章的「系统拥有、缺了静默补空壳」
+#: 语义不同，因此契约里走独立键 `proSections`，绝不塞进 `sections`（PR-P1-7）。
+DEPTH_SECTION_IDS_V2 = ("macro", "peers", "flows", "disclosure")
+DEPTH_SECTION_IDS_V1 = DEPTH_SECTION_IDS
+
+#: 12 章顺序：结论先行 → 环境 → 事实 → 证据 → 推断 → 反面 → 时间表 → 免责。
+FULL_SECTION_ORDER_V2 = (
+    "thesis",       # 投资结论
+    "macro",        # 宏观与市场背景
+    "news",         # 资讯与事件
+    "fundamentals",  # 基本面与财务
+    "peers",        # 同业对比与相对估值
+    "technicals",   # 技术面与策略回测
+    "valuation",    # 估值
+    "flows",        # 资金面与市场情绪
+    "outlook",      # 综合分析与预测
+    "risks",        # 风险
+    "catalysts",    # 催化剂日历
+    "disclosure",   # 数据口径与合规声明
+)
+
+#: 章节容量上限的唯一数字真源：schema `sections.maxItems`、`ReportDoc.sections.max_length`
+#: 与本常量三处必须相等（AC-PR-45 守着）。
+MAX_SECTIONS_V2 = len(FULL_SECTION_ORDER_V2)

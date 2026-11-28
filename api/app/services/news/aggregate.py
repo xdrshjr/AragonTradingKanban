@@ -7,6 +7,7 @@ from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from .classify import event_coef, event_label
+from .grading import grade_weight
 from .models import NewsItem
 
 SENTIMENT_HALF_LIFE_DAYS = 7.0
@@ -14,6 +15,11 @@ IMPORTANCE_HALF_LIFE_DAYS = 14.0
 SHRINKAGE = 3.0
 FUSION_MIN_KEPT = 5
 FUSION_MIN_N_EFF = 3.0
+
+#: 等级权重的参照基准（= B 级权重，0.25）。见 `grade_factor`：
+#: 重要度的既有公式与既有用例都以"聚合源"为基线，所以放大倍数按 B 归一，
+#: 而不是直接把 `grade_weight` 乘进去（那会让全体重要度同时缩到 1/4）。
+GRADE_REFERENCE = grade_weight("B")
 
 
 def age_days(as_of_ts: int, published_at: int) -> int:
@@ -35,14 +41,28 @@ def sentiment_index(items: list[NewsItem], as_of_ts: int) -> tuple[float | None,
     return raw * n_eff / (n_eff + SHRINKAGE), n_eff
 
 
+def grade_factor(item: NewsItem) -> float:
+    """来源等级的放大倍数，**以聚合源（B 级）为 1.0 基准**（§4.1 的 aggregate 计权）。
+
+    为什么按 B 归一而不是直接乘 `grade_weight`：既有公式与 `test_importance_formula`
+    都以"一条聚合源资讯"为单位 1。直接乘 0.25 会让全体重要度同时缩到 1/4，
+    排序不变但绝对值的含义变了（门槛、阈值、截图全部对不上）。
+    按 B 归一时：S = 4.0、A = 2.4、B = 1.0 —— 相对次序与契约权重严格一致（4:2.4:1
+    == 1.0:0.6:0.25），而基线与既有语义都不动。
+    """
+    level = str(getattr(item, "grade", "B") or "B").strip().upper()
+    return grade_weight(level) / GRADE_REFERENCE if GRADE_REFERENCE else 1.0
+
+
 def importance(item: NewsItem, as_of_ts: int) -> float:
-    """credibility × 0.5^(age/14) × (0.5+|s|) × 事件系数 × (1 + 0.1·min(dup,5))。"""
+    """credibility × 衰减 × (0.5+|s|) × 事件系数 × 去重加成 × 等级倍数。"""
     return (
         item.credibility
         * 0.5 ** (age_days(as_of_ts, item.published_at) / IMPORTANCE_HALF_LIFE_DAYS)
         * (0.5 + abs(item.sentiment))
         * event_coef(item.event)
         * (1 + 0.1 * min(item.dup_count, 5))
+        * grade_factor(item)
     )
 
 

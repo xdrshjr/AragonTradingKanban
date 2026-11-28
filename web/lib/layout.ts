@@ -152,8 +152,67 @@ export function isRailCollapsed(viewportWidth: number): boolean {
   return viewportWidth < BP_RAIL_COLLAPSE;
 }
 
-/* ── persistence ─────────────────────────────────────────────────────────── */
+/* ── Agent 竞技台三栏（agent-arena spec §4.2 / AC-A2）────────────────────────── */
 
+/**
+ * 竞技台 22 / 44 / 34 三栏比例。
+ *
+ * 为什么与工作台的 `LAYOUT_PRESET` 分开：那是「标列表 15% + 剩余 40:60」，
+ * 竞技台的需求原文给的是显式 22/44/34（误差 ≤1pp，AC-A2）。两套比例服务于两种
+ * 不同的阅读任务（写作 vs 观看），共用一份常量会让任何一方都调不动。
+ */
+export const ARENA_COLUMNS = { roster: 22, kline: 44, commentary: 34 } as const;
+
+/** 竞技台断点：与工作台相同（`<960` 折叠、`<1280` 中栏转抽屉）。 */
+export const ARENA_SIDEBAR_COLLAPSE = BP_RAIL_COLLAPSE;
+
+export interface ArenaColumnPercents {
+  roster: number;
+  /** `null` = 该栏被折叠（中栏转抽屉）。 */
+  kline: number | null;
+  commentary: number;
+}
+
+/** 竞技台在给定视口下的三栏百分比。 */
+export function arenaColumnPercents(viewportWidth: number): ArenaColumnPercents {
+  if (viewportWidth < ARENA_SIDEBAR_COLLAPSE) {
+    // 极窄：只剩解说（可回看），选手列表转抽屉按钮。
+    return { roster: 0, kline: null, commentary: 100 };
+  }
+  if (viewportWidth < BP_KLINE_COLLAPSE) {
+    // 中栏折叠为抽屉：剩下的宽度按各自原比例重新分配（22:34，和为 56）。
+    const total = ARENA_COLUMNS.roster + ARENA_COLUMNS.commentary;
+    return {
+      roster: round2((ARENA_COLUMNS.roster / total) * 100),
+      kline: null,
+      commentary: round2((ARENA_COLUMNS.commentary / total) * 100),
+    };
+  }
+  return {
+    roster: ARENA_COLUMNS.roster,
+    kline: ARENA_COLUMNS.kline,
+    commentary: ARENA_COLUMNS.commentary,
+  };
+}
+
+function round2(value: number): number {
+  return Math.round(value * 100) / 100;
+}
+
+/** CSS 变量（与工作台的 `--rail-w` 家族同一命名风格）。 */
+export function arenaCssVariables(viewportWidth: number): Record<string, string> {
+  const pct = arenaColumnPercents(viewportWidth);
+  return {
+    '--arena-roster-w': pct.roster === 0 ? '0px' : `${round2((viewportWidth * pct.roster) / 100)}px`,
+    '--arena-kline-w': pct.kline === null ? '0px' : `${round2((viewportWidth * pct.kline) / 100)}px`,
+    '--arena-commentary-w': `${round2((viewportWidth * pct.commentary) / 100)}px`,
+  };
+}
+
+/** 回放控制条高度（spec §13.6）：与三栏比例一样，高度是"唯一真源"常量。 */
+export const ARENA_REPLAY_BAR_HEIGHT = 34;
+
+/* ── persistence ─────────────────────────────────────────────────────────── */
 export function loadLayout(): LayoutState {
   if (typeof window === 'undefined') return DEFAULT_LAYOUT;
   try {

@@ -32,7 +32,15 @@ def caption_prefix() -> str:
 
 
 def depth_titles() -> dict[str, str]:
-    return {key: item["title"] for key, item in contract()["sections"].items()}
+    """八章三章 + ★本轮四章新章的标题字典（`sections` 与 `proSections` 两个键合并）。
+
+    合并是安全的：`ensure_sections` 只按 `FULL_SECTION_ORDER*` 里的 id 取值，
+    两个键的 id 集合互不相交（`sections` 是深度实验章，`proSections` 是机构级新章）。
+    """
+    data = contract()
+    titles = {key: item["title"] for key, item in data["sections"].items()}
+    titles.update({key: item["title"] for key, item in (data.get("proSections") or {}).items()})
+    return titles
 
 
 def callout_title(key: str) -> str:
@@ -43,6 +51,43 @@ def has_depth(snapshot: dict[str, Any] | None) -> bool:
     """八章的**唯一**闸门：`snapshot.quant.version` 是否存在（任何 status，RV-3）。"""
     quant = (snapshot or {}).get("quant")
     return isinstance(quant, dict) and quant.get("version") == QUANT_VERSION
+
+
+def effective_depth_level(quality: dict[str, Any] | None) -> int:
+    """`quality_json` → 0/1/2 深度档位。**老报告没有该键 ⇒ 1**（spec §14.1 / PR-P1-6）。
+
+    绝不用 2 兜底：那会让历史报告按 12 章校验，立刻缺 4 章全红。也不接受越界值
+    （1.5 / "2" / 3），一律回落到 1——一个不可信的档位比一个保守的档位危险得多。
+    """
+    value = (quality or {}).get("depthLevel")
+    return value if isinstance(value, int) and not isinstance(value, bool) and value in (0, 1, 2) else 1
+
+
+def snapshot_depth_level(snapshot: dict[str, Any] | None) -> int:
+    """本次生成应采用的档位：`quant` 缺位 ⇒ 0（五章），否则取 `report_depth_level`。
+
+    三条降级规则，缺一不可：
+
+    1. **配置是上限，不是强制值**：`QUANT_ENABLED=0` 时没有量化包，就算配置写 2
+       也只能出五章——否则会补出 12 个空壳章节，比五章更糟。
+    2. **level 2 需要机构级数据已挂载**：`snapshot["professional"]` 存在才算。
+       没有它却补 12 章，等于「12 个空壳」，正是 R-13 明令禁止的「为凑章数造假」。
+    3. **旧快照天然停在 1**：历史报告与既有单测的快照都没有该标记，于是仍按
+       8 章校验（AC-PR-3 向后兼容），不需要在每个测试里改期望值。
+    """
+    if not has_depth(snapshot):
+        return 0
+    try:
+        from ...config import get_settings
+
+        level = int(getattr(get_settings(), "report_depth_level", 1))
+    except Exception:  # noqa: BLE001 - 配置读不到时不得让校验失败
+        return 1
+    if level not in (0, 1, 2):
+        level = 1
+    if level >= 2 and not isinstance((snapshot or {}).get("professional"), dict):
+        return 1
+    return level
 
 
 def quant_facts(snapshot: dict[str, Any]) -> dict[str, Any]:
@@ -159,6 +204,99 @@ def chart(kind: str, title: str, labels: list[str], series: list[dict[str, Any]]
     if note:
         payload["note"] = note[:300]
     return {"type": "chart", "chart": payload}
+
+
+# ── ★本轮：两个新块的构造器（字段全部扁平，见 spec §14.1.1）─────────────────
+
+MATRIX_CELL_LIMIT = 144
+MATRIX_LABEL_LIMIT = 24
+
+
+def matrix(
+    title: str,
+    rows: list[str],
+    cols: list[str],
+    cells: list[dict[str, Any]],
+    *,
+    row_label: str = "",
+    col_label: str = "",
+    value_format: str = "number",
+    color_scale: str = "diverging",
+    footnote: str = "",
+) -> dict[str, Any]:
+    """构造 `matrix` 块。`cells` 里的 `row`/`col` 必须能在 `rows`/`cols` 里找到。
+
+    构造即合规：标签截到 24 字符、单元格上限 144（12×12），越界在这里就被裁掉，
+    不指望下游 clamp 收拾——`matrix` 是系统块，被 clamp 说明我们自己的构造有问题。
+    """
+    kept_rows = [str(row)[:MATRIX_LABEL_LIMIT] for row in rows][:12]
+    kept_cols = [str(col)[:MATRIX_LABEL_LIMIT] for col in cols][:12]
+    row_set, col_set = set(kept_rows), set(kept_cols)
+    kept_cells: list[dict[str, Any]] = []
+    for cell in cells:
+        row, col = str(cell.get("row")), str(cell.get("col"))
+        if row not in row_set or col not in col_set:
+            raise ValueError(f"matrix 单元格指向不存在的标签 row={row!r} col={col!r}")
+        item: dict[str, Any] = {"row": row, "col": col, "value": _finite(cell.get("value"))}
+        label = str(cell.get("label") or "")[:48]
+        if label:
+            item["label"] = label
+        if cell.get("highlight"):
+            item["highlight"] = True
+        kept_cells.append(item)
+        if len(kept_cells) >= MATRIX_CELL_LIMIT:
+            break
+    block: dict[str, Any] = {
+        "type": "matrix",
+        "title": title[:120],
+        "rows": kept_rows,
+        "cols": kept_cols,
+        "cells": kept_cells,
+        "valueFormat": value_format,
+        "colorScale": color_scale,
+    }
+    if row_label:
+        block["rowLabel"] = row_label[:MATRIX_LABEL_LIMIT]
+    if col_label:
+        block["colLabel"] = col_label[:MATRIX_LABEL_LIMIT]
+    if footnote:
+        block["footnote"] = footnote[:300]
+    return block
+
+
+def exec_summary(
+    *,
+    rating: str,
+    target_price: float | None,
+    horizon_days: int,
+    upside: float | None,
+    confidence: float,
+    confidence_basis: str,
+    reasons: list[str],
+    risks: list[str],
+    as_of: str,
+    depth_level: int,
+) -> dict[str, Any]:
+    """构造 `execSummary` 块（`thesis` 章首块）。
+
+    `reasons` / `risks` **各恰好 3 条**：少一条说明理由不足却硬写报告，多一条说明
+    没做取舍。两者都是产品缺陷，所以在构造处就 `ValueError`，而不是交给校验层。
+    """
+    if len(reasons) != 3 or len(risks) != 3:
+        raise ValueError(f"execSummary 需要恰好 3 条理由与 3 条风险，实得 {len(reasons)}/{len(risks)}")
+    return {
+        "type": "execSummary",
+        "rating": rating[:16],
+        "targetPrice": _finite(target_price),
+        "horizonDays": int(horizon_days),
+        "upside": _finite(upside),
+        "confidence": max(0.0, min(1.0, float(confidence))),
+        "confidenceBasis": confidence_basis[:300],
+        "reasons": [str(text)[:200] for text in reasons],
+        "risks": [str(text)[:200] for text in risks],
+        "asOf": as_of[:40],
+        "depthLevel": max(0, min(2, int(depth_level))),
+    }
 
 
 def polarity_for(score: Any, threshold: float) -> str:

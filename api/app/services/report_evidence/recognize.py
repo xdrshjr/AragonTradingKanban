@@ -33,10 +33,18 @@ def _system_callout_titles() -> set[str]:
 
 
 def is_system_block(block: Any, section_id: str) -> bool:
-    """不含“跟随系统小标题的块”——那一类由 `split_system_blocks` 成对处理。"""
+    """不含“跟随系统小标题的块”——那一类由 `split_system_blocks` 成对处理。
+
+    ★本轮（spec §11.1 / PR-P1-5 / AC-PR-48）：`matrix` 与 `execSummary` **一律**判为
+    系统块。它们没有可靠的“前缀/标题”特征可用（`matrix.title` 是业务标题，
+    `execSummary` 根本没有标题），一旦走模型内容路径就会被接地校验批量替换为 `—`
+    甚至整块剪掉：`thesis` 章首块会在没有任何报错的情况下消失。
+    """
     if not isinstance(block, dict):
         return False
     kind, prefix = block.get("type"), caption_prefix()
+    if kind in ("matrix", "execSummary"):
+        return True
     if kind == "table":
         return str(block.get("caption") or "").startswith(prefix)
     if kind == "chart":

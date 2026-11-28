@@ -13,6 +13,7 @@ from typing import Any
 from ...schemas.report import DEPTH_SECTION_IDS
 from ..report_market_signals import assemble_market_signals, bind_market_source, model_evidence_document
 from . import EvidenceOutcome, assemble_evidence
+from .professional import ProfessionalOutcome, assemble_professional
 from .sources import bind_depth_sources
 
 ClampNode = Callable[..., Any]
@@ -24,6 +25,8 @@ class StageResult:
     degraded: bool = False
     scoring_doc: dict[str, Any] | None = None
     evidence: EvidenceOutcome = field(default_factory=EvidenceOutcome)
+    #: ★本轮：机构级四章与结论卡的装配结果（`professionalCoverage` 的数据源）。
+    professional: ProfessionalOutcome = field(default_factory=ProfessionalOutcome)
     errors: list[str] = field(default_factory=list)
 
 
@@ -89,6 +92,18 @@ def _assemble(
             result.degraded = result.degraded or result.evidence.degraded
     except (KeyError, ValueError, TypeError) as exc:
         result.errors.append(f"证据组装失败：{exc}")
+    # ★本轮（spec §2.3）：机构级四章 + 结论卡。挂在 evidence 之后、
+    # `bind_and_clamp_sources` 之前，这样新块也会走来源绑定与越界裁剪。
+    try:
+        if has_depth:
+            result.professional = assemble_professional(doc, snapshot, repairs)
+    except (KeyError, ValueError, TypeError) as exc:
+        result.errors.append(f"机构级章节装配失败：{exc}")
+    except Exception as exc:  # noqa: BLE001 - 装配是增强：任何意外都只让四章降级
+        # 本轮评审实测：生产者与消费者的形状不匹配会抛 `AttributeError`
+        # （不在上面三个类型里），于是整份报告在证据阶段崩掉、用户拿到失败卡片。
+        # 机构级四章不可得是「少四章」，不是「没有报告」——两者必须区分开。
+        result.errors.append(f"机构级章节装配失败：{type(exc).__name__}: {exc}")
 
 
 def run_evidence_stage(

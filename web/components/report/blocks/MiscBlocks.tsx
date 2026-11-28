@@ -1,8 +1,7 @@
 'use client';
 
-import { cn } from '@/lib/cn';
 import { num, pct } from '@/lib/format';
-import type { Peer, Scenario, TimelineEvent } from '@/lib/types';
+import type { Peer, TimelineEvent } from '@/lib/types';
 
 import { CitationChip, RichText } from '../CitationChip';
 
@@ -136,38 +135,7 @@ function Stat({ label, value }: { label: string; value: string }) {
 }
 
 /* ── scenario ────────────────────────────────────────────────────────────── */
+// ★机构级（spec §15.2）：三情景表已迁到 `blocks/ScenarioTable.tsx`（概率条 + 证伪折叠），
+// 这里不再保留第二份实现 —— 两份实现必然漂移，而"哪一份在页面上"取决于 import 路径，
+// 是最难查的一类不一致。
 
-const SCENARIO_TONE: Record<string, { label: string; bar: string; text: string }> = {
-  bear: { label: '悲观', bar: 'bg-[var(--chart-down)]', text: 'text-[var(--chart-down)]' },
-  base: { label: '中性', bar: 'bg-[var(--accent)]', text: 'text-[var(--accent)]' },
-  bull: { label: '乐观', bar: 'bg-[var(--chart-up)]', text: 'text-[var(--chart-up)]' },
-};
-
-export function ScenarioTable({ scenarios }: { scenarios: Scenario[] }) {
-  return (
-    <div className="overflow-hidden rounded-[var(--radius-md)] border border-[var(--border-subtle)]">
-      <div className="grid grid-cols-3 gap-px bg-[var(--border-subtle)]">
-        {scenarios.map((scenario) => {
-          const tone = SCENARIO_TONE[scenario.name] ?? SCENARIO_TONE.base!;
-          return (
-            <div key={scenario.name} className="flex flex-col gap-1 bg-[var(--bg-surface-1)] p-2.5">
-              <div className="flex items-baseline justify-between">
-                <span className={cn('text-[11px] font-medium', tone.text)}>{tone.label}</span>
-                <span className="num text-[10.5px] text-[var(--text-tertiary)]">
-                  {(scenario.probability * 100).toFixed(0)}%
-                </span>
-              </div>
-              <span className="num text-[16px] font-semibold tracking-tight text-[var(--text-primary)]">
-                {num(scenario.targetPrice, 2)}
-              </span>
-              <div className="h-[3px] overflow-hidden rounded-full bg-[var(--bg-surface-3)]" aria-hidden="true">
-                <div className={cn('h-full rounded-full', tone.bar)} style={{ width: `${scenario.probability * 100}%` }} />
-              </div>
-              <p className="mt-0.5 text-[10.5px] leading-snug text-[var(--text-tertiary)]">{scenario.assumptions}</p>
-            </div>
-          );
-        })}
-      </div>
-    </div>
-  );
-}

@@ -103,3 +103,43 @@ export function spreadLabels(positions: readonly number[], gap: number): number[
   });
   return out;
 }
+
+/* ── ★机构级（spec §16.4）：`band.variant` 的刻度变体 ───────────────────────── */
+
+/**
+ * 扇形图的三种语义（后端 `chart.variant`）。**它只影响"画出来的形状"，不改变数据**：
+ *
+ * | variant | 形状 | 为什么 |
+ * | --- | --- | --- |
+ * | `forecast`（缺省） | 从"现在"张开的历史 + 分位扇形 | 远期不确定性随时间放大 |
+ * | `scenario` | 只在未来端画三条独立扇形，历史段不铺满 | 三情景之间**不共享**同一条路径，铺满会暗示"连续的路径" |
+ * | `drawdown` | 未来端整体压在历史之下 | 回撤只能 ≤ 0，画到 0 以上会被读成"上涨" |
+ *
+ * 未知 variant（老数据 / 后端新增）一律按 `forecast` 画：那是最保守的形状——
+ * 它把不确定性画得最大，而不是把话说满。
+ */
+export type BandVariant = 'forecast' | 'scenario' | 'drawdown';
+
+export function bandVariant(value: unknown): BandVariant {
+  return value === 'scenario' || value === 'drawdown' ? value : 'forecast';
+}
+
+export interface BandVariantScale {
+  /** 扇形填充不透明度（情景之间要能分开看，所以更淡）。 */
+  fillOpacity: number;
+  /** 中位线（P50）的线宽。 */
+  medianWidth: number;
+  /** 是否把历史段连到未来端（情景图不连，避免暗示连续路径）。 */
+  bridgeHistory: boolean;
+}
+
+const BAND_VARIANT_SCALES: Record<BandVariant, BandVariantScale> = {
+  forecast: { fillOpacity: 0.16, medianWidth: 1.8, bridgeHistory: true },
+  scenario: { fillOpacity: 0.12, medianWidth: 1.5, bridgeHistory: false },
+  drawdown: { fillOpacity: 0.2, medianWidth: 1.6, bridgeHistory: true },
+};
+
+/** variant → 视觉参数。缺省/未知 ⇒ `forecast`。 */
+export function bandVariantScale(value: unknown): BandVariantScale {
+  return BAND_VARIANT_SCALES[bandVariant(value)];
+}

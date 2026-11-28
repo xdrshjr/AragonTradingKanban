@@ -437,6 +437,93 @@ _api(
 )
 
 
+# ── /arena（Agent 竞技台，agent-arena spec §5.1）────────────────────────────────
+# 观众侧全部 `arena.read`（user 持有；游客没有 —— 需求明确"需要登录"）。
+# 后台全部 `arena.manage`（admin 持有；service 在 minus 里显式排除）。
+_AR = "arena.read"
+_api("GET", "/arena/seasons", _AR, public_note="赛季列表，含当前赛季标记")
+_api("GET", "/arena/seasons/current", _AR, public_note="无赛季时 404（前端显示空态引导）")
+_api("GET", "/arena/seasons/{season_id}", _AR)
+_api("GET", "/arena/seasons/{season_id}/leaderboard", _AR, public_note="读侧取每位选手 <= 上界的最后一行（R-11）")
+_api("GET", "/arena/seasons/{season_id}/agents/{agent_id}", _AR)
+_api("GET", "/arena/seasons/{season_id}/agents/{agent_id}/equity", _AR)
+_api("GET", "/arena/seasons/{season_id}/equity", _AR, public_note="服务端对齐 + 归一 100，缺点不插值")
+_api("GET", "/arena/seasons/{season_id}/agents/{agent_id}/positions", _AR)
+_api("GET", "/arena/seasons/{season_id}/agents/{agent_id}/trades", _AR, public_note="含费用拆分与 reject_reason")
+_api("GET", "/arena/seasons/{season_id}/agents/{agent_id}/decisions", _AR)
+_api("GET", "/arena/seasons/{season_id}/commentary", _AR, public_note="seq > after_seq 续传，seq 允许不连续（R-09）")
+_api("GET", "/arena/seasons/{season_id}/bars", _AR, public_note="复用 chart_history（R-19）")
+_api("GET", "/arena/seasons/{season_id}/settlement", _AR, public_note="未结算 404")
+_api(
+    "GET",
+    "/arena/seasons/{season_id}/agents/{agent_id}/attribution",
+    _AR,
+    public_note="收益归因四分解，服务端断言自洽（AC-A21）",
+)
+_api(
+    "GET",
+    "/arena/seasons/{season_id}/replay",
+    _AR,
+    public_note="回放快照；持仓由成交重放（positions_source=replay，R3-05）",
+)
+_api("GET", "/arena/seasons/{season_id}/result", _AR, public_note="结算结果；未结算 404")
+_api(
+    "GET",
+    "/arena/leaderboard/all-time",
+    _AR,
+    public_note="跨赛季汇总，排除 comparable=0 的赛季（§13.6）",
+)
+_api(
+    "GET",
+    "/arena/seasons/{season_id}/events-token",
+    _AR,
+    public_note="复用 sse_token 的 60 秒 TTL，绑定串 arena:{season_id}（R-04）",
+)
+_api(
+    "GET",
+    "/arena/seasons/{season_id}/events",
+    _AR,
+    public_note="SSE；token 只用于握手，连接建立后由流自身保活",
+)
+
+# 后台（`arena.manage`）。审计前缀 `arena.`（§3.10）。
+_AM = "arena.manage"
+_api("GET", "/admin/arena/seasons", _AM)
+_api("POST", "/admin/arena/seasons", _AM, public_note="审计 arena.season.create")
+_api("PATCH", "/admin/arena/seasons/{season_id}", _AM, public_note="进行中只允许改名称与解说开关，其余 409")
+_api("PUT", "/admin/arena/seasons/{season_id}/symbols", _AM, public_note="标的不可解析 404，不静默丢弃")
+_api("POST", "/admin/arena/seasons/{season_id}/agents", _AM, public_note="审计 arena.agent.create")
+_api("PATCH", "/admin/arena/agents/{agent_id}", _AM, public_note="进行中放宽风险上限 409")
+_api("DELETE", "/admin/arena/agents/{agent_id}", _AM, public_note="进行中改为停赛，保留历史")
+_api("POST", "/admin/arena/seasons/{season_id}/actions", _AM, public_note="审计 arena.season.transition")
+_api("POST", "/admin/arena/seasons/{season_id}/tick", _AM, public_note="审计 arena.tick.manual")
+_api(
+    "POST",
+    "/admin/arena/seasons/{season_id}/clone",
+    _AM,
+    public_note="克隆配置不复制历史（AC-A30），审计 arena.season.clone",
+)
+_api(
+    "POST",
+    "/admin/arena/seasons/{season_id}/symbols:import",
+    _AM,
+    public_note="批量导入部分成功（AC-A31）",
+)
+_api(
+    "POST",
+    "/admin/arena/seasons/{season_id}/params:validate",
+    _AM,
+    public_note="参数归一化 + warnings + 成本估算（AC-A32），只读",
+)
+_api(
+    "POST",
+    "/admin/arena/seasons/{season_id}/preview",
+    _AM,
+    public_note="影子试跑零副作用（AC-A33），独立沙箱库",
+)
+_api("GET", "/admin/arena/health", _AM, public_note="含 commentaryDegradedRatio（R-18）")
+
+
 #: ★TEMPORARY. Table rows whose route does not exist yet. Empty since M50 (`/me/*` left with M48,
 #: `/admin/*` with M50); kept as the mechanism for the next milestone that registers rows early. An entry
 #: here whose route *does* exist makes `verify_against_app()` raise, so the set cannot rot.

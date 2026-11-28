@@ -25,7 +25,9 @@ from .market_data.base import BarRow, SourceRef
 logger = get_logger("depth")
 
 #: 落盘的 `snapshot.json` 不含的键（体量大，分文件写；§9.1）。
-DEPTH_KEYS = ("news", "quant")
+#: ★本轮：`professional` 与 `news` / `quant` 同属大体量派生数据，落盘会撑爆
+#: 「`snapshot.json` ≤ 8 KB」的读取预算，且它是从 quant / 行情派生的，重放时可重建。
+DEPTH_KEYS = ("news", "quant", "professional")
 QUANT_SOURCE_ID = "S4"
 PRIOR_VERSIONS = 3
 _NEWS_GRACE_SEC = 3.0
@@ -136,6 +138,102 @@ def _news_log(pack: Any) -> tuple[str, str]:
     )
 
 
+def professional_enabled() -> bool:
+    """机构级四章（`level 2`）的闸门：`report_depth_level >= 2`。"""
+    return int(getattr(get_settings(), "report_depth_level", 1)) >= 2
+
+
+def build_professional_payload(
+    instrument: Instrument,
+    snapshot: dict[str, Any],
+    bars: list[BarRow],
+    session: Session,
+) -> dict[str, Any] | None:
+    """装配 `snapshot["professional"]`（spec §4.1 / §8 / §9 / §10 的四个数据域）。
+
+    **为什么必须在这里写**：`report_evidence.common.snapshot_depth_level()` 以
+    「`snapshot["professional"]` 是否存在」作为 level 2 的判据，而
+    `professional.assemble_professional()` 在缺位时直接 `active=False` 什么都不做。
+    本轮评审实测：全仓只有读取、没有写入 ⇒ 整个机构级特性在生产里不可达
+    （`depthLevel` 恒为 1，12 章永不生成）。这个函数就是那个缺失的写入点。
+
+    **线程边界**：四个数据域是阻塞 IO（akshare / 数据库），必须在
+    `asyncio.to_thread` 里跑；但 SQLAlchemy 的 `Session` 与绑定它的 ORM 实例
+    **不能跨线程**（实测报 `Instance is not bound to a Session`）。因此这里
+    只收纯数据（symbol / market / sector），线程内用 `SessionLocal()` 自建会话，
+    用完即关。
+
+    四个域各自独立降级（子模块内部已 `永不抛`），因此这里只兜最后一层：
+    任一域失败 ⇒ 该域 `None`，由对应章出 callout 并计入 `professionalCoverage.missing`。
+
+    Args:
+        instrument: 标的 ORM 实例；**只在本线程内读取标量字段**后即不再触碰。
+        snapshot: 行情快照（纯 dict）。
+        bars: 日线列表（纯数据）。
+        session: 调用方会话；仅用于判断「是否已有可用会话」的兼容位，不跨线程使用。
+
+    Returns:
+        `{"flows", "sentiment", "rotation", "peers", "macro", "enable_flows",
+        "enable_peers", "enable_macro"}`；总闸关闭时返回 `None`
+        （此时档位停在 1，仍是完整的 8 章报告）。
+    """
+    if not professional_enabled():
+        return None
+    settings = get_settings()
+    # 只取标量，避免 ORM 实例逃逸到别处。
+    symbol = str(instrument.symbol)
+    market = str(instrument.market or "")
+    sector = instrument.sector
+    payload: dict[str, Any] = {}
+    own_session = None
+    try:
+        from ..db import SessionLocal
+
+        own_session = SessionLocal()
+    except Exception as exc:  # noqa: BLE001 - 拿不到会话时降级为「无缓存可用」，不是失败
+        logger.warning("professional session unavailable symbol=%s: %s", symbol, exc)
+    try:
+        try:
+            from . import flow
+
+            flows = flow.build_flows(
+                symbol, bars, market=market, industry=sector, session=own_session,
+            )
+            # `build_flows` 把三项并进同一返回体；这里拆开是因为 `professional`
+            # 与 `flows_blocks` 各自按不同粒度读取（章级 vs 指标级）。
+            payload["flows"] = flows
+            payload["sentiment"] = flows.get("sentiment") if isinstance(flows, dict) else None
+            payload["rotation"] = flows.get("rotation") if isinstance(flows, dict) else None
+        except Exception as exc:  # noqa: BLE001 - 资金面失败只让该章降级
+            logger.warning("professional flows failed symbol=%s: %s", symbol, exc)
+        try:
+            from . import fundamentals
+
+            packed = fundamentals.build_fundamentals(symbol, market=market, session=own_session)
+            payload["peers"] = packed.get("peers") if isinstance(packed, dict) else None
+        except Exception as exc:  # noqa: BLE001 - 同业失败只让该章降级
+            logger.warning("professional peers failed symbol=%s: %s", symbol, exc)
+        try:
+            from . import macro
+
+            payload["macro"] = macro.build_macro_context(snapshot, bars, industry=sector)
+        except Exception as exc:  # noqa: BLE001 - 宏观失败只让该章降级
+            logger.warning("professional macro failed symbol=%s: %s", symbol, exc)
+    finally:
+        if own_session is not None:
+            own_session.close()
+    # 键名必须与消费端 `professional._is_enabled()` 的读取键一致（snake_case）：
+    # 写成驼峰会让 `_professional(snapshot).get(key)` 取不到，开关静默失效。
+    payload["enable_flows"] = bool(getattr(settings, "report_pro_enable_flows", True))
+    payload["enable_peers"] = bool(getattr(settings, "report_pro_enable_peers", True))
+    payload["enable_macro"] = bool(getattr(settings, "report_pro_enable_macro", True))
+    if not any(payload.get(key) for key in ("flows", "peers", "macro")):
+        # 三个域全不可得：仍返回载荷（章要出 callout 并计缺），但档位由
+        # `snapshot_depth_level` 的判据决定——这里保留 `dict` 以暴露真实缺口。
+        logger.info("professional domains all unavailable symbol=%s", symbol)
+    return payload
+
+
 async def attach_depth(
     session: Session,
     instrument: Instrument,
@@ -167,6 +265,29 @@ async def attach_depth(
         artifacts.logs.append(("info", f"量化：评分卡、回测与预测完成（{block.get('status')}），用时 {elapsed:.1f}s"))
     refs = [_quant_source(date.fromisoformat(snapshot["asOf"][:10])), *_news_sources(pack.snapshot)]
     snapshot["sources"] = [*snapshot["sources"], *(ref.as_payload() for ref in refs)]
+    # ★本轮：机构级四章的数据域。**必须是 `attach_depth` 的最后一个动作**——
+    # `snapshot_depth_level()` 以它的存在作为 level 2 判据，写在量化之前会让
+    # 校验侧先看到 level 2、后看到空 quant，于是 12 章里有一半拿不到 facts。
+    # ★本轮评审（P0 回归）：机构级数据域是**阻塞网络 IO**，实测单次
+    # `fundamentals` 就 28s、`flows` 19s、`macro` 16s。这些调用挂在
+    # `build_snapshot` 上，会把整条 run 拖到测试/请求超时之外，让原本
+    # 十几秒完成的生成变成「trial 一直 running」。所以给它一个**硬上限**：
+    # 超时即放弃整块载荷（档位停在 1，仍是完整的 8 章报告），绝不拖累主链路。
+    budget = float(getattr(get_settings(), "report_pro_timeout_sec", 6))
+    try:
+        professional = await asyncio.wait_for(
+            asyncio.to_thread(build_professional_payload, instrument, snapshot, bars, session),
+            timeout=budget,
+        )
+    except TimeoutError:
+        logger.warning("professional payload timed out after %.1fs; 降级为 8 章", budget)
+        professional = None
+    except Exception as exc:  # noqa: BLE001 - 机构级数据域失败永远不使 run 失败
+        logger.warning("professional payload failed: %s", exc)
+        professional = None
+    if professional is not None:
+        snapshot["professional"] = professional
+        artifacts.logs.append(("info", "机构级数据域：资金面 / 同业 / 宏观已装配（12 章）"))
     return artifacts
 
 

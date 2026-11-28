@@ -10,9 +10,42 @@ import type { Block, GroundingQuality, SourceRef } from '@/lib/types';
 import { RichText } from './CitationChip';
 import { CalloutCard } from './blocks/CalloutBlock';
 import { ChartView } from './blocks/ChartBlock';
-import { BulletList, Comparables, QuoteCard, ScenarioTable, Timeline } from './blocks/MiscBlocks';
+import { BulletList, Comparables, QuoteCard, Timeline } from './blocks/MiscBlocks';
 import { MetricGrid } from './blocks/MetricsBlock';
+import { ScenarioTable } from './blocks/ScenarioTable';
 import { DataTable } from './blocks/TableBlock';
+
+/**
+ * ★机构级 §15.2 / §11.2：三个**重**块渲染器是独立 async chunk。
+ *
+ * 首屏预算只剩 0.6 KB（实测 249.4 / 250）。把矩阵、双轴权益图、结论卡静态 import
+ * 进来会让 `/[symbol]` 首屏直接超预算（实测 +4.2 KB，闸门红）。而它们只在特定块
+ * 出现时才有用，普通报告一个字节都不该为它们付出 —— 与 `BandChart` /
+ * `BlockFootnote` 同一条判据（`check-bundle.mjs` 的懒加载边界）。
+ *
+ * `ScenarioTable` 保持静态：它是 `scenario` 块的**既有**分派目标（旧实现本来就在
+ * 首屏里），换成懒加载会让老报告多一次"情景表加载中…"的闪烁，也破坏既有同步断言。
+ *
+ * 打印与导出不受影响：读者按下打印时页面早已水合完成，`next/dynamic` 的 chunk 已到位。
+ */
+const MatrixBlock = dynamic(() => import('./blocks/MatrixBlock').then((module) => module.MatrixBlock), {
+  ssr: false,
+  loading: () => <BlockLoading label="矩阵" />,
+});
+const EquityChart = dynamic(() => import('./blocks/EquityChart').then((module) => module.EquityChart), {
+  ssr: false,
+  loading: () => <BlockLoading label="资金曲线" />,
+});
+const ExecSummaryCard = dynamic(() => import('./ExecSummaryCard').then((module) => module.ExecSummaryCard), {
+  ssr: false,
+  loading: () => <BlockLoading label="结论摘要" />,
+});
+
+function BlockLoading({ label }: { label: string }) {
+  return (
+    <p className="px-2 py-4 text-center text-[11.5px] text-[var(--text-tertiary)]">{label}加载中…</p>
+  );
+}
 
 /**
  * ★v6 G1：块脚注是**可选层**，所以它单独一个 async chunk。
@@ -138,7 +171,13 @@ function BlockView({
     case 'table':
       return <DataTable block={block} quality={quality} blockId={blockId} sectionId={sectionOfBlockId(blockId)} />;
     case 'chart':
-      return <ChartView chart={block.chart} sectionId={sectionOfBlockId(blockId)} />;
+      // ★机构级 §15.2：`equity` 是双轴图（上权益/下回撤），不是 `ChartView` 能表达的形状，
+      // 所以它走自己的渲染器；其余 kind 一行不改。
+      return block.chart.kind === 'equity' ? (
+        <EquityChart chart={block.chart} labels={block.chart.xAxis.labels ?? []} />
+      ) : (
+        <ChartView chart={block.chart} sectionId={sectionOfBlockId(blockId)} />
+      );
     case 'quote':
       return <QuoteCard text={block.text} attribution={block.attribution} />;
     case 'timeline':
@@ -147,6 +186,12 @@ function BlockView({
       return <Comparables peers={block.peers} />;
     case 'scenario':
       return <ScenarioTable scenarios={block.scenarios} />;
+    case 'matrix':
+      // ★机构级：矩阵热力（纯 CSS Grid，窄栏转行式列表）。
+      return <MatrixBlock block={block} />;
+    case 'execSummary':
+      // ★机构级：首屏结论卡（评级 + 目标价 + 上行空间 + 置信度环 + 三理由三风险）。
+      return <ExecSummaryCard block={block} />;
     case 'divider':
       return <hr className="my-4 border-0 border-t border-[var(--border-subtle)]" />;
     default: {

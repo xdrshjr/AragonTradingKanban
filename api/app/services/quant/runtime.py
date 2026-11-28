@@ -21,6 +21,30 @@ logger = logging.getLogger("aragon.quant")
 VERSION = "quant/v1"
 BACKTEST_MIN_BARS = 450
 FAN_HISTORY = 60
+#: ★本轮（spec §18 R-2）：量化增值计算的硬预算。超预算按优先级裁剪，
+#: 保留 regime/scenarios（读者最需要），牺牲 sensitivity（最贵且是尽力块）。
+DEFAULT_PRO_BUDGET_SEC = 45.0
+PRO_HORIZONS = (5, 21, 63)
+
+#: 机构级键的**空形态**。键必须存在且值为 `None`/空容器：
+#: 章节据"键在但为 None"出 callout；键整条缺席会让 `quant_facts()` 的消费方
+#: 分不清"没算"与"算了但没数据"，两者在报告里必须说不同的话。
+_PRO_KEYS_EMPTY: dict[str, Any] = {
+    "regime": None,
+    "divergence": [],
+    "resonance": None,
+    "walkforward": None,
+    "sensitivity": None,
+    "benchmark": None,
+    "drawdown": None,
+    "scenarios": None,
+    "layered": None,
+    "riskmetrics": None,
+    "factors": None,
+    "liquidity": None,
+    "eventStudy": None,
+    "targetSensitivity": None,
+}
 
 
 def _load_technical() -> Callable[..., dict]:
@@ -66,6 +90,8 @@ def _short_pack(inputs: dict, news: Mapping | None, paths: int) -> dict:
         "assumptions": _forecast_assumptions(paths, None),
         "forecast": None, "ladder": None, "calibration": None,
         "fusion": None, "scenario": None, "ledger": None,
+        # ★本轮：机构级键全部显式缺位（不是缺席）——章节据此出 callout 而不是崩。
+        **_PRO_KEYS_EMPTY,
     }
     return {"version": VERSION, "status": "partial", "inputs": inputs, "facts": facts, "plot": {}}
 
@@ -79,6 +105,52 @@ def _fan_plot(dates: list[str], closes: list[float], fan: Mapping) -> dict:
 def _status(backtest: Mapping, news: Mapping | None) -> str:
     news_missing = news is not None and news.get("status") == "unavailable"
     return "partial" if backtest.get("status") != "ok" or news_missing else "ok"
+
+
+def _pro_budget() -> tuple[int, float]:
+    """从配置读敏感性网格上限与总预算；配置不可读时用模块默认（不抛）。"""
+    try:
+        from ...config import get_settings
+
+        settings = get_settings()
+        runs = int(getattr(settings, "report_pro_sensitivity_max_runs", 25))
+        budget = float(getattr(settings, "report_pro_backtest_budget_sec", DEFAULT_PRO_BUDGET_SEC))
+    except Exception:  # noqa: BLE001 - 配置读不到时用默认，绝不让量化失败
+        return 25, DEFAULT_PRO_BUDGET_SEC
+    return runs, budget
+
+
+def _equity_series(plot: Mapping) -> list[float] | None:
+    """从回测图里取等权组合（或第一条）净值曲线；没有就返回 `None`。"""
+    equity = plot.get("equity") if isinstance(plot, Mapping) else None
+    if not isinstance(equity, Mapping):
+        return None
+    for series in equity.get("series") or []:
+        data = (series or {}).get("data") if isinstance(series, Mapping) else None
+        values = [float(value) for value in (data or []) if isinstance(value, (int, float))]
+        if len(values) > 1:
+            return values
+    return None
+
+
+def _pro_facts_for(
+    bars: Sequence[BarRow], snapshot: Mapping, forecast: Mapping | None, plot: Mapping,
+) -> dict[str, Any]:
+    """14 个机构级键；异常一律收敛为全 `None`（`quant` 是增强而非必需）。"""
+    runs, budget = _pro_budget()
+    try:
+        from .pro_facts import build_pro_facts
+
+        return build_pro_facts(
+            bars=bars,
+            snapshot=snapshot,
+            forecast=forecast,
+            equity=_equity_series(plot),
+            max_sensitivity_runs=runs,
+            budget_sec=budget,
+        )
+    except Exception:  # noqa: BLE001 - 任何失败都退回「键在但为 None」
+        return dict(_PRO_KEYS_EMPTY)
 
 
 def build_quant_pack(*, instrument: Mapping, bars: Sequence[BarRow], snapshot: Mapping,
@@ -107,6 +179,10 @@ def build_quant_pack(*, instrument: Mapping, bars: Sequence[BarRow], snapshot: M
         "assumptions": {**(technical.get("assumptions") or {}), **_forecast_assumptions(paths, calibration)},
         "forecast": forecast, "ladder": predicted["ladder"], "calibration": calibration,
         "fusion": fusion, "scenario": scenario, "ledger": ledger,
+        # ★本轮：14 个机构级键。**必须在主路径产出**——它们只出现在 `_short_pack`
+        # 会让 12 章报告的每一个新块都长期读不到数据，而测试因为各自造 facts
+        # 而全绿（这正是本轮评审发现的 P0）。
+        **_pro_facts_for(bars, snapshot, forecast, technical.get("plot") or {}),
     }
     plot = {**(technical.get("plot") or {}), "fan": _fan_plot(dates, closes, predicted["fan"])}
     pack = {"version": VERSION, "status": _status(facts["backtest"] or {}, news),

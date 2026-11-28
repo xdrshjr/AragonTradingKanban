@@ -108,11 +108,22 @@ def request_factory(tmp_path: Path):
 
 
 def test_current_schema_budget() -> None:
-    """AC-70：`bytes=18412, depth=11, nodes=659, ok=True, headroom=1`。"""
+    """AC-70 / AC-PR-45 / AC-PR-47：`bytes=18162, depth=11, nodes=789, ok=True, headroom=1`。
+
+    ★本轮同步（spec §16.6）：`sections.maxItems 8→12`、`chart.kind += equity`、
+    两个新块型（`matrix` / `execSummary`）与 `$defs.matrixCell`。
+    **深度仍是 11**——这正是 §14.1.1 那条「新块字段必须扁平」的兑现证明。
+
+    体积反而比改动前（18412）略**小**：因为序列化改为 `indent=1`。
+    这不是风格偏好，而是硬约束——`sections` 上限 + 两个新块型在 `indent=2` 下
+    最少也要多花约 1.7 KB，而 `prompt.md + system.md + schema.json` 的最坏组合
+    预算只有 31744 B（见 `test_prompt_budget_depth.py`）。实测：`indent=2` 时
+    合计 36419 B 直接越过 32768 的硬上限，**每一次生成都会以 prompt_over_budget 失败**。
+    """
     budget = schema_budget.measure(REAL_SCHEMA, LIMITS)
-    assert budget.bytes == 18412
+    assert budget.bytes == 18162
     assert budget.depth == 11
-    assert budget.nodes == 659
+    assert budget.nodes == 789
     assert budget.ok is True
     assert budget.headroom == 1, "深度余量只有一层——这是本轮最该被看见的数字"
     assert budget.reason() is None

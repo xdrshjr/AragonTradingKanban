@@ -101,6 +101,27 @@ python -m app.cli clear-recovery <username>            # 吊销某账号的恢�
 - 研究流程：`news / technicals / outlook` 是**可选章节**（`contracts/workflow.json` 里 `optional: true`），既有自定义流程无需改动即可通过校验；流程未覆盖的章节按默认协议完成。
 - 配置项见仓库根 `README.md`；回测与预测的局限见其「回测与预测的局限」一节。
 
+### 机构级 12 章（`REPORT_DEPTH_LEVEL=2`）
+
+在八章之上再加四章：`macro / peers / flows / disclosure`，顺序为
+`thesis, macro, news, fundamentals, peers, technicals, valuation, flows, outlook, risks, catalysts, disclosure`。
+
+- **档位不是布尔**：`depth_level ∈ {0,1,2}`。`0` = 五章、`1` = 八章、`2` = 十二章。读取历史报告一律走
+  `report_evidence.common.effective_depth_level()`（无该键 ⇒ **1**，绝不用 2 兜底）。
+- **`sections` 上限三处同源**：`report_doc.schema.json::properties.sections.maxItems`、
+  `ReportDoc.sections.max_length`、`schemas/report.py::MAX_SECTIONS_V2` 必须都等于 12
+  （`tests/test_schema_budget.py` 钉死体积/深度/节点金标）。
+- **两个新块型**：`matrix`（二维矩阵，字段全部扁平）与 `execSummary`（首屏结论卡，三理由三风险）。
+  两者都在 `report_evidence/recognize.py::is_system_block` 里登记为**系统块**，
+  否则会被接地校验当模型内容替换或剪枝。
+- **四章新章的降级语义与深度三章相反**：`news/technicals/outlook` 缺了静默补空壳且不计 `missing`；
+  `macro/peers/flows/disclosure` 缺了**必须**计 `missing` 并出 callout（覆盖度不能撒谎）。
+- **新表只有一张**：`market_extra`（迁移 `0017_report_professional`，七种载荷 + TTL + 同日幂等）。
+  预测台账仍在 `reports.quality_json.quant.ledger`，**无 DDL 变更**。
+- **数据域闸门**：`REPORT_PRO_ENABLE_FLOWS/_PEERS/_MACRO`。实测拿不到的市场落 `0`，
+  该章输出可解释的 callout——绝不用合成/随机序列凑章数。
+- 配置项见仓库根 `README.md` 的「研究深度」表。
+
 ## 数据库迁移
 
 ```text

@@ -202,6 +202,88 @@ def render_series_table(chart: dict[str, Any]) -> str:
 
 # ── block renderers ───────────────────────────────────────────────────────
 
+#: `matrix.valueFormat` → 单元格格式化（与报告渲染器同一组语义，避免两处漂移）。
+MATRIX_FORMATTERS = {
+    "number": lambda value: _fmt_num(value, 2),
+    "percent": lambda value: f"{value * 100:.1f}%",
+    "sharpe": lambda value: _fmt_num(value, 2),
+    "price": lambda value: _fmt_num(value, 2),
+}
+EXEC_STANCE_TEXT = {"buy": "增持", "hold": "中性", "sell": "减持", "watch": "观望"}
+
+
+def _matrix_cell_text(cell: dict[str, Any], value_format: str) -> str:
+    formatter = MATRIX_FORMATTERS.get(value_format, MATRIX_FORMATTERS["number"])
+    value = cell.get("value")
+    label = str(cell.get("label") or "")
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return _esc(label) if label else "—"
+    return _esc(formatter(float(value)))
+
+
+def _render_matrix(block: dict[str, Any]) -> str:
+    """矩阵 → 真正的 `<table>`：**行列表头 + 数值全部落地**，A4 纵向可完整呈现。
+
+    不用背景色传达高低（打印后全灰），`highlight` 用描边，与前端 `MatrixBlock` 同一规则。
+    """
+    rows = [str(row) for row in block.get("rows") or []]
+    cols = [str(col) for col in block.get("cols") or []]
+    value_format = str(block.get("valueFormat") or "number")
+    cells = {
+        (str(cell.get("row")), str(cell.get("col"))): cell
+        for cell in block.get("cells") or []
+        if isinstance(cell, dict)
+    }
+    head = "".join(f'<th class="num">{_esc(col)}</th>' for col in cols)
+    body: list[str] = []
+    for row in rows:
+        line = [f"<th>{_esc(row)}</th>"]
+        for col in cols:
+            cell = cells.get((row, col))
+            text = _matrix_cell_text(cell, value_format) if cell else "—"
+            mark = ' class="num hl"' if cell is not None and cell.get("highlight") else ' class="num"'
+            line.append(f"<td{mark}>{text}</td>")
+        body.append("<tr>" + "".join(line) + "</tr>")
+    row_label = str(block.get("rowLabel") or "")
+    col_label = str(block.get("colLabel") or "")
+    caption = str(block.get("title") or "")
+    if row_label or col_label:
+        caption = f"{caption}（行：{row_label or '—'}；列：{col_label or '—'}）"
+    footnote = str(block.get("footnote") or "")
+    return (
+        f'<table class="data matrix"><caption>{_esc(caption)}</caption>'
+        f"<thead><tr><th></th>{head}</tr></thead>"
+        f"<tbody>{''.join(body)}</tbody></table>"
+        + (f'<p class="note">{_esc(footnote)}</p>' if footnote else "")
+    )
+
+
+def _render_exec_summary(block: dict[str, Any]) -> str:
+    """首屏结论卡导出版：评级 / 目标价 / 上行空间 / 置信度 + 三理由三风险两列。"""
+    rating = EXEC_STANCE_TEXT.get(str(block.get("rating")), str(block.get("rating") or "观望"))
+    target = block.get("targetPrice")
+    upside = block.get("upside")
+    confidence = block.get("confidence")
+    target_text = _fmt_num(target, 2) if isinstance(target, (int, float)) else "—"
+    upside_text = f"{float(upside) * 100:+.1f}%" if isinstance(upside, (int, float)) else "—"
+    confidence_text = f"{float(confidence) * 100:.0f}%" if isinstance(confidence, (int, float)) else "—"
+    reasons = "".join(f"<li>{_esc(text)}</li>" for text in block.get("reasons") or [])
+    risks = "".join(f"<li>{_esc(text)}</li>" for text in block.get("risks") or [])
+    return (
+        '<section class="exec-summary">'
+        f'<div class="exec-head"><span class="badge">{_esc(rating)}</span>'
+        f'<span class="target">目标价 {target_text}</span>'
+        f'<span class="upside">上行空间 {upside_text}</span>'
+        f'<span class="confidence">置信度 {confidence_text}</span></div>'
+        f'<p class="basis">{_esc(block.get("confidenceBasis"))}</p>'
+        '<div class="exec-cols">'
+        f"<div><h4>核心逻辑</h4><ol>{reasons}</ol></div>"
+        f"<div><h4>主要风险</h4><ol>{risks}</ol></div>"
+        "</div>"
+        f'<p class="note">截止 {_esc(block.get("asOf"))}｜深度档位 {_esc(block.get("depthLevel"))}</p>'
+        "</section>"
+    )
+
 
 def render_block(block: dict[str, Any], sources_by_id: dict[str, dict[str, Any]]) -> str:
     kind = block.get("type")
@@ -255,7 +337,10 @@ def render_block(block: dict[str, Any], sources_by_id: dict[str, dict[str, Any]]
         chart = block.get("chart") or {}
         if chart.get("kind") == "band":
             return render_band_svg(chart)
-        if chart.get("kind") in ("line", "bar", "area"):
+        # ★本轮：`equity` 走同一条折线渲染（两条序列：权益 + 回撤）。
+        # 之前它落到 `render_series_table`，导出的 HTML 里根本没有曲线——
+        # 而报告页面上有，这种"报告有、导出没有"的差异最难被发现。
+        if chart.get("kind") in ("line", "bar", "area", "equity"):
             return render_chart_svg(chart)
         return render_series_table(chart)
     if kind == "quote":
@@ -311,9 +396,14 @@ def render_block(block: dict[str, Any], sources_by_id: dict[str, dict[str, Any]]
             '<th class="num">目标价</th><th class="num">概率</th><th>核心假设</th></tr></thead>'
             f"<tbody>{''.join(rows)}</tbody></table>"
         )
+    if kind == "matrix":
+        return _render_matrix(block)
+    if kind == "execSummary":
+        return _render_exec_summary(block)
     if kind == "divider":
         return '<hr class="divider"/>'
-    return ""
+    # 未知块类型：宁可显式说"这里有一个导不出的块"，也不静默丢掉内容。
+    return f'<p class="note">（此块类型 {_esc(kind)} 暂不支持导出）</p>'
 
 
 # ── document renderers ────────────────────────────────────────────────────
@@ -598,6 +688,53 @@ def render_markdown(doc: dict[str, Any], *, title: str, generated_at: str) -> st
                     f"{scenario.get('assumptions', '')} |"
                 )
             return out + [""]
+        if kind == "matrix":
+            rows = [str(row) for row in block.get("rows") or []]
+            cols = [str(col) for col in block.get("cols") or []]
+            value_format = str(block.get("valueFormat") or "number")
+            cells = {
+                (str(cell.get("row")), str(cell.get("col"))): cell
+                for cell in block.get("cells") or []
+                if isinstance(cell, dict)
+            }
+            out = [
+                f"**{block.get('title', '')}**",
+                "",
+                "| | " + " | ".join(cols) + " |",
+                "| --- | " + " | ".join("---" for _ in cols) + " |",
+            ]
+            for row in rows:
+                line = [f"| {row} "]
+                for col in cols:
+                    cell = cells.get((row, col))
+                    text = _matrix_cell_text(cell, value_format) if cell else "—"
+                    line.append(f"| {text.replace('|', '/')} ")
+                out.append("".join(line) + "|")
+            footnote = str(block.get("footnote") or "")
+            if footnote:
+                out += ["", footnote]
+            return out + [""]
+        if kind == "execSummary":
+            rating = EXEC_STANCE_TEXT.get(str(block.get("rating")), str(block.get("rating") or "观望"))
+            target = block.get("targetPrice")
+            upside = block.get("upside")
+            confidence = block.get("confidence")
+            out = [
+                f"### 结论：{rating}",
+                "",
+                f"- 目标价：{_fmt_num(target, 2) if isinstance(target, (int, float)) else '—'}",
+                f"- 上行空间：{f'{float(upside) * 100:+.1f}%' if isinstance(upside, (int, float)) else '—'}",
+                f"- 置信度：{f'{float(confidence) * 100:.0f}%' if isinstance(confidence, (int, float)) else '—'}",
+                f"- 置信依据：{block.get('confidenceBasis', '')}",
+                "",
+                "**核心逻辑**",
+                "",
+            ]
+            out += [f"{index}. {text}" for index, text in enumerate(block.get("reasons") or [], 1)]
+            out += ["", "**主要风险**", ""]
+            out += [f"{index}. {text}" for index, text in enumerate(block.get("risks") or [], 1)]
+            out += ["", f"截止 {block.get('asOf', '')}｜深度档位 {block.get('depthLevel', '')}", ""]
+            return out
         if kind == "divider":
             return ["---", ""]
         return []

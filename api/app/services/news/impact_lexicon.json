@@ -1,0 +1,208 @@
+{
+  "version": 1,
+  "negators": ["下调", "不及预期", "低于", "亏损", "减持", "终止", "处罚", "召回"],
+  "channels": {
+    "revenue": "收入",
+    "cost": "成本",
+    "margin": "毛利率",
+    "multiple": "估值倍数",
+    "risk_premium": "风险溢价",
+    "liquidity": "流动性"
+  },
+  "events": {
+    "guidance": {
+      "paths": [
+        {
+          "channel": "revenue",
+          "direction": 1,
+          "strength": 2,
+          "horizon_days": 60,
+          "templates": {
+            "filing": "业绩预告直接指向营收口径（强度 2，约一个季度）；最近一期营收 {financials[0].revenue}。",
+            "headline": "业绩预告方向对收入通道构成强度 2 的正向提示；最近一期营收 {financials[0].revenue} 为基数。"
+          }
+        },
+        {
+          "channel": "margin",
+          "direction": 1,
+          "strength": 3,
+          "horizon_days": 60,
+          "templates": {
+            "filing": "业绩预告是毛利率的直接前瞻（强度 3，约一个季度）；最近一期毛利率 {financials[0].grossMargin}。",
+            "headline": "盈利预告先作用于毛利率通道（强度 3）；最近一期毛利率 {financials[0].grossMargin} 为基准。"
+          }
+        }
+      ]
+    },
+    "earnings": {
+      "paths": [
+        {
+          "channel": "margin",
+          "direction": 1,
+          "strength": 3,
+          "horizon_days": 20,
+          "templates": {
+            "filing": "定期报告披露：毛利率 {financials[0].grossMargin}、净利率 {financials[0].netMargin}，是毛利通道的直接输入（强度 3，约一个月）。",
+            "headline": "定期报告落地，毛利通道强度 3；最新披露毛利率 {financials[0].grossMargin}。"
+          }
+        }
+      ]
+    },
+    "regulatory": {
+      "paths": [
+        {
+          "channel": "risk_premium",
+          "direction": 1,
+          "strength": 3,
+          "horizon_days": 20,
+          "templates": {
+            "filing": "监管披露提升风险溢价（强度 3，约一个月）；现价 {quote.last} 为定价基准。",
+            "headline": "监管事项推高风险溢价（强度 3）；当前价 {quote.last}。"
+          }
+        }
+      ]
+    },
+    "mna": {
+      "paths": [
+        {
+          "channel": "multiple",
+          "direction": 1,
+          "strength": 2,
+          "horizon_days": 60,
+          "templates": {
+            "filing": "并购重组改变估值口径（强度 2，约一个季度）；估值代理 {valuation.peTtm} 为基准。",
+            "headline": "并购重组作用于估值倍数（强度 2）；估值代理 {valuation.peTtm}。"
+          }
+        }
+      ]
+    },
+    "litigation": {
+      "paths": [
+        {
+          "channel": "risk_premium",
+          "direction": 1,
+          "strength": 2,
+          "horizon_days": 20,
+          "templates": {
+            "filing": "诉讼仲裁提升风险溢价（强度 2，约一个月）；现价 {quote.last} 为观测基准。",
+            "headline": "诉讼仲裁推高风险溢价（强度 2）；当前价 {quote.last}。"
+          }
+        }
+      ]
+    },
+    "holdings": {
+      "paths": [
+        {
+          "channel": "liquidity",
+          "direction": 1,
+          "strength": 2,
+          "horizon_days": 5,
+          "templates": {
+            "filing": "股东增减持直接影响流动性（强度 2，五个交易日内）；最近成交量 {quote.volume} 为基准。",
+            "headline": "增减持作用于流动性通道（强度 2，五个交易日内）；成交量 {quote.volume} 为基准。"
+          }
+        }
+      ]
+    },
+    "contract": {
+      "paths": [
+        {
+          "channel": "revenue",
+          "direction": 1,
+          "strength": 3,
+          "horizon_days": 60,
+          "templates": {
+            "filing": "订单合同是营收的前瞻（强度 3，约一个季度）；最近一期营收 {financials[0].revenue} 为基数。",
+            "headline": "订单合同指向营收（强度 3）；最近一期营收 {financials[0].revenue}。"
+          }
+        }
+      ]
+    },
+    "dividend": {
+      "paths": [
+        {
+          "channel": "multiple",
+          "direction": 1,
+          "strength": 1,
+          "horizon_days": 20,
+          "templates": {
+            "filing": "分红派息轻微抬升估值倍数（强度 1，约一个月）；现价 {quote.last} 为基准。",
+            "headline": "分红动作对估值倍数影响轻微（强度 1）；当前价 {quote.last}。"
+          }
+        }
+      ]
+    },
+    "product": {
+      "paths": [
+        {
+          "channel": "revenue",
+          "direction": 1,
+          "strength": 2,
+          "horizon_days": 60,
+          "templates": {
+            "filing": "产品技术进展按营收通道计入（强度 2，约一个季度）；最近一期营收 {financials[0].revenue} 为基数。",
+            "headline": "产品进展作用于营收（强度 2）；最近一期营收 {financials[0].revenue}。"
+          }
+        },
+        {
+          "channel": "cost",
+          "direction": -1,
+          "strength": 1,
+          "horizon_days": 60,
+          "templates": {
+            "filing": "新产品与新工艺可能摊薄单位成本（成本通道方向为负，强度 1）；净利率 {financials[0].netMargin} 为观测点。",
+            "headline": "产品进展对成本通道方向为负（强度 1）；净利率 {financials[0].netMargin} 为观测点。"
+          }
+        }
+      ]
+    },
+    "mgmt": {
+      "paths": [
+        {
+          "channel": "risk_premium",
+          "direction": 1,
+          "strength": 2,
+          "horizon_days": 20,
+          "templates": {
+            "filing": "高管变动改变治理判断，风险溢价通道方向为正（强度 2，约一个月）；现价 {quote.last} 为基准。",
+            "headline": "高管变动推高风险溢价（强度 2）；当前价 {quote.last}。"
+          }
+        }
+      ]
+    },
+    "rating": {
+      "paths": [
+        {
+          "channel": "multiple",
+          "direction": 1,
+          "strength": 2,
+          "horizon_days": 20,
+          "templates": {
+            "filing": "机构评级作用于估值倍数（强度 2，约一个月）；估值代理 {valuation.peTtm} 为基准。",
+            "headline": "评级调整影响估值倍数（强度 2）；估值代理 {valuation.peTtm}。"
+          }
+        }
+      ]
+    },
+    "macro": {
+      "paths": [
+        {
+          "channel": "risk_premium",
+          "direction": 1,
+          "strength": 1,
+          "horizon_days": 60,
+          "templates": {
+            "filing": "行业宏观事件通过风险溢价传导（强度 1，约一个季度）；近一年收益 {performance.ret1y} 为基准。",
+            "headline": "宏观事件作用于风险溢价（强度 1）；近一年收益 {performance.ret1y}。"
+          }
+        }
+      ]
+    },
+    "other": {
+      "paths": []
+    },
+    "research": {
+      "paths": []
+    }
+  }
+}

@@ -7,13 +7,19 @@ from datetime import UTC, datetime
 from typing import Any
 
 from ..market_data.base import NewsRow, _session_date
-from . import aggregate, classify, dedupe, sanitize
+from . import aggregate, classify, dedupe, grading, impact, sanitize
 from .models import VERSION, NewsItem, NewsPack
 from .render_md import render_news_md
 
 AUDIT_MAX_BYTES = 24 * 1024
 _KINDS = ("news", "announcement", "research")
 _UTC_OFFSET_HOURS = {"CN": 8, "HK": 8, "US": 0}
+
+#: AC-PR-6 的启动期断言。放在 `pack` 的**导入期**而不是 `main.py`：`main` 不在本切片的
+#: 文件范围内，而任何一次资讯组装都必然先导入本模块（`services.news` 的公开入口就是
+#: `assemble_pack`），所以它照样在进程启动时执行。断言失败即导入失败——这是有意的：
+#: 词典漏一个事件键，影响路径表会静默只剩几行，而这比启动失败更难被发现（PR-P0-5）。
+impact.assert_lexicon_covers_classifier()
 
 
 def iso_utc(moment: datetime) -> str:
@@ -107,6 +113,18 @@ def _audit(snapshot: dict[str, Any], items: list[NewsItem], as_of: datetime, mar
     return audit
 
 
+def _grade_items(items: list[NewsItem], provider: str) -> None:
+    """就地给每条资讯赋来源等级（`grade` 是派生字段，见 `models.NewsItem`）。
+
+    **必须在 `select_top` / `build_stats` 之前调用**：`aggregate.importance` 按等级计权，
+    等级晚一步赋值，排序与统计就会用默认的 `B` 算完再改，结果与实际等级不符。
+    """
+    for item in items:
+        item.grade = grading.grade_source_for_item(
+            item.kind, provider=provider, url=item.url, publisher=item.publisher,
+        )
+
+
 def assemble_pack(
     rows: list[NewsRow], *, source: str, market: str, as_of: datetime, window_days: int, keep: int,
 ) -> NewsPack:
@@ -121,6 +139,7 @@ def assemble_pack(
     for item in items:
         item.event = classify.classify_event(item.title, item.summary, item.kind)
         item.sentiment = classify.score_sentiment(item.title, item.summary)
+    _grade_items(items, source)
     seen = any(row.kind == "announcement" for row in rows)
     stats = aggregate.build_stats(items, as_of_ts, counts=counts, announcements_seen=seen)
     top = aggregate.select_top(items, as_of_ts, max(1, min(keep, 10)))
@@ -132,7 +151,14 @@ def assemble_pack(
         "events": aggregate.event_distribution(items),
         "items": [_snapshot_item(item, rank, market) for rank, item in enumerate(top)],
         "plot": {"daily": aggregate.daily_series(items, as_of, window_days, shift)},
+        # 来源分级与影响路径都只统计**进入表里的**条目（`top`），否则「表里 6 行、
+        # 质量分按 14 条算」会让读者对不上账。键永远在，无条目时给空结构。
+        "grading": grading.quality_summary([item.grade for item in top]),
+        "impact": impact.empty_impact(),
     }
+    # `impact` 的 rationale 要从**完整快照**里取数，而快照在这里才成型：
+    # 上面先占位、下面回填，避免为了几个占位符把 snapshot 的构造顺序搅乱。
+    snapshot["impact"] = impact.build_impact(top, snapshot)
     return NewsPack(
         snapshot=snapshot, audit=_audit(snapshot, items, as_of, market), markdown=render_news_md(snapshot),
     )

@@ -746,4 +746,43 @@ button {
   body:has(.report-panel) [role='dialog'],
   body:has(.report-panel) [data-sonner-toaster] { display: none !important; }
   .report-panel [data-testid='trust-badge'] { color: #222; border: 0; }
+
+  /* ★机构级 §15.3 / §16.4：矩阵与权益曲线必须能在 A4 纵向完整呈现。
+     @page 已设 18mm 16mm 边距，内容宽度约 178mm。三条规则各治一个真实故障：
+
+     1. **矩阵不横向溢出**：屏幕上靠 `overflow` 兜底，纸面上溢出 = 直接裁切丢列。
+        所以打印时把网格宽度收进 100%，并把单元格字号压到 8.5pt。
+     2. **sticky 表头在纸上没有意义**（第一页之后没有"滚动"），反而会因为
+        `position: sticky` 在分页处重复绘制。打印时统一改回 `static`。
+     3. **权益曲线不跨页断开**：`break-inside: avoid` 保证图与回撤轴在同一页，
+        否则读者会看到"只有权益曲线、回撤轴跑到下一页"。 */
+  [data-testid='matrix-block'],
+  [data-testid='equity-chart'],
+  [data-testid='exec-summary-card'] {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+  [data-testid='matrix-block'] > div {
+    overflow: visible !important;
+    padding: 0 !important;
+  }
+  [data-testid='matrix-block'] [role='columnheader'],
+  [data-testid='matrix-block'] [role='rowheader'] {
+    position: static !important;
+    font-size: 8pt !important;
+  }
+  [data-testid='matrix-block'] [role='cell'] {
+    font-size: 8.5pt !important;
+    padding: 2pt 3pt !important;
+  }
+  /* 打印时 highlight 的描边要更实（细线在某些打印机上会糊成一片）。 */
+  [data-testid='matrix-block'] [data-highlight='true'] {
+    outline: 1.2pt solid #111 !important;
+    outline-offset: -2px;
+  }
+  [data-testid='equity-chart'] svg {
+    max-height: 88mm;
+    width: 100%;
+    height: auto;
+  }
 }

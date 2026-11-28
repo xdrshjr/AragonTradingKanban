@@ -53,12 +53,30 @@ const steps = [
   // 面目永久存在。
   { label: 'web · build', cmd: npm, args: ['run', 'build'], cwd: webDir },
   { label: 'web · bundle', cmd: npm, args: ['run', 'bundle'], cwd: webDir },
+  // 尺寸门禁（AC-A36 / C-3）：`CLAUDE.md` §二 的单文件 800 行、单函数 50 行此前只有
+  // 人工自查（`ruff` 只覆盖复杂度与行宽），于是那条验收标准没有执行体。
+  // 基线内的历史债不阻塞（它会永远红），基线外的新增即红。
+  //
+  // `shell: false` 是必须的：`process.execPath` 在 Windows 上是 `D:\Program Files\nodejs\node.exe`，
+  // 走 `cmd.exe /c` 会被空格拆成 `D:\Program`，门禁直接 command-not-found（假红）。
+  // `shell: true` 存在的理由只是启动 `npm.cmd` 这类 shim，直接调 node 不需要。
+  {
+    label: 'repo · code-budget',
+    cmd: process.execPath,
+    args: ['scripts/check-code-budget.mjs'],
+    cwd: ROOT,
+    shell: false,
+  },
 ];
 
 let failed = 0;
 for (const step of steps) {
   process.stdout.write(`\n\u001b[36m▸ ${step.label}\u001b[0m\n`);
-  const r = spawnSync(step.cmd, step.args, spawnOptions({ cwd: step.cwd, stdio: 'inherit' }));
+  const r = spawnSync(
+    step.cmd,
+    step.args,
+    spawnOptions({ cwd: step.cwd, stdio: 'inherit', shell: step.shell ?? isWin }),
+  );
   if ((r.status ?? 1) !== 0) {
     // 每一步都是门禁。「ruff 没装就跳过」这条旁路是历史遗留，而它正是 §7.3 点名的
     // 那种假绿（"lint 红也只是跳过"）——ruff 已经在 CI 里，旁路已删。

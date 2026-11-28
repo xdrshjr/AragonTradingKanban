@@ -144,6 +144,10 @@ def test_quality_payload_shape(sample_report: dict, snapshot_payload: dict) -> N
     # 理由：形状本身变了（只加字段，v2 的五个键一个不少），审核记录见 spec.md
     # 「实施过程发现的方案缺陷」。`engine` 不在这里出现，因为它由调用方注入——
     # 没有指纹时该键必须缺席，而不是伪造一份（O-13）。
+    #
+    # ★本轮（spec §16.6 / PR-P0-2）：再扩一个键 `depthLevel`。它的取值来自
+    # `snapshot_depth_level()`，是**派生**值：这份快照没有量化包 ⇒ 0（五章模式）。
+    # `professionalCoverage` 只在机构级装配真正跑过时才出现，所以这里断言它缺席。
     assert set(quality) == {
         "groundedRatio",
         "missingSections",
@@ -151,7 +155,10 @@ def test_quality_payload_shape(sample_report: dict, snapshot_payload: dict) -> N
         "ungroundedCount",
         "source",
         "grounding",
+        "depthLevel",
     }
+    assert quality["depthLevel"] == 0, "无量化包的快照必须是五章模式（level 0）"
+    assert "professionalCoverage" not in quality
     assert 0.0 <= quality["groundedRatio"] <= 1.0
     assert quality["ungroundedCount"] == outcome.ungrounded_places
     assert quality["source"] == "aragon"

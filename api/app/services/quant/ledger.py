@@ -15,15 +15,41 @@ MIN_SUMMARY_ROWS = 4
 QUANTILE_KEYS = ("p5", "p25", "p50", "p75", "p95")
 HORIZON_LABELS = {5: "1周", 21: "1月", 63: "3月", 126: "6月"}
 BUCKETS = ("<P5", "P5-P25", "P25-P75", "P75-P95", ">P95")
+#: 三情景台账的合法键（spec §13.3）；单值预测没有情景归属，落 None。
+SCENARIO_KEYS = ("bear", "base", "bull")
 
 
-def freeze_rows(s0: float, last_date: str, horizons: Sequence[Mapping]) -> list[dict]:
-    """本版冻结的承诺：每个期限一行。"""
-    return [
-        {"originDate": last_date, "originPrice": round(s0, 2), "h": row["h"],
-         "q": {key: row[key] for key in QUANTILE_KEYS}}
-        for row in horizons
-    ]
+def _scenario_key(*sources: Any) -> str | None:
+    """从若干候选里挑出第一个合法的情景键；非法 / 缺失一律 None（读取侧不需要 try）。"""
+    for source in sources:
+        value = source.get("scenarioKey") if isinstance(source, Mapping) else None
+        if value in SCENARIO_KEYS:
+            return str(value)
+    return None
+
+
+def freeze_rows(s0: float, last_date: str, horizons: Sequence[Mapping],
+                scenario_key: str | None = None) -> list[dict]:
+    """本版冻结的承诺：每个期限一行。
+
+    单值预测的行**逐字节沿用本轮扩展前的形状**（`originDate / originPrice / h / q`），
+    这与 spec §13.3 的"老行没有这个键，读取侧一律 `row.get()`"一致，也让
+    `tests/test_ledger.py` 的精确断言继续成立。
+
+    带情景信息时（`scenarioKey` 出现在期限行或参数里）才追加两个键：
+    `horizonDays` 让"按情景 × 期限"的命中率可统计，`scenarioKey` 标出所属情景
+    （bear / base / bull）；非法或缺失的情景键落 None。
+    """
+    rows = []
+    for row in horizons:
+        frozen = {"originDate": last_date, "originPrice": round(s0, 2), "h": row["h"],
+                  "q": {key: row[key] for key in QUANTILE_KEYS}}
+        scenario = _scenario_key(row, {"scenarioKey": scenario_key})
+        if scenario is not None:
+            frozen["horizonDays"] = row["h"]
+            frozen["scenarioKey"] = scenario
+        rows.append(frozen)
+    return rows
 
 
 def bucket_of(actual: float, q: Mapping[str, float]) -> str:
@@ -57,6 +83,7 @@ def _review_row(version: Any, row: Mapping, dates: list[str], closes: list[float
     actual, q = closes[due], row["q"]
     return {
         "version": version, "originDate": row["originDate"], "h": row["h"],
+        "horizonDays": row["h"], "scenarioKey": _scenario_key(row),
         "label": HORIZON_LABELS.get(row["h"], f"{row['h']}日"),
         "p5": round(q["p5"], 2), "p50": round(q["p50"], 2), "p95": round(q["p95"], 2),
         "actual": round(actual, 2), "bucket": bucket_of(actual, q),
@@ -67,13 +94,18 @@ def _review_row(version: Any, row: Mapping, dates: list[str], closes: list[float
 
 def review_prior(prior_ledgers: Sequence[Mapping] | None, dates: list[str],
                  closes: list[float]) -> list[dict]:
-    """对账：`originDate + h` 个交易日后的实际收盘；未到期 / 起点不在序列里的行跳过。"""
+    """对账：`originDate + h` 个交易日后的实际收盘；未到期 / 起点不在序列里的行跳过。
+
+    去重键是 `(起点日, 期限, 情景键)`：同一期限在三个情景下各有一行时三条都保留，
+    而单值台账（`scenarioKey` 为 None）的行为与本轮扩展前完全相同。
+    """
     reviewed: list[dict] = []
-    seen: set[tuple[str, int]] = set()
+    seen: set[tuple[str, int, str | None]] = set()
     for ledger in prior_ledgers or []:
         rows = ledger.get("rows") if isinstance(ledger, Mapping) else None
         for row in rows if isinstance(rows, list) else []:
-            key = (row.get("originDate"), row.get("h")) if isinstance(row, Mapping) else None
+            key = ((row.get("originDate"), row.get("h"), row.get("scenarioKey"))
+                   if isinstance(row, Mapping) else None)
             if key is None or key in seen or not _valid_row(row):
                 continue
             item = _review_row(ledger.get("version"), row, dates, closes)
@@ -92,9 +124,36 @@ def summarize(review: Sequence[Mapping]) -> dict | None:
             "hit90": sum(1 for r in review if r["hit90"])}
 
 
+def scenario_hit_rates(review: Sequence[Mapping]) -> list[dict]:
+    """按「情景 × 期限」统计命中率（spec §7.4 / AC-PR-28）。
+
+    只统计带 `scenarioKey` 的行；样本数为 0 的分组不出现（不写空的百分比），
+    命中定义与 `summarize` 一致：`hit50` = 实际价落在 P25–P75 内。
+    `available` 在 n < `MIN_SUMMARY_ROWS` 时为 False——两三个样本算出来的胜率不是胜率。
+    """
+    groups: dict[tuple[str, int], list[Mapping]] = {}
+    for row in review:
+        if row.get("scenarioKey"):
+            groups.setdefault((row["scenarioKey"], row["h"]), []).append(row)
+    out = []
+    for (scenario_key, horizon), rows in sorted(groups.items()):
+        out.append({
+            "scenarioKey": scenario_key, "horizonDays": horizon, "n": len(rows),
+            "available": len(rows) >= MIN_SUMMARY_ROWS,
+            "hit50": sum(1 for r in rows if r["hit50"]),
+            "hit90": sum(1 for r in rows if r["hit90"]),
+        })
+    return out
+
+
 def build_ledger(forecast: Mapping, last_date: str, prior_ledgers: Sequence[Mapping] | None,
                  dates: list[str], closes: list[float]) -> dict:
-    """`forecast` 是 `facts.forecast`（取 s0 与四个期限的分位）。"""
+    """`forecast` 是 `facts.forecast`（取 s0 与四个期限的分位）。
+
+    若 `forecast` 带了 `scenarioKey`（三情景分期限预测），该键会写进本版每一行，
+    于是"三情景各自的历史命中率"可由 `scenario_hit_rates` 统计；单值预测下它保持 None。
+    """
     review = review_prior(prior_ledgers, dates, closes)
-    return {"rows": freeze_rows(forecast["s0"], last_date, forecast["horizons"]),
-            "review": review, "summary": summarize(review)}
+    rows = freeze_rows(forecast["s0"], last_date, forecast["horizons"],
+                       forecast.get("scenarioKey"))
+    return {"rows": rows, "review": review, "summary": summarize(review)}

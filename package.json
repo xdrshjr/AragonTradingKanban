@@ -14,6 +14,7 @@
     "test": "npm run test:api && npm run test:web",
     "test:api": "node scripts/pytest.mjs",
     "test:web": "npm --prefix web run test",
+    "check:budget": "node scripts/check-code-budget.mjs",
     "ci": "node scripts/ci.mjs"
   },
   "devDependencies": {

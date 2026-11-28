@@ -435,11 +435,22 @@ def test_valuation_scenario_is_kept_with_an_info_repair() -> None:
 
 
 def test_metrics_labels_come_from_the_contract() -> None:
+    """只校验**本份文档里真实存在的章节**：level 2 的四章新章不在这份八章文档里。
+
+    这条用例守的是「指标卡文案只有一个来源（契约）」，不是「契约只许有 3 章」——
+    后者由 `test_contract_file_has_the_agreed_shape` 按 §12.1 的 7 章表守。
+    """
     doc = _validate().doc
+    present = {s["id"] for s in doc["sections"] if isinstance(s, dict)}
+    checked = 0
     for section_id, labels in contract()["metricsLabels"].items():
+        if section_id not in present:
+            continue
         metrics = _section(doc, section_id)["blocks"][0]
         assert [m["label"] for m in metrics["items"]] == labels
         assert all(len(m["value"]) <= 32 for m in metrics["items"])
+        checked += 1
+    assert checked == 3, "既有三章（news/technicals/outlook）必须都有指标卡"
 
 
 def test_strip_system_blocks_leaves_only_model_prose() -> None:

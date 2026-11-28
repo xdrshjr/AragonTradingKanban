@@ -34,8 +34,21 @@ def test_pack_has_the_contracted_shape(stubbed):
     pack = _pack()
     assert pack["version"] == VERSION == "quant/v1" and pack["status"] == "ok"
     assert pack["inputs"]["bars"] == 742 and pack["inputs"]["adjust"] == "qfq"
-    assert list(pack["facts"]) == ["tech", "levels", "signals", "backtest", "assumptions", "forecast",
-                                   "ladder", "calibration", "fusion", "scenario", "ledger"]
+    # Q1(5) + Q2(6) 的既有 11 键必须逐位保留，★本轮 14 个机构级键追加在后。
+    # 键序即 `build_quant_pack` 的构造序：先既有、后 `**_pro_facts_for(...)`。
+    assert list(pack["facts"]) == [
+        "tech", "levels", "signals", "backtest", "assumptions", "forecast",
+        "ladder", "calibration", "fusion", "scenario", "ledger",
+        "regime", "divergence", "resonance", "riskmetrics", "factors",
+        "liquidity", "drawdown", "benchmark", "scenarios", "layered",
+        "eventStudy", "targetSensitivity", "sensitivity", "walkforward",
+    ]
+    # 机构级键必须**在**（不是缺席）：缺席会让消费方分不清"没算"与"算了但没数据"。
+    for key in ("regime", "divergence", "resonance", "walkforward", "sensitivity",
+                "benchmark", "drawdown", "scenarios", "layered", "riskmetrics",
+                "factors", "liquidity", "eventStudy", "targetSensitivity"):
+        assert key in pack["facts"], key
+    assert pack["facts"]["regime"]["regime"] and pack["facts"]["liquidity"]["available"] is not None
     assert sorted(pack["plot"]) == ["drawdown", "equity", "fan"]
     assumptions = pack["facts"]["assumptions"]
     assert assumptions["commissionBp"] == 3 and assumptions["paths"] == 1000  # Q1 的键保留，Q2 只加不删

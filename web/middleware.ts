@@ -33,7 +33,7 @@ import {
 const SESSION_COOKIE_NAME = 'aragon_sid';
 const VIEWER_HEADER = 'X-Aragon-Viewer';
 
-const PROTECTED_PREFIXES = ['/admin', '/account'];
+const PROTECTED_PREFIXES = ['/admin', '/account', '/arena'];
 
 function isProtected(pathname: string): boolean {
   return PROTECTED_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));

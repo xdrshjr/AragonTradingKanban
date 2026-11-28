@@ -11,7 +11,10 @@ export type Stance = 'buy' | 'hold' | 'sell' | 'watch';
 export type Severity = 'low' | 'medium' | 'high';
 export type Tone = 'info' | 'warn' | 'insight';
 export type MetricTone = 'pos' | 'neg' | 'neutral';
-export type ChartKind = 'line' | 'bar' | 'area' | 'scatter' | 'waterfall' | 'band';
+/** ★机构级 §15.2：`equity` 是"上轴权益 + 下轴回撤"的双轴图，见 `blocks/EquityChart`。 */
+export type ChartKind = 'line' | 'bar' | 'area' | 'scatter' | 'waterfall' | 'band' | 'equity';
+/** ★机构级 §15.2：`chart.variant` 只描述"这张图想表达什么"，不改变渲染技术。 */
+export type ChartVariant = 'forecast' | 'scenario' | 'drawdown';
 export type ReportStatus = 'ready' | 'degraded' | 'provisional' | 'superseded';
 export type RunStatus =
   | 'queued'
@@ -236,6 +239,8 @@ export interface ChartPayload {
   series: ChartSeries[];
   unit?: string | null;
   note?: string | null;
+  /** ★机构级 §15.2：`null` 与缺省同义（schema 的 enum 里显式含 `null`）。 */
+  variant?: ChartVariant | null;
 }
 
 export interface TimelineEvent {
@@ -327,6 +332,65 @@ export interface DividerBlock {
   type: 'divider';
 }
 
+/* ── ★机构级（spec §14.1 / §15.2）：两个新块型 ────────────────────────────── */
+
+/** `matrix` 的数值语义，决定格式化的唯一依据（与后端 `MATRIX_FORMATTERS` 同组）。 */
+export type MatrixValueFormat = 'number' | 'percent' | 'sharpe' | 'price';
+
+/** 配色序列：`diverging` 以 0 为中点的双极色阶，`sequential` 单调递增。 */
+export type MatrixColorScale = 'diverging' | 'sequential';
+
+/** 一个矩阵单元格。`row` / `col` 必须能在同块的 `rows` / `cols` 里找到。 */
+export interface MatrixCell {
+  row: string;
+  col: string;
+  /** `null` = 无数据（缺口），**不是 0**。 */
+  value?: number | null;
+  /** 有值时的替代文本（例如「样本不足」）；无值时它就是唯一内容。 */
+  label?: string;
+  /** 当前假设所在格。前端用**描边**表达，不用背景色（打印与高对比模式下才看得见）。 */
+  highlight?: boolean;
+}
+
+/**
+ * 矩阵热力块（镜像 `api/app/schemas/report.py::MatrixBlock`）。
+ *
+ * 字段全部扁平：`valueFormat` / `colorScale` 是块级键，不是 `cells` 里的。
+ */
+export interface MatrixBlock {
+  type: 'matrix';
+  title: string;
+  rowLabel?: string | null;
+  colLabel?: string | null;
+  rows: string[];
+  cols: string[];
+  cells: MatrixCell[];
+  valueFormat?: MatrixValueFormat | null;
+  colorScale?: MatrixColorScale | null;
+  footnote?: string | null;
+}
+
+/**
+ * 首屏结论块（镜像 `api/app/schemas/report.py::ExecSummaryBlock`）。
+ *
+ * `reasons` / `risks` **各恰好 3 条**由后端构造器保证（`common.exec_summary`），
+ * 前端不做二次校验——少一条就少显示一条，而不是补一句"数据缺失"。
+ */
+export interface ExecSummaryBlock {
+  type: 'execSummary';
+  rating: string;
+  targetPrice?: number | null;
+  horizonDays: number;
+  upside?: number | null;
+  /** 0..1；界面按 低/中/高 三档呈现，见 `ConfidenceMeter`。 */
+  confidence: number;
+  confidenceBasis: string;
+  reasons: string[];
+  risks: string[];
+  asOf: string;
+  depthLevel: 0 | 1 | 2;
+}
+
 export type Block =
   | ParagraphBlock
   | HeadingBlock
@@ -339,7 +403,9 @@ export type Block =
   | TimelineBlock
   | ComparablesBlock
   | ScenarioBlock
-  | DividerBlock;
+  | DividerBlock
+  | MatrixBlock
+  | ExecSummaryBlock;
 
 export type BlockType = Block['type'];
 
@@ -356,6 +422,8 @@ export const BLOCK_TYPES: readonly BlockType[] = [
   'comparables',
   'scenario',
   'divider',
+  'matrix',
+  'execSummary',
 ] as const;
 
 export interface Section {
@@ -425,6 +493,29 @@ export interface ReportQuality {
    * 读法写死为 `(q.quant ?? null)`；镜像 `schemas/report.py::QuantQuality`。
    */
   quant?: ReportQualityQuant | null;
+  /**
+   * ★机构级（§13.2 / PR-P0-2）：0/1/2。**缺省 `null` 表示历史报告**，读取侧按 1 处理
+   * （`effective_depth_level()`）。绝不给它默认 2 —— 那会让历史报告被当作 level 2 校验。
+   */
+  depthLevel?: number | null;
+  /** ★机构级（§13.2 / AC-PR-41）：12 章覆盖度记分板。`null` = 本轮未启用（level 0/1）。 */
+  professionalCoverage?: ProfessionalCoverage | null;
+}
+
+/**
+ * 12 章覆盖度记分板（镜像 `api/app/schemas/report.py::ProfessionalCoverage`）。
+ *
+ * `score` 的定义只有一个：`blocksPresent / blocksExpected`。`missing` 与页面上实际
+ * 降级的章**必须一致**——覆盖度不能撒谎（§17.3 第 7 条）。
+ */
+export interface ProfessionalCoverage {
+  sectionsExpected: number;
+  sectionsPresent: number;
+  /** 缺内容的章 id 列表（`SectionStatusDots` 的灰点直接来自它）。 */
+  missing: string[];
+  blocksExpected: number;
+  blocksPresent: number;
+  score: number;
 }
 
 export type QuantStatus = 'ok' | 'partial' | 'unavailable';
@@ -1933,4 +2024,464 @@ export interface AdminBillingSettingsPatch {
   zpayGateway?: string;
   zpayPid?: string;
   zpayKey?: string;
+}
+
+/* ── Agent 竞技台（镜像 api/app/schemas/arena.py，agent-arena spec §5，INV-3）───── */
+
+/** 赛季状态（与 `models.arena.SEASON_STATUSES` 同值域）。 */
+export type ArenaSeasonStatus = 'scheduled' | 'running' | 'paused' | 'settled' | 'archived';
+
+/** 解说种类（与 `models.arena.COMMENTARY_KINDS` 同值域）。 */
+export type ArenaCommentaryKind =
+  | 'season_open'
+  | 'market_closed'
+  | 'trade'
+  | 'risk'
+  | 'leaderboard'
+  | 'rank_change'
+  | 'season_settle'
+  | 'engine_stalled'
+  | 'stale_freeze'
+  | 'order_expired';
+
+export interface ArenaSeasonSummary {
+  id: string;
+  slug: string;
+  name: string;
+  status: ArenaSeasonStatus;
+  timeframe: string;
+  startsAt: number;
+  endsAt: number;
+  nextBarTs: number | null;
+  initialCapital: number;
+  baseCurrency: string;
+  benchmarkKind: string;
+  benchmarkSymbol: string | null;
+  agentsCount: number;
+  symbolsCount: number;
+  commentarySeq: number;
+  progress: number;
+  isCurrent: boolean;
+}
+
+export interface ArenaSymbol {
+  symbol: string;
+  name: string | null;
+  market: string;
+  enabled: boolean;
+}
+
+export interface ArenaSeasonDetail extends ArenaSeasonSummary {
+  feeProfile: Record<string, number | string>;
+  scoring: Record<string, number>;
+  universe: ArenaSymbol[];
+  dataNote: string;
+}
+
+export interface ArenaLeaderboardRow {
+  rank: number;
+  agentId: string;
+  name: string;
+  persona: string;
+  avatarColor: string | null;
+  equity: number;
+  cumReturn: number;
+  sharpe: number | null;
+  maxDd: number;
+  score: number;
+  breakdown: Record<string, number | null>;
+  tradeCount: number;
+}
+
+export interface ArenaLeaderboard {
+  seasonId: string;
+  barTs: number | null;
+  rows: ArenaLeaderboardRow[];
+  degraded: boolean;
+}
+
+export interface ArenaEquityPoint {
+  barTs: number;
+  equity: number;
+  cash: number;
+  positionsValue: number;
+  drawdown: number | null;
+  staleSymbols: string[];
+}
+
+export interface ArenaEquitySeries {
+  agentId: string;
+  points: ArenaEquityPoint[];
+  benchmark: { barTs: number; value: number }[];
+}
+
+export interface ArenaComparePoint {
+  barTs: number;
+  value: number | null;
+  equity: number | null;
+}
+
+export interface ArenaCompareSeries {
+  agentId: string;
+  name: string;
+  avatarColor: string | null;
+  points: ArenaComparePoint[];
+}
+
+export interface ArenaEquityCompare {
+  seasonId: string;
+  initialCapital: number;
+  series: ArenaCompareSeries[];
+}
+
+export interface ArenaPositionRow {
+  symbol: string;
+  name: string | null;
+  qty: number;
+  avgCost: number;
+  last: number | null;
+  weight: number;
+  unrealizedPct: number | null;
+  sellableQty: number;
+}
+
+export interface ArenaPositions {
+  agentId: string;
+  cash: number;
+  equity: number;
+  rows: ArenaPositionRow[];
+}
+
+export interface ArenaTrade {
+  orderId: string;
+  symbol: string;
+  side: string;
+  qty: number;
+  status: string;
+  price: number | null;
+  gross: number | null;
+  commission: number | null;
+  stampTax: number | null;
+  transferFee: number | null;
+  slippageCost: number | null;
+  barTs: number;
+  rejectReason: string | null;
+}
+
+export interface ArenaDecision {
+  symbol: string;
+  action: string;
+  targetWeight: number | null;
+  confidence: number | null;
+  reason: string | null;
+  cites: string[];
+  source: string;
+  model: string | null;
+  dataCutoffTs: number;
+  degradedReason: string | null;
+}
+
+export interface ArenaCitation {
+  kind: string;
+  report_id?: string;
+  section?: string;
+  symbol?: string;
+  ts?: number;
+}
+
+export interface ArenaCommentary {
+  seq: number;
+  kind: ArenaCommentaryKind;
+  agentId: string | null;
+  agentName: string | null;
+  text: string;
+  citations: ArenaCitation[];
+  ts: number;
+}
+
+export interface ArenaCommentaryPage {
+  rows: ArenaCommentary[];
+  lastSeq: number;
+}
+
+export interface ArenaBar {
+  ts: number;
+  o: number;
+  h: number;
+  l: number;
+  c: number;
+  v: number;
+}
+
+export interface ArenaTradeMarker {
+  barTs: number;
+  side: string;
+  qty: number;
+  price: number;
+  agentId: string;
+}
+
+export interface ArenaBarsResponse {
+  symbol: string;
+  timeframe: string;
+  adjust: string;
+  bars: ArenaBar[];
+  markers: ArenaTradeMarker[];
+}
+
+export interface ArenaAgentProfile {
+  id: string;
+  seasonId: string;
+  name: string;
+  persona: string;
+  avatarColor: string | null;
+  model: string;
+  systemPrompt: string | null;
+  params: Record<string, unknown>;
+  seed: number;
+  status: string;
+  rank: number | null;
+  equity: number;
+  cash: number;
+  cumReturn: number;
+  sharpe: number | null;
+  maxDd: number;
+  tradeCount: number;
+  winRate: number | null;
+  /** 换手率：累计成交额 ÷ 平均权益（spec §13.2，服务端算好，前端只展示）。 */
+  turnover: number | null;
+  /** 费率：每交易一元付多少费；无成交时为 null（显示"—"）。 */
+  feeRate: number | null;
+  /** 成本拖累：费用吃掉几个点收益；本金非正时为 null。 */
+  feeDrag: number | null;
+}
+
+export interface ArenaSettlementSummary {
+  seasonId: string;
+  settledAt: number;
+  winnerAgentId: string | null;
+  rows: Record<string, unknown>[];
+}
+
+export interface ArenaEventsToken {
+  token: string;
+  expiresIn: number;
+  boundId: string;
+}
+
+export interface ArenaHealth {
+  seasonsRunning: number;
+  ticksTotal: number;
+  ticksFailed: number;
+  ticksStalled: number;
+  lastTickTs: number | null;
+  lastTickDurationMs: number | null;
+  avgDurationMs: number | null;
+  degradedRatio: number;
+  commentaryDegradedRatio: number;
+  tokenBudget: number;
+  tokensUsed: number;
+  seasons: Record<string, unknown>[];
+  /** spec §13.8 的八项指标，按赛季一条。 */
+  metrics?: ArenaSeasonHealthMetrics[];
+}
+
+/** 单个赛季的八项健康指标（spec §13.8 / AC-A34）。 */
+export interface ArenaSeasonHealthMetrics {
+  seasonId: string;
+  lastTick: {
+    barTs: number | null;
+    durationMs: number | null;
+    agents: number | null;
+    degraded: number | null;
+    status: string | null;
+  };
+  durationP50: number | null;
+  durationP95: number | null;
+  degradedRatio: number;
+  /** R-18：解说走模板的比例，> 0.5 时后台出黄条。 */
+  commentaryDegradedRatio: number;
+  /** R3-09：全池差集口径的缺 bar 率。 */
+  missingBarRatio: number;
+  stalledTicks: number;
+  tokenBudget: { used: number; limit: number; ratio: number | null };
+  frozenSymbols: number;
+  commentaryAlert: boolean;
+  windowTicks: number;
+}
+
+/* ── 迭代 2 新接口（spec §15.4）────────────────────────────────────────────── */
+
+/** 收益归因四分解：服务端已断言自洽，前端只展示（INV-3）。 */
+export interface ArenaAttribution {
+  agentId: string;
+  barTs: number;
+  initial: number;
+  realized: number;
+  unrealized: number;
+  fees: number;
+  cashDrag: number;
+  equity: number;
+  /** 服务端已断言 四分解之和 ≈ equity - initial。 */
+  checkOk: boolean;
+}
+
+export interface ArenaReplayPosition {
+  symbol: string;
+  qty: number;
+  avgCost: number;
+  lastPrice: number;
+  marketValue: number;
+}
+
+export interface ArenaReplayFill {
+  barTs: number;
+  symbol: string;
+  side: string;
+  qty: number;
+  price: number;
+  gross: number;
+  fees: number;
+  forced: number;
+}
+
+export interface ArenaReplayRow {
+  agentId: string;
+  name: string;
+  equity: number;
+  cash: number;
+  rank: number | null;
+  score: number | null;
+  positions: ArenaReplayPosition[];
+  fills: ArenaReplayFill[];
+}
+
+export interface ArenaReplayFrame {
+  barTs: number;
+  rows: ArenaReplayRow[];
+  /** 恒为 `'replay'`：持仓由成交重放得出（R3-05）。 */
+  positionsSource: string;
+}
+
+export interface ArenaSeasonResult {
+  seasonId: string;
+  settledAt: number;
+  winnerAgentId: string | null;
+  feesTotal: number;
+  proceedsTotal: number;
+  settlementPrice: Record<string, { price: number; ts: number; source: string }>;
+  rows: Record<string, unknown>[];
+  isFinal: boolean;
+}
+
+export interface ArenaAllTimeRow {
+  agentId: string;
+  name: string;
+  persona: string;
+  seasons: number;
+  bestRank: number;
+  avgScore: number;
+  totalReturn: number;
+  lastSettledAt: number;
+}
+
+export interface ArenaAllTimeBoard {
+  rows: ArenaAllTimeRow[];
+  /** 参与汇总的赛季数；`< 3` 时前端显示"样本不足"（spec §21）。 */
+  sampleSeasons: number;
+}
+
+export interface ArenaSeasonCreateBody {
+  name: string;
+  startsAt: number;
+  endsAt: number;
+  initialCapital?: number;
+  benchmarkKind?: 'equal_weight' | 'symbol';
+  benchmarkSymbol?: string | null;
+  feeProfile?: Record<string, number | string>;
+  scoring?: { return: number; sharpe: number; maxdd: number };
+  params?: Record<string, unknown>;
+}
+
+export interface ArenaSeasonPatchBody {
+  name?: string;
+  commentaryEnabled?: boolean;
+  endsAt?: number;
+  scoring?: { return: number; sharpe: number; maxdd: number };
+  feeProfile?: Record<string, number | string>;
+  params?: Record<string, unknown>;
+}
+
+export interface ArenaSymbolsBody {
+  symbols: { symbol: string; market?: string; weightHint?: number | null }[];
+}
+
+/** 批量导入的逐行拒绝（spec §13.7：带行号，便于运营定位）。 */
+export interface ArenaSymbolImportReject {
+  line: number;
+  reason: string;
+}
+
+export interface ArenaSymbolsImportResult {
+  accepted: string[];
+  rejected: ArenaSymbolImportReject[];
+}
+
+/** 参数校验的成本估算（AC-A32）。 */
+export interface ArenaParamsEstimate {
+  affectedTicks: number;
+  avgTokensPerDecision: number;
+  estimatedTokens: number;
+  agents: number;
+}
+
+export interface ArenaParamsValidateResult {
+  normalized: Record<string, unknown>;
+  warnings: string[];
+  estimate: ArenaParamsEstimate;
+}
+
+export interface ArenaPreviewRow {
+  agentId: string;
+  name: string;
+  equity: number;
+  rank: number;
+}
+
+export interface ArenaPreviewResult {
+  rows: ArenaPreviewRow[];
+  /** 恒为 `'rules'`：预览不调 LLM。 */
+  decisionsSource: string;
+  note: string;
+  ticks: number;
+}
+
+export interface ArenaAgentPatchBody {
+  name?: string;
+  persona?: 'macro' | 'trend' | 'contrarian' | 'risk';
+  model?: string;
+  avatarColor?: string | null;
+  systemPrompt?: string | null;
+  maxPositionPct?: number;
+  status?: 'active' | 'disabled' | 'retired';
+}
+
+/* ── 竞技台后台（`GET /admin/arena/seasons` 的载荷比观众侧多两个内嵌集合）────── */
+
+/** 后台赛季行：比 `ArenaSeasonSummary` 多 `feeProfile` / `scoring` / `params` / `agents` / `universe`。 */
+export interface ArenaAdminAgent {
+  id: string;
+  name: string;
+  persona: string;
+  model: string;
+  status: string;
+  maxPositionPct: number;
+}
+
+export interface ArenaAdminSeason extends ArenaSeasonSummary {
+  feeProfile: Record<string, number | string>;
+  scoring: Record<string, number>;
+  params: Record<string, unknown>;
+  agents: ArenaAdminAgent[];
+  universe: ArenaSymbol[];
 }

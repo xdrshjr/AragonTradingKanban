@@ -13,6 +13,8 @@ import type { Block, Metric } from './types';
 interface EvidenceContract {
   version: number;
   sections: Record<string, { title: string; short: string }>;
+  /** ★机构级（§12.1）：四章新章。**独立键**，绝不塞进 `sections`（PR-P1-7）。 */
+  proSections: Record<string, { title: string; short: string; group: string }>;
   interpretations: Record<string, { section: string; tone: string; title: string; maxChars: number }>;
   falsifiers: { section: string; heading: string; minItems: number; maxItems: number };
   systemCallouts: Record<string, string>;
