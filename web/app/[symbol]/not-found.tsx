@@ -1,6 +1,20 @@
+import type { Metadata } from 'next';
 import Link from 'next/link';
 
 import { copy } from '@/lib/copy';
+
+/**
+ * ★标题缺陷（analysis.md §3.2 证据 5 / §实施过程发现的方案缺陷 缺陷 2）：本组件此前没有
+ * metadata 导出，于是单段 404 的 `<title>` 退化成根布局默认值「Aragon Research Terminal ·
+ * 投研报告工作台」，与工作台页同标题。`generateMetadata` 一旦抛出 `notFound()`，它返回的
+ * title 就被丢弃，标题改由本文件决定 —— 所以这里必须显式声明。
+ *
+ * 只写 `title`：`robots: index:false` 已由 `app/layout.tsx` 全站声明，是本项目唯一真源，
+ * 这里重复一遍只会在日后改策略时留下第二处要同步的地方。
+ */
+export const metadata: Metadata = {
+  title: '页面不存在',
+};
 
 export default function WorkspaceNotFound() {
   return (

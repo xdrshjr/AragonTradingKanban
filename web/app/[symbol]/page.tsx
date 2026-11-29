@@ -1,11 +1,14 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
+import { Suspense } from 'react';
 
 import { ReportMeta } from '@/components/shell/ReportMeta';
 
 import { WorkspaceClient } from '@/components/shell/WorkspaceClient';
 import { ApiError } from '@/lib/api';
+import { resolveInstrument } from '@/lib/instrumentResolution';
 import { serverApi } from '@/lib/serverApi';
+import { WorkspaceSkeleton } from './WorkspaceSkeleton';
 import type {
   Capabilities,
   ChartView,
@@ -57,22 +60,14 @@ function fallbackReason(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-async function loadWorkspace(symbol: string) {
-  const instrumentId = decodeURIComponent(symbol);
+/**
+ * ★方案 B″：标的解析已在页面顶部完成（见 `lib/instrumentResolution.ts`），这里只消费解析结果。
+ * 之所以不能再把「解析」留在这里：只要路由级 `loading.tsx` 在，骨架就会先把 200 写进状态行。
+ */
+async function loadWorkspace(instrument: Instrument) {
   // ★X6：服务端实例转发 `aragon_sid` 且一律 `no-store`——`Capabilities` 随主体而异（脱敏），
   // 绝不能进 Next Data Cache 被别的访客复用（RV-6）。
   const api = await serverApi();
-
-  let instrument: Instrument | null = null;
-  try {
-    const response = await api.instrument(instrumentId);
-    instrument = response.items[0] ?? null;
-  } catch (error) {
-    if (error instanceof ApiError && error.isNotFound) return null;
-    // A cold API must not turn into a 500 page: fall back to the client refetch.
-    instrument = null;
-  }
-  if (!instrument) return null;
 
   const [reportsResult, capabilitiesResult, watchlistResult, latestResult] = await Promise.all([
     api.reports(instrument.id).catch(() => ({ items: [], total: 0 }) as ReportListResponse),
@@ -101,15 +96,14 @@ async function loadWorkspace(symbol: string) {
 
 export async function generateMetadata({ params }: { params: Promise<{ symbol: string }> }): Promise<Metadata> {
   const { symbol } = await params;
-  try {
-    const api = await serverApi();
-    const response = await api.instrument(decodeURIComponent(symbol));
-    const instrument = response.items[0];
-    if (instrument) return { title: `${instrument.name} 投研报告` };
-  } catch {
-    /* fall through to the generic title */
-  }
-  return { title: '投研报告' };
+  const resolution = await resolveInstrument(symbol);
+  // ★反例 3（§9.3）：`notFound()` 是**抛特殊错误**实现的，绝不能放进 `try/catch`——被吞掉后
+  // 状态码仍是 200、标题仍走兜底，看起来改过了却完全没生效，而且不报任何错。所以这里没有 try。
+  if (resolution.kind === 'missing') notFound();
+  // ★反例 2：超时 / 5xx / 网络错误不是「标的不存在」。这里必须抛给 `app/error.tsx`，
+  // 否则真实标的在 API 冷启动窗口（实测 6208–9918 ms > 8000 ms 上限）内会被硬 404。
+  if (resolution.kind === 'failed') throw resolution.error;
+  return { title: `${resolution.instrument.name} 投研报告` };
 }
 
 /**
@@ -159,9 +153,36 @@ export default async function WorkspacePage({
   searchParams: Promise<WorkspaceSearchParams>;
 }) {
   const { symbol } = await params;
-  const workspace = await loadWorkspace(symbol);
-  if (!workspace) notFound();
+  // ★方案 B″：判定必须在**任何 Suspense 边界之前**完成。删掉路由级 `loading.tsx` 之后这里
+  // 的 `notFound()` 才真的能写 404（实测反证见 analysis.md §实施过程发现的方案缺陷）。
+  const resolution = await resolveInstrument(symbol);
+  if (resolution.kind === 'missing') notFound();
+  if (resolution.kind === 'failed') throw resolution.error;
 
+  return (
+    <>
+      {/* A5: the only offline-time evidence. Without it no badge is shown. */}
+      <ReportMeta />
+      {/*
+       * 骨架没有消失，只是从「路由级 loading.tsx」搬进页面内：判定已经通过（标的存在），
+       * 所以这里流式刷出骨架不会影响状态码，而首屏依旧不抖动（见 WorkspaceSkeleton 注释）。
+       */}
+      <Suspense fallback={<WorkspaceSkeleton />}>
+        <WorkspaceBody instrument={resolution.instrument} searchParams={searchParams} />
+      </Suspense>
+    </>
+  );
+}
+
+/** 慢的这一半：四个并发上游调用 + 深链版本，全部落在 Suspense 边界内部。 */
+async function WorkspaceBody({
+  instrument,
+  searchParams,
+}: {
+  instrument: Instrument;
+  searchParams: Promise<WorkspaceSearchParams>;
+}) {
+  const workspace = await loadWorkspace(instrument);
   const query = await searchParams;
   const api = await serverApi();
   const reportId = firstValue(query.report);
@@ -175,21 +196,17 @@ export default async function WorkspacePage({
   }
 
   return (
-    <>
-      {/* A5: the only offline-time evidence. Without it no badge is shown. */}
-      <ReportMeta />
-      <WorkspaceClient
-        initialInstrument={workspace.instrument}
-        initialReports={workspace.reports.items}
-        initialDetail={detail}
-        initialWatchlist={workspace.watchlist}
-        capabilities={workspace.capabilities}
-        initialReportId={reportId}
-        initialSection={section}
-        initialBlockId={block}
-        initialView={firstValue(query.view) === 'full' ? 'full' : 'tabs'}
-        initialChartView={parseChartView(query)}
-      />
-    </>
+    <WorkspaceClient
+      initialInstrument={workspace.instrument}
+      initialReports={workspace.reports.items}
+      initialDetail={detail}
+      initialWatchlist={workspace.watchlist}
+      capabilities={workspace.capabilities}
+      initialReportId={reportId}
+      initialSection={section}
+      initialBlockId={block}
+      initialView={firstValue(query.view) === 'full' ? 'full' : 'tabs'}
+      initialChartView={parseChartView(query)}
+    />
   );
 }

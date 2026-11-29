@@ -1,7 +1,19 @@
 import { Skeleton } from '@/components/ui/Skeleton';
 
-/** Three-column skeleton with the exact proportions, so hydration does not shift (§6.3). */
-export default function WorkspaceLoading() {
+/**
+ * ★软 404 修正：三栏骨架现在是**页面内的 Suspense fallback**，不再是路由级 `loading.tsx`。
+ *
+ * 为什么必须搬家：实测证明只要 `app/[symbol]/loading.tsx` 存在，该路由就会在标的存在性
+ * 判定**之后**仍然把骨架当首块刷出（200 已写进状态行），此后 `notFound()` 无论放在
+ * `generateMetadata` 还是页面里都只能替换子树、改不了状态码。删掉路由级 `loading.tsx`
+ * 之后同一份代码立刻返回 404（`docs/diagnoses/soft-404-dynamic-segment/analysis.md`
+ * §实施过程发现的方案缺陷 记录了这次反证）。
+ *
+ * 但「首屏不抖动」是 `loading.tsx` 注释里明写要守护的东西，不能跟着一起丢：所以骨架
+ * 原样搬成组件，由页面在**判定通过之后**用 `<Suspense fallback>` 挂上去。比例保持不变，
+ * 一旦换成真实内容也不会跳版。
+ */
+export function WorkspaceSkeleton() {
   return (
     <div className="flex h-dvh flex-col overflow-hidden">
       <div className="flex h-[var(--header-h)] shrink-0 items-center gap-3 border-b border-[var(--border-subtle)] bg-[var(--bg-surface-1)] px-3">
