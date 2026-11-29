@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 
-import { STUDIO_KEYS, studioDefinitions } from '@/lib/indicatorStudio';
+import {
+  STUDIO_KEYS, studioDefinitions, studioPercentile,
+} from '@/lib/indicatorStudio';
 import {
   SKELETON_ROWS, buildStudioPaneModel, buildTicks, paneReferenceLines,
 } from '@/lib/studioPaneModel';
@@ -133,6 +135,19 @@ describe('studioPaneModel：空态优先级与骨架', () => {
     expect(model.emptyReason).toBe('null_series');
   });
 
+  it('末根恰为缺口不算整段全空（空态判序列，不判观察区间）', () => {
+    // 生产调用点只传末根一个下标：拿 `points` 判空会把「这一根没值」
+    // 误报成「整条线全空」，把健康副图渲染成空态骨架。
+    const values: (number | null)[] = Array.from(
+      { length: COUNT }, (_, i) => (i === COUNT - 1 ? null : 55),
+    );
+    const model = buildStudioPaneModel(
+      chart({ psy12: values }, COUNT), 'psy12', [COUNT - 1],
+    )!;
+    expect(model.points).toEqual([null]);
+    expect(model.emptyReason).toBeNull();
+  });
+
   it('有值即为空态 null，图注带读数与分位', () => {
     const values = Array.from({ length: COUNT }, (_, i) => 40 + (i % 20));
     const model = buildStudioPaneModel(
@@ -141,5 +156,54 @@ describe('studioPaneModel：空态优先级与骨架', () => {
     expect(model.emptyReason).toBeNull();
     expect(model.caption).toContain('上涨占比');
     expect(model.caption).toContain('分位');
+  });
+});
+
+describe('studioPaneModel：分位窗口必须截至该根（回归护栏）', () => {
+  /** 单调递增 0..239：任意两个不同的 120 根窗口必然给出不同分位。 */
+  const RAMP = Array.from({ length: COUNT }, (_, i) => i);
+
+  it('图注分位与面板 as-of 分位逐位相等，不含前视泄漏', () => {
+    const CURSOR = 200;
+    // 渲染真源的口径（`IndicatorStudioPanel.tsx` 的 `values.slice(0, index + 1)`）。
+    const asOf = studioPercentile(
+      RAMP.slice(0, CURSOR + 1), RAMP[CURSOR] ?? null);
+    const model = buildStudioPaneModel(
+      chart({ panicIndex: RAMP }), 'panicIndex', [CURSOR],
+    )!;
+    expect(asOf).toBe(100);
+    // 模型曾传整条序列 → 窗口变成末 120 根 → 67.5（前视泄漏）。
+    expect(model.caption).toContain(`分位 ${Math.round(asOf!)}`);
+    expect(model.caption).not.toContain('分位 68');
+  });
+
+  it('该根之前样本不足 120 根时，图注不报分位', () => {
+    const CURSOR = 50;
+    const model = buildStudioPaneModel(
+      chart({ panicIndex: RAMP }), 'panicIndex', [CURSOR],
+    )!;
+    // 后端 `percentile_of` 在 `index < 119` 时返回 None，是权威口径。
+    expect(model.caption).not.toContain('分位');
+  });
+});
+
+describe('studioPaneModel：未给观察区间不等于无数据（回归护栏）', () => {
+  it('健康序列 + 空 indices → 空态为 null 而不是 null_series', () => {
+    const model = buildStudioPaneModel(
+      chart({ panicIndex: Array.from({ length: COUNT }, () => 55) }, COUNT),
+      'panicIndex', [],
+    )!;
+    // `[].every(...) === true` 曾让这里恒报「整段全空」。
+    expect(model.emptyReason).toBeNull();
+    expect(model.points).toEqual([]);
+  });
+});
+
+describe('studioPaneModel：经典三件的呈现归属渲染侧', () => {
+  it('非目录键不返回参考线（避免与面板的 rsi14=50 互斥）', () => {
+    // 模型侧曾有 {rsi14:[30,70], kdjK:[20,80], macd:[0]}，与面板互斥且无 spec 授权。
+    expect(paneReferenceLines('rsi14')).toEqual([]);
+    expect(paneReferenceLines('kdjK')).toEqual([]);
+    expect(paneReferenceLines('macd')).toEqual([]);
   });
 });

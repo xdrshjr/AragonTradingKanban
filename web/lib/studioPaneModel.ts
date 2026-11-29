@@ -45,13 +45,6 @@ export interface StudioPaneModel {
   barsUsed: number;
 }
 
-/** 经典振荡三件的参考线；它们没有目录项，因此轴域随可见区间自适应。 */
-const CLASSIC_REFERENCES: Record<string, PaneReference[]> = {
-  macd: [{ value: 0, label: '零轴' }],
-  rsi14: [{ value: 30, label: '超卖' }, { value: 70, label: '超买' }],
-  kdjK: [{ value: 20, label: '超卖' }, { value: 80, label: '超买' }],
-};
-
 /** 刻度份数：5 个刻度 = 4 段等分。 */
 const TICK_STEPS = 4;
 
@@ -64,9 +57,17 @@ const ADX_REFERENCES: PaneReference[] = [
   { value: 50, label: '趋势确立' },
 ];
 
-/** 目录里的参考线 → 带标签的参考线（`adx14` 含 25 与 50 两条）。 */
+/**
+ * 目录里的参考线 → 带标签的参考线（`adx14` 含 25 与 50 两条）。
+ *
+ * 经典振荡三件（`macd` / `rsi14` / `kdjK`）**在此返回空**：它们没有目录项，
+ * 参考线由渲染侧 `ChartController.addReferences` 的 `levels` 表给出。本模块
+ * 曾并存一份 `{rsi14: [30, 70], kdjK: [20, 80], macd: [0]}` 的平行定义，既与
+ * 渲染侧重复、又没有 spec 授权（spec §14.3 规则 3），删掉它才是消除 D2/D5 的
+ * 正确做法（见诊断分析 §评审 7 第 3 步）。
+ */
 export function paneReferenceLines(key: PanelKey): PaneReference[] {
-  if (!isStudioKey(key)) return CLASSIC_REFERENCES[key] ?? [];
+  if (!isStudioKey(key)) return [];
   const definition = studioDefinition(null, key);
   if (!definition) return [];
   if (definition.key === 'adx14') return [...ADX_REFERENCES];
@@ -104,25 +105,44 @@ function buildDomain(
   return [range.minValue, range.maxValue];
 }
 
-/** 空态判定优先级固定：无数据 → 历史不足 → 整段全空（spec §14.3 规则 5）。 */
+/**
+ * 空态判定优先级固定：无数据 → 历史不足 → 整段全空（spec §14.3 规则 5）。
+ *
+ * 「整段全空」判的是**序列本身**，不是投影后的 `points`：`points` 只覆盖调用方
+ * 给的观察区间，用它对 `every(... === null)` 求值等于拿一两根样本代替整条线。
+ * `indices` 为空时该式恒真（`[]` 的 `every` 恒为 `true`），末根恰好是缺口时又会
+ * 误报——两种误报都与序列是否健康无关，所以判据只能落在序列上。
+ */
 function detectEmpty(
   hasSeries: boolean, barsUsed: number, needed: number,
-  points: (number | null)[],
+  series: (number | null)[],
 ): EmptyReason {
   if (!hasSeries) return 'no_data';
   if (barsUsed < needed) return 'short_history';
-  return points.every(point => point === null) ? 'null_series' : null;
+  return series.every(point => point === null) ? 'null_series' : null;
 }
 
+/**
+ * 图注：`短名｜读数`，有分位时附「，分位 N」。
+ *
+ * `short` / `label` 由 `definition` 与 `key` 在此单点派生，不再作为形参、由调用方
+ * 重复拼装同一个表达式（Clean Code §二 形参上限 5 个）。
+ *
+ * `hasObservation === false` 表示调用方没给观察区间：此时**无从判断**该根有没有
+ * 读数，只能说「未给观察区间」，不能谎报整段全空（分析 §实施发现 2）。
+ */
 function buildCaption(
-  definition: StudioDefinition | undefined, short: string, label: string,
-  value: number | null, percentile: number | null,
+  definition: StudioDefinition | undefined, key: PanelKey,
+  value: number | null, percentile: number | null, hasObservation: boolean,
 ): string {
+  const short = definition?.short ?? key;
+  // 经典三件（无目录项）这句是静态说明，不是读数断言，故先于观察区间判定。
   if (definition === undefined) return `${short}｜经典振荡，轴域随可见区间自适应`;
+  if (!hasObservation) return `${short}｜未给观察区间`;
   const text = formatStudio(definition, value);
   if (text === null) return `${short}｜当前区间无有效读数`;
   const suffix = percentile === null ? '' : `，分位 ${Math.round(percentile)}`;
-  return `${short}｜${label}：${text}${suffix}`;
+  return `${short}｜${definition.label}：${text}${suffix}`;
 }
 
 /**
@@ -154,6 +174,11 @@ export function buildStudioPaneModel(
   const lastIndex = indices.length ? indices[indices.length - 1]! : null;
   const value = lastIndex === null || !hasSeries
     ? null : series[lastIndex] ?? null;
+  // 分位窗口必须**截至该根**：后端 `percentile_of` 取 `series[i-119 .. i]`
+  // （`api/app/services/indicator_studio.py:383-385`，`index < 119` 即返回 `None`）。
+  // 传整条序列会让 `studioPercentile` 改取末 120 根，观察点不在末根时窗口就覆盖了
+  // 该根**之后**的 K 线——用未来数据给当期打分，即前视泄漏。
+  const windowEnd = lastIndex === null ? 0 : lastIndex + 1;
   return {
     key,
     label: definition?.label ?? key,
@@ -163,9 +188,10 @@ export function buildStudioPaneModel(
     references: paneReferenceLines(key),
     ticks: buildTicks(domain),
     points,
-    caption: buildCaption(definition, definition?.short ?? key,
-      definition?.label ?? key, value, studioPercentile(series, value)),
-    emptyReason: detectEmpty(hasSeries, barsUsed, needed, points),
+    caption: buildCaption(definition, key, value,
+      studioPercentile(series.slice(0, windowEnd), value),
+      indices.length > 0),
+    emptyReason: detectEmpty(hasSeries, barsUsed, needed, series),
     needed: definition?.needed ?? 1,
     barsUsed,
   };

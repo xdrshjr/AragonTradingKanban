@@ -157,6 +157,14 @@ function useStudioPaneOverrides(
   // `activePanels` 的结果用 `useMemo` 固定身份：直接内联调用会让每次渲染都产生
   // 新数组，效果随之重推并反复触发重绘（spec §14.7 资源约束）。
   const panels = useMemo(() => activePanels(preferences), [preferences]);
+  // 观察区间取**末根**而不是十字光标：轴域与参考线是槽位级量，与光标无关，
+  // 把光标写进依赖会让每次移动十字线都重推 `setDomain` 并触发 `repaintSlots()`
+  // （spec §14.7 资源约束）。末根是真实下标，`emptyReason` 因此不再恒为
+  // 「整段全空」，同时长度恒与序列一致，不会误触发越界返回 `null` 而丢掉轴域。
+  const rootIndex = useMemo(
+    () => (dataset.bars.length ? [dataset.bars.length - 1] : []),
+    [dataset.bars.length],
+  );
   useEffect(() => {
     if (!controller) return;
     panels.slice(0, 3).forEach((panel, position) => {
@@ -164,11 +172,11 @@ function useStudioPaneOverrides(
       // 固定轴只作用于新增九项：复用六项沿用旧轴域，否则等于改 v1 契约。
       const model = panel !== null && isStudioKey(panel)
         && !isReusedKey(dataset.chart, panel)
-        ? buildStudioPaneModel(dataset.chart, panel, []) : null;
+        ? buildStudioPaneModel(dataset.chart, panel, rootIndex) : null;
       controller.setDomain(model ? model.domain : null, slot);
       controller.setReferences(model ? model.references : [], slot);
     });
-  }, [controller, dataset, panels]);
+  }, [controller, dataset, panels, rootIndex]);
 }
 
 /**
