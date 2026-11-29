@@ -184,19 +184,36 @@ function handleKey(state: GestureState,
   if (event.key === 'Escape') { consumeEscape(event.nativeEvent); return; }
   if (event.target !== event.currentTarget) return;
   const n = props.dataset.bars.length;
-  const index = props.selection.index ?? n - 1;
+  const next = resolveKeyboardIndex(event.key, props.selection.index, n);
   const commands: Record<string, () => void> = {
-    ArrowLeft: () => controller?.setSelection(
-      Math.max(0, index - 1), 'keyboard'),
-    ArrowRight: () => controller?.setSelection(
-      Math.min(n - 1, index + 1), 'keyboard'),
-    Home: () => controller?.setSelection(0, 'keyboard'),
-    End: () => controller?.setSelection(n - 1, 'keyboard'),
+    ...(next === null ? {} : {
+      [event.key]: () => controller?.setSelection(next, 'keyboard'),
+    }),
     '+': () => controller?.zoom(.8), '=': () => controller?.zoom(.8),
     '-': () => controller?.zoom(1.25), '0': () => controller?.fit(),
   };
   if (!n || !commands[event.key]) return;
   event.preventDefault(); event.stopPropagation(); commands[event.key]!();
+}
+
+/**
+ * 键盘按键 → 目标下标。返回 `null` 表示该键不移动光标。
+ *
+ * 指针路径的换算由 `controller.coordinateToIndex` 负责，键盘路径用这里：
+ * 两者最终都只在**一个**位置调用 `setSelection(index, origin)`，因此不会出现
+ * 「指针用一个下标、键盘用另一个」的第二套真源（spec §14.5）。
+ */
+export function resolveKeyboardIndex(
+  key: string, current: number | null, count: number,
+): number | null {
+  if (count <= 0) return null;
+  const last = count - 1;
+  const index = current ?? last;
+  if (key === 'ArrowLeft') return Math.max(0, index - 1);
+  if (key === 'ArrowRight') return Math.min(last, index + 1);
+  if (key === 'Home') return 0;
+  if (key === 'End') return last;
+  return null;
 }
 
 /** Captures tools before the canvas can begin its native pan gesture. */

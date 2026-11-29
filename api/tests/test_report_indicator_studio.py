@@ -24,7 +24,14 @@ from app.services.report_indicator_studio import (
 )
 
 LIMIT = 40
+#: 合规解读必须**跨组取证**：`恐慌指数` 属风险与情绪，`区间位置` 属量价与趋势。
+#: 只点同组两项会被判为格式错误（spec §15.2 / `A16`）。
 VALID_INSIGHT = {
+    "type": "callout", "title": TITLE, "tone": "insight",
+    "text": "恐慌指数回落，区间位置抬升，风险偏好与量价方向相互印证。[S15]",
+}
+#: 同一分组里的两项：判据必须拒绝它，否则「两个角度」只是同一角度复述。
+SAME_GROUP_INSIGHT = {
     "type": "callout", "title": TITLE, "tone": "insight",
     "text": "恐慌指数回落，情绪指数走强，两者背离正在收敛。[S15]",
 }
@@ -241,12 +248,13 @@ def test_valid_model_insight_is_kept_verbatim(snapshot) -> None:
 
 
 def test_table_block_reports_fifteen_rows_and_caption(snapshot) -> None:
-    """事实表 15 行、四列，caption 内含当期、口径与 [S15]。"""
+    """事实表 15 行、六列，caption 内含当期、口径与 [S15]。"""
     doc = report_doc([])
     assemble_indicator_studio(doc, snapshot, [])
     table = only_block(doc, "table")
+    # 分位列**不得删**：它是「当前读数算什么水位」的唯一出口（spec §15.3 P1-2）。
     assert [column["key"] for column in table["columns"]] == [
-        "label", "current", "previous", "percentile",
+        "label", "group", "current", "previous", "trend", "percentile",
     ]
     assert len(table["rows"]) == 15
     assert table["caption"].startswith(CAPTION)
@@ -322,3 +330,72 @@ def test_missing_packet_is_a_structural_error() -> None:
         assemble_indicator_studio(doc, {}, [])
     with pytest.raises(ValueError, match="多视角指标快照缺失"):
         bind_studio_source(doc, {"indicatorStudio": {"version": "v0"}}, [], LIMIT)
+
+
+def test_table_rows_carry_group_and_trend(snapshot) -> None:
+    """每行都带分组与状态：UI 箭头与报告措辞读同一个字段（G7）。"""
+    doc = report_doc([])
+    assemble_indicator_studio(doc, snapshot, [])
+    table = only_block(doc, "table")
+    observations = snapshot["indicatorStudio"]["observations"]
+    groups = {"风险与情绪", "量价与趋势"}
+    for row in table["rows"]:
+        assert row["group"] in groups
+        assert row["trend"] in {"上升", "下降", "持平", "—"}
+    first = table["rows"][0]
+    assert first["group"] == observations[STUDIO_KEYS[0]]["group"]
+
+
+def test_callout_requires_cross_group(snapshot) -> None:
+    """只点名同组两项 → 判为格式错误，走降级（`A16` 的核心判据）。"""
+    doc = report_doc([SAME_GROUP_INSIGHT.copy()])
+    repairs = []
+    degraded = assemble_indicator_studio(doc, snapshot, repairs)
+    assert degraded is True
+    assert only_block(doc, "callout")["tone"] == "warn"
+    assert repairs == ["模型多视角解读缺失或不合规，已按冻结指标生成自动汇总"]
+
+
+def test_callout_allows_single_group_when_other_empty(snapshot) -> None:
+    """另一组全空时，单组即可通过——不允许因缺组而恒判失败（R15）。"""
+    observations = snapshot["indicatorStudio"]["observations"]
+    for fact in observations.values():
+        if fact["group"] == "量价与趋势":
+            fact.update(current=None, previous=None, currentText=None,
+                        previousText=None, percentile=None, trend=None,
+                        reason="short_history")
+    single = {
+        "type": "callout", "title": TITLE, "tone": "insight",
+        "text": "恐慌指数回落，情绪指数回升，风险偏好正在修复。[S15]",
+    }
+    doc = report_doc([single.copy()])
+    repairs = []
+    degraded = assemble_indicator_studio(doc, snapshot, repairs)
+    assert degraded is False
+    assert only_block(doc, "callout") == single
+    assert repairs == []
+
+
+def test_callout_prefix_collision_counts_once(snapshot) -> None:
+    """「波动率分位」不得同时命中「波动率」——否则一句话就能伪造跨组取证。"""
+    from app.services.report_indicator_studio import _mentioned_shorts
+
+    available = [
+        {"short": "波动率", "group": "风险与情绪"},
+        {"short": "波动率分位", "group": "风险与情绪"},
+        {"short": "区间位置", "group": "量价与趋势"},
+    ]
+    hits = _mentioned_shorts("波动率分位抬升，区间位置回落到中位", available)
+    assert hits == ["波动率分位", "区间位置"]
+
+
+def test_fallback_states_cross_validation(snapshot) -> None:
+    """降级文案也要说出「同向印证 / 相互矛盾」，示例模式下才能演示 `A16`。"""
+    from app.services.report_indicator_studio import cross_validation
+
+    observations = snapshot["indicatorStudio"]["observations"]
+    sentence = cross_validation(observations)
+    assert sentence is not None
+    assert sentence.startswith(("同向印证", "相互矛盾"))
+    # 严禁把背离线的正号读成「资金偏强」。
+    assert "资金偏强" not in sentence

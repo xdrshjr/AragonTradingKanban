@@ -1,6 +1,9 @@
 import { INDICATOR_KEYS, type ChartDataset } from './chartDataset';
 import { MARKET_SIGNAL_KEYS } from './marketSignals';
-import { STUDIO_KEYS, studioDefinitions } from './indicatorStudio';
+import {
+  STUDIO_KEYS, studioDefinitions, studioPercentile, studioSuffix, studioTrend,
+  TREND_LABELS,
+} from './indicatorStudio';
 import { chartCopy } from './copy.chart';
 import { triggerDownload } from './download';
 import type { BarsMeta } from './types';
@@ -50,6 +53,42 @@ function exportMetadata(dataset: ChartDataset): Record<string, unknown> {
     reasonCode: meta.reasonCode ?? '',
     warnings: JSON.stringify(meta.warnings),
   };
+}
+
+/**
+ * 指标全景 CSV：一行一项指标，列即报告六列表头。
+ *
+ * 与报告表、图表读数同源：`short` 来自同一目录，`trend` 走同一 `studioTrend`
+ * （分位差 + 同一阈值），因此导出的表能逐项对上报告（spec `A18`）。
+ * `null` 一律留空，不写 0。
+ */
+export function encodeStudioObservationsCsv(dataset: ChartDataset): string {
+  const studio = dataset.chart.indicatorStudio;
+  if (!studio) return '';
+  const columns = ['指标', '分组', '当期', '上一期', '状态', '分位'];
+  const cell = (value: number | null, suffix: string) => value === null
+    || !Number.isFinite(value) ? '' : `${value.toFixed(1)}${suffix}`;
+  const rows = STUDIO_KEYS.map(key => {
+    const definition = studioDefinitions(dataset.chart)
+      .find(item => item.key === key);
+    const series = studio.series[key] ?? [];
+    const current = series.at(-1) ?? null;
+    const previous = series.length > 1 ? series[series.length - 2] ?? null : null;
+    const suffix = definition ? studioSuffix(definition.unit) : '';
+    // 与读数区、报告表完全同一口径：分位窗「截至该根」，方向再据分位差判定。
+    const percentile = studioPercentile(series, current);
+    const trend = studioTrend(current, previous,
+      percentile, studioPercentile(series.slice(0, -1), previous));
+    return [
+      definition?.short ?? key,
+      definition?.group ?? '',
+      cell(current, suffix),
+      cell(previous, suffix),
+      trend === null ? '' : TREND_LABELS[trend],
+      percentile === null ? '' : percentile.toFixed(1),
+    ].map(encodeCell).join(',');
+  });
+  return `\uFEFF${[columns.join(','), ...rows].join('\r\n')}\r\n`;
 }
 
 /** Freeze the complete loaded window as RFC4180 CSV, independent of zoom. */
@@ -118,7 +157,11 @@ export function downloadChartCsv(
     dataset.instrument.symbol, dataset.meta, 'csv',
   ),
 ): void {
-  const csv = encodeChartCsv(dataset);
+  // 逐根表保持一列不改（既有契约），指标全景表作为**同一文件**的尾段附加：
+  // 空行分隔，Excel 与 pandas 都能读，且用户一次导出就拿到 `group` / `trend`
+  // （spec `A18` / I-6）。没有多视角指标时退化为原文件，字节完全不变。
+  const panorama = encodeStudioObservationsCsv(dataset);
+  const csv = panorama ? `${encodeChartCsv(dataset)}\r\n${panorama}` : encodeChartCsv(dataset);
   downloadBlob(new Blob([csv], { type: 'text/csv;charset=utf-8' }), filename);
 }
 

@@ -111,7 +111,7 @@ const STUDIO_FORMATTERS = [1].map(digits => new Intl.NumberFormat('en-US', {
   useGrouping: false, minimumFractionDigits: digits, maximumFractionDigits: digits,
 }));
 
-function studioSuffix(unit: StudioDefinition['unit']): string {
+export function studioSuffix(unit: StudioDefinition['unit']): string {
   if (unit === 'percent') return '%';
   if (unit === 'multiple') return '倍';
   return '';
@@ -229,4 +229,41 @@ export function panelLabel(
     return `${definition.short}（${studioSuffix(definition.unit) || '无量纲'}）`;
   }
   return key === 'macd' ? 'MACD' : key === 'rsi14' ? 'RSI14' : 'KDJ·K';
+}
+
+/**
+ * `trend` 的 `flat` 阈值：分位的最小步长。
+ *
+ * 分位量纲是 0–100（`100 × count / len(fin)`），窗恒 120 根，故单步是
+ * `100 / 120 ≈ 0.833`。写成表达式而非小数：取 `1 / 120 ≈ 0.0083` 会让
+ * `flat` 永不成立，每次都翻转成升/降（spec §15.1 P0-1 / R16）。
+ */
+export const TREND_EPSILON = 100 / 120;
+
+export type StudioTrend = 'rising' | 'falling' | 'flat' | null;
+
+/**
+ * 变化方向。优先按**分位**差判定（同一量纲、跨指标可比）；
+ * 无分位时退回原始值相对变化，与后端 `_trend` 逐字同源（spec §15.1）。
+ */
+export function studioTrend(
+  current: number | null, previous: number | null,
+  percentile: number | null, previousPercentile: number | null,
+): StudioTrend {
+  if (current === null || !Number.isFinite(current)
+    || previous === null || !Number.isFinite(previous)) return null;
+  const delta = percentile !== null && Number.isFinite(percentile)
+    && previousPercentile !== null && Number.isFinite(previousPercentile)
+    ? percentile - previousPercentile : current - previous;
+  if (!Number.isFinite(delta)) return null;
+  if (Math.abs(delta) <= TREND_EPSILON) return 'flat';
+  return delta > 0 ? 'rising' : 'falling';
+}
+
+/** 方向的中文措辞；图表箭头与报告表格共用同一份映射。 */
+export const TREND_LABELS: Record<'rising' | 'falling' | 'flat',
+  string> = { rising: '上升', falling: '下降', flat: '持平' };
+
+export function trendLabel(trend: StudioTrend): string {
+  return trend === null ? '—' : TREND_LABELS[trend];
 }

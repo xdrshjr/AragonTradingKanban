@@ -273,5 +273,52 @@
       ]
     }
   },
-  "notes": "复用六项必须原样调用 format_signal；只有新增九项走 format_studio（1 位小数）。短名一律不得含阿拉伯数字，否则报告数字门禁会让状态永久 degraded。"
+  "notes": "复用六项必须原样调用 format_signal；只有新增九项走 format_studio（1 位小数）。短名一律不得含阿拉伯数字，否则报告数字门禁会让状态永久 degraded。",
+  "groups": [
+    "风险与情绪",
+    "量价与趋势"
+  ],
+  "trendValues": [
+    "rising",
+    "falling",
+    "flat",
+    null
+  ],
+  "trendEpsilon": "100 / PERCENTILE_BARS",
+  "percentileBars": 120,
+  "barsUsed": 200,
+  "trendSamples": [
+    {
+      "trend": "rising",
+      "current": 62.0,
+      "previous": 55.0,
+      "percentile": 71.0,
+      "previousPercentile": 44.0,
+      "reason": "分位抬升两步以上"
+    },
+    {
+      "trend": "falling",
+      "current": 41.0,
+      "previous": 55.0,
+      "percentile": 33.0,
+      "previousPercentile": 62.0,
+      "reason": "分位下降两步以上"
+    },
+    {
+      "trend": "flat",
+      "current": 50.4,
+      "previous": 50.1,
+      "percentile": 50.0,
+      "previousPercentile": 50.2,
+      "reason": "分位差在最小步长以内"
+    },
+    {
+      "trend": null,
+      "current": 50.0,
+      "previous": null,
+      "percentile": null,
+      "previousPercentile": null,
+      "reason": "无前值，不猜方向"
+    }
+  ]
 }

@@ -226,6 +226,10 @@ export function validateIndicatorStudio(
     '多视角指标目录顺序与契约不一致');
   requireCondition(studio.series && typeof studio.series === 'object',
     '多视角指标序列缺失');
+  // 可选增量：旧服务不返回时前端回落为序列长度，不拒绝（spec §16.1）。
+  requireCondition(studio.barsUsed === undefined
+    || (Number.isSafeInteger(studio.barsUsed) && studio.barsUsed >= 0),
+  '多视角指标根数无效');
   for (const key of STUDIO_KEYS) {
     const values = studio.series[key];
     requireCondition(Array.isArray(values) && values.length === count,

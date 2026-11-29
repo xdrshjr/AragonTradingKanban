@@ -15,6 +15,7 @@ import re
 from typing import Any
 
 from .indicator_studio import (
+    STUDIO_GROUPS,
     STUDIO_KEYS,
     STUDIO_SOURCE_ID,
     STUDIO_WEIGHTS_VERSION,
@@ -25,10 +26,13 @@ CAPTION = "指标全景｜"
 CHART_TITLE = "多视角指标走势｜"
 FALLBACK = "自动汇总；本次未获得完整的模型解读"
 NO_OBSERVATIONS = "本次行情不足以计算多视角指标"
+#: 六列：**分位不得删**——它是「当前读数在近期算什么水位」的唯一出口，
+#: `A16` 要用表格逐项核对分位（spec §15.3 P1-2）。`TableBlock` 允许 1–10 列。
 COLUMNS = (
-    ("label", "指标"), ("current", "当期"),
-    ("previous", "上一期"), ("percentile", "分位"),
+    ("label", "指标"), ("group", "分组"), ("current", "当期"),
+    ("previous", "上一期"), ("trend", "状态"), ("percentile", "分位"),
 )
+TREND_TEXT = {"rising": "上升", "falling": "下降", "flat": "持平"}
 REASONS = {
     "no_bars": "无行情",
     "short_history": "历史不足",
@@ -147,6 +151,11 @@ def _percentile_text(fact: dict) -> str:
     return f"{round(float(value), 1):g}"
 
 
+def _trend_text(fact: dict) -> str:
+    """`trend` → 中文；`None` 用破折号，绝不猜方向（与 UI 箭头同源）。"""
+    return TREND_TEXT.get(fact.get("trend") or "", "—")
+
+
 def _table(packet: dict, observations: list[dict]) -> dict:
     current = packet.get("sessionDate") or "无交易日"
     previous = packet.get("previousSessionDate") or "无前值"
@@ -164,8 +173,10 @@ def _table(packet: dict, observations: list[dict]) -> dict:
         "columns": [{"key": key, "label": title} for key, title in COLUMNS],
         "rows": [{
             "label": fact["label"],
+            "group": fact["group"],
             "current": fact["currentText"] or REASONS[fact["reason"]],
             "previous": fact["previousText"] or missing_previous,
+            "trend": _trend_text(fact),
             "percentile": _percentile_text(fact),
         } for fact in observations],
     }
@@ -207,6 +218,52 @@ def _chart(packet: dict) -> dict | None:
     }
 
 
+#: 交叉印证四态（spec §15.4）。`divergence20` 正号＝价格强、资金弱，
+#: 负号＝价格弱、资金强；`sentimentSpread` 正号＝风险偏好占优。
+#: **严禁**「同为正＝资金偏强」这类措辞——那会把背离线读反（P0-2）。
+CROSS_VALIDATION = {
+    (True, False): "同向印证：风险偏好占优，且价量同向、资金未见撤离",
+    (True, True): "同向印证：风险偏好占优，但价格强于资金，量能未跟上",
+    (False, True): "相互矛盾：避险占优，且资金弱于价格，双重承压",
+    (False, False): "相互矛盾：避险占优，但资金仍在价格之上，跌势缺乏量能确认",
+}
+
+
+def cross_validation(observations: dict[str, dict]) -> str | None:
+    """按冻结观测定四态；缺任一条线时返回 `None`，不猜。"""
+    spread = observations.get("sentimentSpread") or {}
+    divergence = observations.get("divergence20") or {}
+    left, right = spread.get("current"), divergence.get("current")
+    if left is None or right is None:
+        return None
+    return CROSS_VALIDATION[(left > 0, right > 0)]
+
+
+def _mentioned_shorts(body: str, available: list[dict]) -> list[str]:
+    """最长优先且每个短名只计一次（spec §15.2 P1-3）。
+
+    命中后把该片段从扫描串抹掉，否则「波动率分位」一句文案会同时命中
+    「波动率」与「波动率分位」，等于用一个词伪造跨组取证。
+    """
+    remaining = body
+    hits: list[str] = []
+    for fact in sorted(available, key=lambda item: len(item["short"]), reverse=True):
+        name = fact["short"]
+        if name and name in remaining:
+            hits.append(name)
+            remaining = remaining.replace(name, "\x00")
+    return hits
+
+
+def _covers_all_groups(hits: list[str], available: list[dict]) -> bool:
+    """点名的指标必须覆盖所有非空分组；缺组时自动放宽，不恒判失败（R15）。"""
+    by_name = {fact["short"]: fact.get("group") for fact in available}
+    present = {fact.get("group") for fact in available if fact.get("group")}
+    covered = {by_name.get(name) for name in hits}
+    required = [group for group in STUDIO_GROUPS if group in present]
+    return all(group in covered for group in required)
+
+
 def _valid_analysis(block: dict, available: list[dict]) -> bool:
     """与 `report_market_signals._valid_analysis` 同一组判据，只把来源换成 S15。"""
     if block.get("tone") != "insight" or set(block) != {"type", "tone", "title", "text"}:
@@ -217,8 +274,10 @@ def _valid_analysis(block: dict, available: list[dict]) -> bool:
     body = text.rstrip()[:-5]
     if re.search(r"\d", body):
         return False
-    names = [fact["short"] for fact in available]
-    return sum(name in body for name in names) >= min(2, len(names))
+    hits = _mentioned_shorts(body, available)
+    if len(hits) < min(2, len(available)):
+        return False
+    return _covers_all_groups(hits, available)
 
 
 def _comparison(fact: dict) -> str:
@@ -231,12 +290,18 @@ def _comparison(fact: dict) -> str:
     return f"{name}{'上升' if current > previous else '下降'}"
 
 
-def _analysis(candidates: list[dict], facts: list[dict]) -> tuple[dict, bool]:
+def _analysis(
+    candidates: list[dict], facts: list[dict],
+    observations: dict[str, dict] | None = None,
+) -> tuple[dict, bool]:
     available = [item for item in facts if item.get("current") is not None]
     if available and len(candidates) == 1 and _valid_analysis(candidates[0], available):
         return candidates[0], False
     if available:
         text = f"{FALLBACK}。较上一期，" + "，".join(map(_comparison, available))
+        cross = cross_validation(observations or {})
+        if cross:
+            text += f"；{cross}"
     else:
         reasons = dict.fromkeys(
             REASONS[fact["reason"]] for fact in facts
@@ -257,7 +322,7 @@ def assemble_indicator_studio(
     if not isinstance(blocks, list):
         raise ValueError("核心逻辑的 blocks 必须为数组")
     candidates = [block for block in blocks if _reserved_callout(block)]
-    callout, fallback = _analysis(candidates, observations)
+    callout, fallback = _analysis(candidates, observations, packet["observations"])
     kept = [
         block for block in blocks
         if not (_reserved_callout(block) or _reserved_table(block) or _reserved_chart(block))

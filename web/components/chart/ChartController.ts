@@ -29,6 +29,8 @@ type PaneName = 'main' | 'volume' | 'oscillator' | 'oscillator2' | 'oscillator3'
  * 首个沿用旧名 `oscillator`：DOM 类名、e2e 选择器与既有用例都锚在它上面。
  */
 const SLOT_PANES = ['oscillator', 'oscillator2', 'oscillator3'] as const;
+/** 副图槽位下标（0–2）；`main` / `volume` 不属于任何槽位。 */
+export type SlotIndex = 0 | 1 | 2;
 type Series = ISeriesApi<SeriesType>;
 interface Range { from: number; to: number }
 interface Pane {
@@ -82,6 +84,17 @@ export interface ChartControllerApi {
   snapshotRuntime: () => ChartRuntime;
   restoreRuntime: (runtime: ChartRuntime) => void;
   capturePanes: () => ChartPaneCapture[];
+  /**
+   * 固定轴域：忽略数据范围，超出的点被裁剪而不是把线压扁（spec §14.3 / R13）。
+   *
+   * `slot` 省略时作用于**当前交互的槽位**（没有交互过则为首个副图位）；
+   * 三副图并看时必须逐个推进，否则只有一张图拿到固定刻度（`A13`）。
+   * 传 `null` 表示**清除**该槽位的固定域，交还数据自适应——切换槽位时必需，
+   * 否则上一项指标的轴域会残留到新指标上。
+   */
+  setDomain: (domain: [number, number] | null, slot?: SlotIndex) => void;
+  /** 参考线：与网格同一次 clear→draw 周期内绘制，不新建图层（R14）。 */
+  setReferences: (refs: { value: number; label: string }[], slot?: SlotIndex) => void;
   refreshTheme: () => void;
   destroy: () => void;
 }
@@ -132,6 +145,9 @@ class ChartController implements ChartControllerApi {
   private syncing = false;
   private destroyed = false;
   private axisWidth = 72;
+  /** 槽位级呈现覆盖：由 `studioPaneModel` 算好后推进来，控制器不自算指标。 */
+  private slotDomains = new Map<number, [number, number]>();
+  private slotReferences = new Map<number, { value: number; label: string }[]>();
   private observer: ResizeObserver;
 
   constructor(private options: ControllerOptions) {
@@ -314,6 +330,17 @@ class ChartController implements ChartControllerApi {
   }
 
   private paneRange(pane: Pane): AutoscaleInfo | null {
+    // 呈现模型推来的固定轴域**先于任何数据判断**：目录决定轴域，数据只决定点
+    // 落在哪里（spec §14.3 规则 1）。放在「无有效值 → null」之后，会让整段
+    // 全空或短历史的副图丢掉固定刻度，正好丢在最需要它的时候。
+    const pushedSlot = this.slotIndex(pane);
+    const pushedDomain = pushedSlot >= 0
+      ? this.slotDomains.get(pushedSlot) : undefined;
+    if (pushedDomain) {
+      return {
+        priceRange: { minValue: pushedDomain[0], maxValue: pushedDomain[1] },
+      };
+    }
     const from = Math.max(0, Math.floor(this.viewport?.from ?? 0));
     const to = Math.min(this.dataset?.bars.length ?? 0,
       Math.ceil(this.viewport?.to ?? Infinity) + 1);
@@ -408,9 +435,12 @@ class ChartController implements ChartControllerApi {
     // 一条没有任何刻度提示的空副图，用户无从判断「80 算高还是低」（spec §4.5）。
     const definition = isStudioKey(key)
       ? studioDefinition(this.dataset?.chart, key) : undefined;
+    const slot = this.slotIndex(pane);
+    const pushed = slot >= 0 ? this.slotReferences.get(slot) : undefined;
     const studioLevels = definition ? studioReferences(definition) : undefined;
-    const prices = studioLevels?.length ? studioLevels
-      : (reference === undefined ? levels[key] : [reference]);
+    const prices = pushed?.length ? pushed.map(ref => ref.value)
+      : studioLevels?.length ? studioLevels
+        : (reference === undefined ? levels[key] : [reference]);
     if (!prices) return;
     pane.references.set(key, prices.map(price => line.createPriceLine({
       price, color: this.palette.text, lineStyle: LineStyle.Dashed,
@@ -752,6 +782,78 @@ class ChartController implements ChartControllerApi {
     const index = Math.min(low, Math.max(0, bars.length - 1));
     if (bars[index]?.ts !== ts) this.options.onMessage?.('视区边界已按新数据调整');
     return index;
+  }
+
+  /** 当前交互的槽位；没有交互过就用首个副图位。 */
+  private activeSlot(): number {
+    const pane = this.activePane ? this.panes.get(this.activePane) : undefined;
+    const slot = pane ? this.slotIndex(pane) : -1;
+    return slot >= 0 ? slot : 0;
+  }
+
+  /** 目标槽位：显式给定时用它，否则退回当前交互的槽位。 */
+  private resolveSlot(slot?: SlotIndex): number {
+    return slot ?? this.activeSlot();
+  }
+
+  setDomain(domain: [number, number] | null, slot?: SlotIndex) {
+    if (this.destroyed) return;
+    const target = this.resolveSlot(slot);
+    if (domain === null) {
+      this.slotDomains.delete(target);
+      this.repaintSlots();
+      return;
+    }
+    const [min, max] = domain;
+    if (!Number.isFinite(min) || !Number.isFinite(max) || max <= min) return;
+    this.slotDomains.set(target, [min, max]);
+    this.repaintSlots();
+  }
+
+  setReferences(refs: { value: number; label: string }[], slot?: SlotIndex) {
+    if (this.destroyed) return;
+    const target = this.resolveSlot(slot);
+    // 空数组不是「没给参考线」，而是「这一槽位不要参考线」：照样写入并清旧线，
+    // 否则切到自适应轴域的经典振荡槽位会留着上一项的刻度提示（spec §14.3）。
+    const kept = refs.filter(ref => Number.isFinite(ref.value));
+    this.slotReferences.set(target, kept);
+    const pane = this.panes.get(SLOT_PANES[target]!);
+    if (!pane) return;
+    // 参考线与网格共用同一次重绘：先摘旧线，再按新列表重建。
+    // 销毁必须走 `removePriceLine`——调 `lineWidth: 0` 不是合法取值，也删不掉线。
+    for (const [field, lines] of pane.references) {
+      const series = pane.series.get(field);
+      lines.forEach(line => series?.removePriceLine(line));
+      pane.references.delete(field);
+    }
+    if (!kept.length) {
+      // 空数组 = 撤掉这一槽位的推送覆盖，回落到目录自带的参考线（rsi14 的
+      // 30/70、kdjK 的 20/80、macd 的零轴）。只删不建会让经典副图丢掉刻度提示。
+      this.slotReferences.delete(target);
+      for (const field of this.keysFor(pane)) {
+        const series = pane.series.get(field);
+        if (series) this.addReferences(pane, field, series);
+      }
+      this.repaintSlots();
+      return;
+    }
+    // 一个槽位可能有多条绘制列（`macd` 展开成三条），逐条重建，
+    // 只挑第一条会静默丢掉其余列的参考线。
+    for (const field of this.keysFor(pane)) {
+      const series = pane.series.get(field);
+      if (series) this.addReferences(pane, field, series);
+    }
+    this.repaintSlots();
+  }
+
+  /** 槽位覆盖变化后重算轴域并重绘十字线，不重建 pane。 */
+  private repaintSlots() {
+    for (const pane of this.panes.values()) {
+      const slot = this.slotIndex(pane);
+      if (slot < 0) continue;
+      pane.chart.priceScale('right').applyOptions({ autoScale: true });
+    }
+    this.scheduleLayout();
   }
 
   capturePanes() {

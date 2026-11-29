@@ -1,7 +1,7 @@
 'use client';
 
 import {
-  forwardRef, useEffect, useImperativeHandle, useLayoutEffect,
+  forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useMemo,
   useRef, useState,
 } from 'react';
 import {
@@ -15,9 +15,14 @@ import type { ChartPreferences } from '@/lib/chartPreferences';
 import { activePanels } from '@/lib/chartPreferences';
 import { getSeriesToken, readChartPalette } from '@/lib/chartPalette';
 import { isMarketSignal } from '@/lib/marketSignals';
-import { isStudioKey, panelLabel } from '@/lib/indicatorStudio';
+import {
+  isReusedKey, isStudioKey, panelLabel, panelSeries, studioPercentile,
+  studioTrend, trendLabel,
+} from '@/lib/indicatorStudio';
 import { formatVolume } from '@/lib/chartFormat';
 import { useUiStore } from '@/lib/store';
+import { buildStudioPaneModel } from '@/lib/studioPaneModel';
+import type { SlotIndex } from './ChartController';
 import type { Bar, Indicators } from '@/lib/types';
 import {
   createController, type ChartControllerApi, type ChartRuntime,
@@ -117,6 +122,8 @@ const ChartGroup = forwardRef<CandleChartHandle, GroupProps>(
   function ChartGroup(props, ref) {
   const state = useNativeController(props);
   const { native, escape, controller } = state;
+  // 固定轴域与参考线由呈现模型逐槽推进；控制器只负责画，不自算指标。
+  useStudioPaneOverrides(controller, props.dataset, props.preferences);
 
   useImperativeHandle(ref, () => ({
     controller,
@@ -135,6 +142,59 @@ const ChartGroup = forwardRef<CandleChartHandle, GroupProps>(
     <ChartPanes props={props} native={state} />
   </ChartInteraction>;
 });
+
+/**
+ * 把三个槽位的呈现模型推给控制器：固定轴域 + 参考线（spec §14.1 / §16.3）。
+ *
+ * 呈现模型只搬目录与序列，不做坐标映射；横轴真源仍是控制器的 `Range` 视口。
+ * 复用六项（`market-signals/v1`）不推送轴域，沿用 v1 的旧契约（spec §14.3 规则 1）。
+ */
+function useStudioPaneOverrides(
+  controller: ChartControllerApi | null,
+  dataset: ChartDataset,
+  preferences: ChartPreferences,
+) {
+  // `activePanels` 的结果用 `useMemo` 固定身份：直接内联调用会让每次渲染都产生
+  // 新数组，效果随之重推并反复触发重绘（spec §14.7 资源约束）。
+  const panels = useMemo(() => activePanels(preferences), [preferences]);
+  useEffect(() => {
+    if (!controller) return;
+    panels.slice(0, 3).forEach((panel, position) => {
+      const slot = position as SlotIndex;
+      // 固定轴只作用于新增九项：复用六项沿用旧轴域，否则等于改 v1 契约。
+      const model = panel !== null && isStudioKey(panel)
+        && !isReusedKey(dataset.chart, panel)
+        ? buildStudioPaneModel(dataset.chart, panel, []) : null;
+      controller.setDomain(model ? model.domain : null, slot);
+      controller.setReferences(model ? model.references : [], slot);
+    });
+  }, [controller, dataset, panels]);
+}
+
+/**
+ * 槽位方向箭头。与报告表格「状态」列同源（`studioTrend` + `TREND_EPSILON`）。
+ *
+ * 分位按「截至该根」的窗口计算：用全序列算上一期分位会得到当期分位，
+ * `trend` 就恒为持平，方向箭头永远不动。
+ */
+function SlotTrend({ dataset, panel, index }: {
+  dataset: ChartDataset; panel: string; index: number;
+}) {
+  if (!isStudioKey(panel)) return null;
+  const series = panelSeries(dataset.chart, dataset.studio, panel);
+  const current = series[index] ?? null;
+  const previous = index > 0 ? series[index - 1] ?? null : null;
+  const trend = studioTrend(
+    current, previous,
+    studioPercentile(series.slice(0, index + 1), current),
+    studioPercentile(series.slice(0, index), previous),
+  );
+  if (trend === null) return null;
+  const mark = trend === 'rising' ? '\u2191'
+    : trend === 'falling' ? '\u2193' : '\u2192';
+  return <span className="chart-pane-trend" data-trend={trend}
+    title={trendLabel(trend)} aria-label={trendLabel(trend)}>{mark}</span>;
+}
 
 function ChartPanes({ props, native }: {
   props: GroupProps; native: NativeState;
@@ -174,33 +234,41 @@ function ChartPanes({ props, native }: {
           </ChartPane>
         </div>
         {/* 三个并列副图位（spec §4.5）。宿主容器始终挂载，控制器才有 DOM 可画；
-            空槽位只隐藏，不卸载，避免切换槽位时重建整张图。 */}
-        {slots.map(({ pane, ref, panel, size }) => {
-          const label = panel ? panelLabel(props.dataset.chart, panel) : '副图';
-          const visible = panel !== null;
-          return (
-            <div key={pane} hidden={!visible} data-slot-height={size}>
-              <ChartPane name={pane} label={label} ref={ref}>
-                <span tabIndex={visible ? 0 : undefined}
-                  aria-label={`${label}副图`} onKeyDown={event => {
-                    const last = props.dataset.bars.length - 1;
-                    const positions: Record<string, number> = {
-                      ArrowLeft: Math.max(0, index - 1),
-                      ArrowRight: Math.min(last, index + 1),
-                      Home: 0, End: last,
-                    };
-                    const next = positions[event.key];
-                    if (next === undefined || event.altKey
-                      || event.ctrlKey || event.metaKey) return;
-                    event.preventDefault();
-                    native.controller?.setSelection(next, 'keyboard');
-                  }}>
-                  {legend(getSlotReadoutKeys(panel))}
-                </span>
-              </ChartPane>
-            </div>
-          );
-        })}
+            空槽位只隐藏，不卸载，避免切换槽位时重建整张图。
+            `data-filled` 由非空槽位数驱动，空槽位**不占行**（spec §14.2）。 */}
+        <div className="chart-panes"
+          data-filled={slots.filter(slot => slot.panel !== null).length}>
+          {slots.map(({ pane, ref, panel, size }, position) => {
+            const label = panel ? panelLabel(props.dataset.chart, panel) : '副图';
+            const visible = panel !== null;
+            return (
+              <div key={pane} hidden={!visible} data-slot-height={size}>
+                <ChartPane name={pane} label={label} ref={ref}
+                  slot={position as 0 | 1 | 2}>
+                  <span tabIndex={visible ? 0 : undefined}
+                    aria-label={`${label}副图`} onKeyDown={event => {
+                      const last = props.dataset.bars.length - 1;
+                      const positions: Record<string, number> = {
+                        ArrowLeft: Math.max(0, index - 1),
+                        ArrowRight: Math.min(last, index + 1),
+                        Home: 0, End: last,
+                      };
+                      const next = positions[event.key];
+                      if (next === undefined || event.altKey
+                        || event.ctrlKey || event.metaKey) return;
+                      event.preventDefault();
+                      native.controller?.setSelection(next, 'keyboard');
+                    }}>
+                    {legend(getSlotReadoutKeys(panel))}
+                    {panel
+                      ? <SlotTrend dataset={props.dataset} panel={panel} index={index} />
+                      : null}
+                  </span>
+                </ChartPane>
+              </div>
+            );
+          })}
+        </div>
       </div>
   );
 }

@@ -197,9 +197,11 @@ describe('多视角副图位读数', () => {
     });
     const preferences = preferencesFor(['psy12', null, null]);
     const { unmount } = renderPanel(dataset, preferences, () => {}, 0);
-    // 首根读数为 40；分位仍按窗口内的全序列算，不随光标前移。
+    // 首根读数为 40；该根的分位窗口不足 120 根，按后端 `percentile_of` 的
+    // 「截至该根」口径为空，因此**不显示分位**——既不是 0 分位，也不能拿
+    // 全序列末 120 根冒充（那会让读数区与报告各算一套，spec §3.3 / §15.1）。
     expect(screen.getByTitle('40.00%')).toBeTruthy();
-    expect(screen.getByText('5 分位')).toBeTruthy();
+    expect(document.querySelector('.chart-studio-percentile')).toBeNull();
     unmount();
     render(
       <IndicatorStudioPanel dataset={dataset} preferences={preferences}

@@ -25,13 +25,18 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "api"))
 
 from app.services.indicator_studio import (  # noqa: E402
     MIN_BARS,
+    STUDIO,
     STUDIO_BARS,
     STUDIO_KEYS,
+    compute_indicator_studio,
     format_studio,
     percentile_of,
-    compute_indicator_studio,
+    studio_trend,
 )
 from app.services.market_data.base import BarRow  # noqa: E402
+
+#: `trend` → 中文，与报告表「状态」列、前端箭头同一份映射。
+TREND_TEXT = {"rising": "上升", "falling": "下降", "flat": "持平"}
 
 REQUIRED_COLUMNS = ("ts", "open", "high", "low", "close", "volume")
 
@@ -75,10 +80,23 @@ def describe(rows: list[BarRow]) -> list[tuple[str, str, str, str]]:
     return table
 
 
+def _row(key: str, cells: list[tuple[str, int]], group: str | None) -> str:
+    """按列规格拼一行：`cells` 是 (文本, 宽度)，宽度为负表示左对齐。"""
+    prefix = f"{key:<10}" + (f"{group:<12}" if group is not None else "")
+    return prefix + "".join(
+        f"{text:>{width}}" if width > 0 else f"{text:<{-width}}"
+        for text, width in cells
+    )
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="离线复算多视角指标两期读数")
     parser.add_argument("csv_path", type=Path)
     parser.add_argument("--market", default="CN", help="交易所本地日历时区，仅用于提示")
+    parser.add_argument(
+        "--with-group", action="store_true",
+        help="追加「分组 / 状态」两列，便于与报告六列表逐项核对",
+    )
     args = parser.parse_args(argv)
     if not args.csv_path.is_file():
         raise SystemExit(f"找不到 {args.csv_path}")
@@ -87,17 +105,32 @@ def main(argv: list[str] | None = None) -> int:
     if len(rows) < MIN_BARS:
         print(f"# 警告：少于 {MIN_BARS} 根，六条复合线为空是预期行为，不是缺陷")
     series = compute_indicator_studio(rows)
-    print(f"{'指标':<10}{'当期':>10}{'上一期':>10}{'分位':>8}")
+    # 列规格只在这里定义一次：表头与数据行共用，改列宽不会让两者错位。
+    numeric = [("当期", 10), ("上一期", 10), ("分位", 8)]
+    if args.with_group:
+        numeric.append(("状态", 6))
+    header = _row("指标", numeric, "分组" if args.with_group else None)
+    print(header)
     for key in STUDIO_KEYS:
         values = series[key]
         current = values[-1] if values else None
         previous = values[-2] if len(values) > 1 else None
         percentile = percentile_of(current, values, len(values) - 1) if values else None
-        print(
-            f"{key:<10}{format_studio(key, current) or '—':>10}"
-            f"{format_studio(key, previous) or '—':>10}"
-            f"{'—' if percentile is None else f'{percentile:.1f}':>8}",
-        )
+        current_text = format_studio(key, current) or "—"
+        previous_text = format_studio(key, previous) or "—"
+        percentile_text = "—" if percentile is None else f"{percentile:.1f}"
+        cells = [current_text, previous_text, percentile_text]
+        if args.with_group:
+            previous_percentile = (
+                percentile_of(previous, values, len(values) - 2)
+                if len(values) > 1 else None
+            )
+            trend = studio_trend(
+                current, previous, percentile, previous_percentile,
+            )
+            cells.append(TREND_TEXT.get(trend or "", "—"))
+        print(_row(key, list(zip(cells, [width for _, width in numeric])),
+            STUDIO[key].group if args.with_group else None))
     return 0
 
 

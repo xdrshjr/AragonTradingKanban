@@ -180,6 +180,13 @@ export interface IndicatorStudio {
   weightsVersion: string;
   definitions: StudioDefinition[];
   series: Record<StudioKey, (number | null)[]>;
+  /**
+   * 未裁切时参与计算的根数（与快照 `barsUsed` 同义，spec §16.1）。
+   *
+   * 只用它做「需要 N 根」文案：`series` 已按 `range` 裁切，**任何减法都是错的**。
+   * 旧服务不返回时回落为序列长度。
+   */
+  barsUsed?: number;
 }
 
 export interface ChartDetails {

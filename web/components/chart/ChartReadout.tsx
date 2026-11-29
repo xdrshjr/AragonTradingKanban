@@ -8,7 +8,7 @@ import type { MarketSignalKey, StudioKey } from '@/lib/types';
 import { activePanels, type ChartPanel } from '@/lib/chartPreferences';
 import {
   formatStudio, isStudioKey, panelSeries, studioDefinition, studioMeaning,
-  studioMissingReason, studioPercentile,
+  studioMissingReason, studioPercentile, studioTrend, trendLabel,
 } from '@/lib/indicatorStudio';
 import {
   formatMarketSignal, indicatorValue, isMarketSignal, MARKET_SIGNALS,
@@ -248,9 +248,18 @@ function StudioPercentile({
   if (panel === null || !isStudioKey(panel)) return null;
   const series = dataset.studio?.series?.[panel] ?? [];
   const value = series[index] ?? null;
-  const percentile = studioPercentile(series, value);
+  // 分位窗口必须**截至该根**：后端 `percentile_of` 取的是 `series[i-119 .. i]`，
+  // 而 `studioPercentile` 默认取全序列末 120 根。光标停在历史某根时两者会算出
+  // 不同数字，屏幕上就出现「分位数与箭头方向各说各话」（spec §3.3 / §15.1）。
+  const percentile = studioPercentile(series.slice(0, index + 1), value);
   if (percentile === null) return null;
   const position = Math.min(100, Math.max(0, percentile));
+  // 方向与报告「状态」列同源，窗口口径与上面完全一致。
+  const previous = index > 0 ? series[index - 1] ?? null : null;
+  const trend = studioTrend(
+    value, previous,
+    percentile, studioPercentile(series.slice(0, index), previous),
+  );
   return (
     <div className="chart-readout-percentile"
       role="img"
@@ -261,6 +270,12 @@ function StudioPercentile({
         <span className="chart-readout-percentile-mark"
           style={{ left: `${position}%` }} />
       </span>
+      {trend !== null ? (
+        <small className="chart-pane-trend" data-trend={trend}
+          aria-label={trendLabel(trend)}>
+          {trend === 'rising' ? '↑' : trend === 'falling' ? '↓' : '→'}
+        </small>
+      ) : null}
       <small className="num">{Math.round(percentile)} 分位</small>
     </div>
   );

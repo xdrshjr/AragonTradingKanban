@@ -608,10 +608,27 @@ button {
   gap: 8px; color: var(--text-secondary); }
 .chart-settings-select select { background: var(--bg-surface-1);
   border: 1px solid var(--border-control); padding: 4px; }
+/* 三个并列副图位：比例网格。空槽位不占行，`data-filled` 驱动行数与比例。 */
+.chart-panes { display: grid; gap: 4px; min-width: 0; }
+.chart-panes[data-filled='1'] { grid-template-rows: minmax(96px, 1fr); }
+.chart-panes[data-filled='2'] { grid-template-rows: 3fr 2fr; }
+.chart-panes[data-filled='3'] { grid-template-rows: 3fr 2fr 2fr; }
+/* 高度归属唯一：只给外层盒子，pane 内高由 controller 的 paneMinHeight 决定。 */
+.chart-panes > div { min-width: 0; min-height: 0; }
+/* 图例面板：只排布文字行，**不给 pane 内高**（P1-5 高度归属唯一），
+   因此这里不再有旧的 `data-height` 固定像素规则。 */
 .chart-studio-panels { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
 .chart-studio-slot { border-top: 1px solid var(--border-subtle); padding-top: 5px; }
-.chart-studio-slot[data-height='3'] { min-height: 96px; }
-.chart-studio-slot[data-height='2'] { min-height: 64px; }
+.chart-pane-trend { margin-left: 2px; font-variant-numeric: tabular-nums; }
+.chart-pane-trend[data-trend='rising'] { color: var(--chart-up); }
+.chart-pane-trend[data-trend='falling'] { color: var(--chart-down); }
+.chart-pane-trend[data-trend='flat'] { color: var(--text-tertiary); }
+.chart-studio-empty { display: grid; gap: 4px; padding: 6px 8px 10px;
+  border-top: 1px dashed var(--border-subtle); }
+.chart-studio-empty p { font-size: 10px; color: var(--text-tertiary); }
+.chart-studio-empty-grid { position: relative; height: 44px; }
+.chart-studio-empty-grid i { position: absolute; inset-inline: 0; height: 0;
+  border-top: 1px dashed var(--border-subtle); }
 .chart-studio-slot-head { display: flex; align-items: center; gap: 8px; font-size: 11px; }
 .chart-studio-slot-head strong { color: var(--text-primary); font-weight: 600; }
 .chart-studio-value { color: var(--text-primary); }
@@ -639,6 +656,12 @@ button {
 .chart-settings-hint { margin-top: 4px; font-size: 10px; color: var(--text-tertiary); }
 .chart-expanded-target { overflow: hidden; border-radius: var(--radius-lg); }
 .chart-expanded .chart-pane-main .chart-pane-canvas { height: 36dvh; }
+@media (max-width: 480px) {
+  /* 小屏上比例带来的信息密度差异小于可读性损失，改为等分（spec §14.2 / A17）。 */
+  .chart-panes[data-filled='1'] { grid-template-rows: minmax(72px, 1fr); }
+  .chart-panes[data-filled='2'] { grid-template-rows: repeat(2, minmax(72px, 1fr)); }
+  .chart-panes[data-filled='3'] { grid-template-rows: repeat(3, minmax(72px, 1fr)); }
+}
 @media (max-width: 560px) {
   .chart-readout-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .chart-readout-indicators { gap: 4px 9px; }

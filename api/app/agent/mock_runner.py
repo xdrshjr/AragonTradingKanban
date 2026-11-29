@@ -20,6 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from ..logging import get_logger
+from ..services.report_indicator_studio import cross_validation
 from .mock_depth import depth_sections, load_depth_files
 from .runner_base import AgentError, AgentEvent, AgentEventType, AgentRequest, AgentResult, AgentUsage
 
@@ -279,32 +280,56 @@ def _market_analysis(snapshot: dict[str, Any]) -> list[dict[str, str]]:
 
 
 def _studio_analysis(snapshot: dict[str, Any]) -> list[dict[str, str]]:
-    """示例模式的定性解读；数字门禁与 `_valid_analysis` 的judge 完全一致。"""
+    """示例模式的定性解读：跨组取证 + 交叉印证，与 `_valid_analysis` 同判据。
+
+    只取两组各一项，保证「两个角度」不是同一个角度说两遍（spec §15.2）。
+    """
     packet = snapshot.get("indicatorStudio") or {}
     if packet.get("version") != "indicator-studio/v1":
         return []
     observations = packet.get("observations") or {}
-    descriptions = []
+    picks: list[dict[str, Any]] = []
+    seen_groups: set[str] = set()
     for fact in observations.values():
-        current, previous = fact.get("current"), fact.get("previous")
-        if current is None:
+        if fact.get("current") is None:
             continue
+        group = fact.get("group")
+        if group in seen_groups:
+            continue
+        seen_groups.add(group)
+        picks.append(fact)
+        if len(picks) == 2:
+            break
+    if not picks:
+        return []
+    descriptions = []
+    for fact in picks:
+        current, previous = fact.get("current"), fact.get("previous")
         if previous is None:
             change = "已有当期观察，暂无前值可比"
-        elif previous == current:
+        elif fact.get("trend") == "flat":
             change = "与上一期持平"
+        elif fact.get("trend") == "rising":
+            change = "较上一期上升"
+        elif fact.get("trend") == "falling":
+            change = "较上一期下降"
         else:
             change = "较上一期上升" if current > previous else "较上一期下降"
         descriptions.append(str(fact.get("short")) + change)
-        if len(descriptions) == 2:
-            break
-    if not descriptions:
-        return []
-    condition = "多角度读数需要相互印证，单一视角不足以确认趋势。"
     return [{
         "type": "callout", "title": "多视角指标", "tone": "insight",
-        "text": "示例：从风险与情绪两个角度看，" + "，".join(descriptions) + "。" + condition + "[S15]",
+        "text": "示例：从风险与情绪、量价与趋势两个角度看，"
+        + "，".join(descriptions) + "。" + _studio_cross_sentence(observations) + "[S15]",
     }]
+
+
+def _studio_cross_sentence(observations: dict[str, Any]) -> str:
+    """四态措辞直接复用后端 `cross_validation`，确保示例与正式报告逐字同源。
+
+    这里**不复制**那张四态表：两份真源一旦漂移，示例模式就会演示出与正式
+    报告不同的结论，`A16` 的核对流程随即失去意义（spec §15.4）。
+    """
+    return cross_validation(observations) or "多角度读数需要相互印证，单一视角不足以确认趋势。"
 
 
 def build_mock_document(

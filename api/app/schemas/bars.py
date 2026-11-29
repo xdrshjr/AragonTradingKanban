@@ -183,6 +183,10 @@ class IndicatorStudioOut(BaseModel):
     weightsVersion: str
     definitions: list[StudioDefinitionOut] = Field(min_length=15, max_length=15)
     series: IndicatorStudioSeriesOut
+    #: 未裁切时参与计算的根数。前端只用它做「需要 N 根」文案，
+    #: **不做任何减法**——`series` 已按 `range` 裁切，反推必然是错的
+    #: （spec §16.1 P1-7）。旧服务不返回时前端回落为序列长度。
+    barsUsed: int | None = Field(default=None, ge=0)
 
 
 class ChartDetailsOut(BaseModel):

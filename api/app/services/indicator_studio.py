@@ -28,6 +28,12 @@ PERCENTILE_BARS = 120
 #: 有限值占比低于 80%（即 < 96 根）时整项 null，不外插、不回填。
 PERCENTILE_MIN_FINITE = math.ceil(0.8 * PERCENTILE_BARS)
 
+#: `trend` 的 `flat` 阈值 = 分位的最小步长。分位量纲是 0–100，
+#: 窗恒 120 根，故单步是 `100 / 120 ≈ 0.833`。写成表达式而非小数：
+#: 取 `1 / 120 ≈ 0.0083` 会让 `flat` 永不成立，每次抖动都翻转成升/降
+#: （spec §15.1 P0-1 / R16）。
+TREND_EPSILON = 100 / PERCENTILE_BARS
+
 #: `drawdown60` 的首个可用位置；`MIN_BARS` 由它推导，改窗长必须同步改这里。
 DRAWDOWN_FIRST = 59
 MIN_BARS = DRAWDOWN_FIRST + PERCENTILE_BARS + 11
@@ -44,6 +50,10 @@ STUDIO_ORIGIN = VERSION
 
 _GROUP_RISK = "风险与情绪"
 _GROUP_TREND = "量价与趋势"
+
+#: 只有两个分组。`macd` / `rsi14` / `kdjK` 是 `dataset.indicators` 的经典
+#: 振荡三件，不属于 15 项 studio 观测，不得给它们编分组（spec §15.1 P1-4）。
+STUDIO_GROUPS: tuple[str, ...] = (_GROUP_RISK, _GROUP_TREND)
 
 _UNIT_SUFFIX = {"percent": "%", "multiple": "倍", "ratio": "", "index": ""}
 
@@ -535,6 +545,33 @@ def _report_series(
     }
 
 
+def studio_trend(
+    current: float | None,
+    previous: float | None,
+    percentile: float | None,
+    previous_percentile: float | None,
+) -> str | None:
+    """变化方向：优先按分位差（同量纲、跨指标可比），无分位时退回原始值差。
+
+    `previous` 为空则返回 `None`——没有可比基期就不猜方向（spec §15.1）。
+    `flat` 的阈值是 `TREND_EPSILON`，即分位的最小步长，天然抑制亚步长抖动。
+    """
+    if current is None or previous is None:
+        return None
+    if (
+        percentile is not None and previous_percentile is not None
+        and math.isfinite(percentile) and math.isfinite(previous_percentile)
+    ):
+        delta = percentile - previous_percentile
+    else:
+        delta = current - previous
+    if not math.isfinite(delta):
+        return None
+    if abs(delta) <= TREND_EPSILON:
+        return "flat"
+    return "rising" if delta > 0 else "falling"
+
+
 def studio_observations(
     rows: list[BarRow], source: str, market: str,
 ) -> dict[str, Any]:
@@ -547,15 +584,23 @@ def studio_observations(
         values = series[key]
         current = values[-1] if values else None
         previous = values[-2] if len(values) > 1 else None
+        percentile = percentile_of(
+            current, values, len(values) - 1,
+        ) if values else None
+        previous_percentile = percentile_of(
+            previous, values, len(values) - 2,
+        ) if len(values) > 1 else None
         observations[key] = {
             "label": definition.label,
             "short": definition.short,
             "unit": definition.unit,
+            "group": definition.group,
             "current": current,
             "previous": previous,
-            "percentile": percentile_of(
-                current, values, len(values) - 1,
-            ) if values else None,
+            "percentile": percentile,
+            "trend": studio_trend(
+                current, previous, percentile, previous_percentile,
+            ),
             "currentText": format_studio(key, current),
             "previousText": format_studio(key, previous),
             "reason": _reason(window, definition, current),

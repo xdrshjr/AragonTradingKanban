@@ -259,6 +259,9 @@ def _chart_details(
                 StudioDefinitionOut(**item) for item in studio_definitions()
             ],
             series=IndicatorStudioSeriesOut(**studio),
+            # `count` 是未裁切时真正参与计算的根数（已扣除首残桶），
+            # 与快照 `barsUsed` 同义；`series` 随后按 `range` 裁切，两者不可互推。
+            barsUsed=count,
         ),
         warmupBarsCount=count - displayed_count,
         historyLimited=not cache.bars_cover(history.rows, start),

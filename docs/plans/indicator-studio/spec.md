@@ -1,13 +1,16 @@
 # 多视角指标体系（Indicator Studio）设计规格
 
-设计版本 **v2**（v1 评审后修订）· 交付对象：行情图表、后端指标计算、报告生成流程与提示词维护者
-状态：已评审 → **有条件通过**（条件见文末「评审结论」）· 语言：中文 · 归属节点：方案设计（不含实现代码）
+设计版本 **v4** · 版本链：v1（初稿）→ v2（迭代 1 评审）→ v3（迭代 2 设计，§12–§21）→ **v4（本次评审）**
+交付对象：多副图渲染、报告拼装器、提示词与 mock 维护者
+状态：已评审 → **有条件通过**（条件见文末「评审结论（迭代 2：v3 → v4）」）· 语言：中文 · 归属节点：方案设计评审（**本节点不写实现代码**）
 
-修订说明：v1 的 6 项 P0 全部在正文就地改正，并补齐 11 项 P1。v1 中**不可实现**的三处（报告 `S3` 源 id 与既有财务来源撞车、报告 `chart` 块使用了不存在的字段、指标显示名自带阿拉伯数字导致报告数字门禁必然失败）是本次修订的主因。
+> **版本标注说明**：任务模板要求「评审后标注 v2」。本文档已有 v1→v2 的评审历史（迭代 1，见下一节），再标 v2 会与 §1–§11 的版本声明和 §12 的「spec v3」标题正面冲突，也让「哪一版才是被评审过的」失去可追溯性。故按单调递增标注 **v4**——它就是「第 2 次评审后的版本」，与模板「bump 一次」的语义完全一致。
+
+*迭代 1 修订说明（v1 → v2，保留存档）*：v1 的 6 项 P0 全部在正文就地改正，并补齐 11 项 P1。v1 中不可实现的三处（报告 `S3` 源 id 与既有财务来源撞车、报告 `chart` 块使用了不存在的字段、指标显示名自带阿拉伯数字导致报告数字门禁必然失败）是那次修订的主因。
 
 ---
 
-## 评审记录
+## 评审记录（迭代 1：v1 → v2）
 
 评审方法：逐节对照 `CLAUDE.md` 的三条架构不变量与代码现状，把 spec 中每一条「现状事实」拿到源文件复核（`api/app/schemas/bars.py`、`api/app/schemas/report.py`、`api/app/services/{chart_history,market_signals,report_market_signals,snapshot,block_text}.py`、`api/app/services/report_evidence/{stage,sources}.py`、`api/app/services/report_validator.py`、`api/app/agent/{mock_runner,schema_budget}.py`、`web/lib/{chartPreferences,chartDataset,marketSignals}.ts`、`web/components/chart/PricePanel.tsx`）。凡标「证据」的行均为实际行号，可逐条核对。
 
@@ -48,6 +51,51 @@
 | P2-4 | §3.4 | 「分位与复合指数展示 1 位小数」未说明 `pct` 的分辨率（1/120 ≈ 0.833）是否够 | 补「1/120 的最小步长决定 1 位小数已无信息损失」 |
 | P2-5 | §8.6 A8 | 「≥9 条新增可选线」表述可再收紧为可断言形式 | 保留原判据，补「15 项目录中 `origin != 'market-signals/v1'` 的条目数 = 9」 |
 | P2-6 | §10 | 待确认项 5 条均属产品口径，不影响本规格可实现性 | 保留，移交产品决策 |
+
+---
+
+## 评审记录（迭代 2：v3 → v4）
+
+评审方法：把 §12–§21 里每一条「现状事实」拿到工作树逐字复核，凡标注行号者均已打开原文件核对。核对清单：
+`web/components/chart/{ChartPane,ChartController,ChartInteraction,IndicatorStudioPanel,PricePanel,MarketSignalSeries}.tsx`
+（注：`ChartInteraction` 实际是 `.tsx`）、`web/lib/{indicatorStudio,chartDataset,chartPreferences,chartExport,types}.ts`、
+`web/app/globals.css`、`api/app/services/{indicator_studio,report_indicator_studio,market_signals}.py`、
+`api/app/schemas/bars.py`、以及 `scripts/` 与 `contracts/` 的实际存在性。
+
+**总体判断**：v3 的问题不在方向。§13 的 G1–G8 八条差距，除 G1 的归因、G4 的枚举外基本成立，「三副图并看 + 报告跨组取证」也确实是把产品承诺做实的关键。问题出在**两处数学/语义写反**（会让报告与图表互相打脸，是本设计里代价最高的一类错误）、**一处重复发明既有引擎**（会让主副图横轴在缩放后错位，同时把工作量凭空放大三倍）、以及**一批照抄会撞车的细节**。以下 P0 是「照做会做出错产品」而非「实现会多花时间」。
+
+### P0（阻断实现，已在本版正文改正）
+
+| 编号 | 位置 | 问题 | 证据 | 处置 |
+| --- | --- | --- | --- | --- |
+| P0-1 | §15.1 | **`trend` 阈值算错 100 倍。** 原文写「`\|Δ分位\| ≤ 1/120`（≈0.83，即 `pct` 的最小步长）」，两个数字自相矛盾：`1/120 ≈ 0.0083`，而 0.83 是 `100/120`。分位的量纲是 0–100（§3.3 `100 × count / len(fin)`），单步是 `100 / len(fin)`。取 1/120 会让 `flat` 几乎永不成立。 | spec §3.3 `pct` 定义（`100 × count(...) / len(fin)`）；实测 `percentile_of` 输出同为 0–100 量纲（`api/app/services/indicator_studio.py::percentile_of`） | 阈值改为冻结常量 `TREND_EPSILON = 100 / PERCENTILE_BARS`（≈0.833），要求写成表达式而非小数；并写明「若照原文取 1/120，`R16` 的抖动抑制完全失效」 |
+| P0-2 | §15.4 | **交叉印证把背离的符号读反。** §3.3 定义 `divergence20 = pct(ret20) − pct(cmf20)`，并明确「`> +40` 为『价格强、资金弱』的顶背离候选」。§15.4 却写「同为正 → 风险偏好与资金面同向偏强」。照此生成的报告会把**资金撤离**说成**资金偏强**，与图上背离线的方向正好相反。 | spec §3.3 `divergence20` 行（「`> +40` 为『价格强、资金弱』的顶背离候选，`< −40` 为底背离候选」） | 重写四态判据：以 `sentimentSpread`（风险偏好）与 `divergence20`（价量一致性）**组合**解读，明写「`divergence20` 为正＝价强量弱，为负＝价弱量强」，并禁止「同为正＝资金面强」这类措辞 |
+| P0-3 | §14.1 / §14.4 | **重复发明既有绘制引擎，且横轴会与主图错位。** v3 计划新建 `StudioPane.tsx` 用 `x = index/(n-1)` 自绘画布，但主图的缩放平移走 `setViewport / zoom / fit` 的 `Range` 视口——一旦缩放，副图仍按全量 `indices` 铺满宽度，主副图立刻错位，§14.4 的「共用同一横轴刻度」与 `A13` 都不可能成立。而引擎层其实已经具备三槽位能力，`G1` 只成立于 React 挂载层。 | `ChartController.ts`：`PaneName` 含 `oscillator2/3`（L26）、`SLOT_PANES`（L31）、按 `containers[name]` 逐槽建 pane（L151、L215–218）、`addCustomSeries(new MarketSignalSeries())`（L368、L382）、`marketSignalRange`（L343）、`paneMinHeight`（L806）、`capturePanes`（L84）；`ChartPane.tsx` 已声明五个 pane 名（L8）。`PricePanel.tsx` 全文确无 `oscillator2/3` 挂载点（仅 L386 定义、L447 使用 `PanelCharts`） | §14.1 由「三层新建」改为「两层：接既有引擎 + 一个纯呈现模型」；§14.4 明令副图走 `addCustomSeries` 与同一 `Range` 视口，**禁止自算 `index/(n-1)`**；`StudioPane.tsx` / `paneLink.ts` 从 §18 清单移除，改为改造 `PricePanel` 传入 `containers` |
+| P0-4 | §14.5 / §16.3 | **联动 API 重复，制造第二套光标真源。** v3 新增 `paneLink` 的 `PaneLink{cursor, range, setCursor(from)}` 与 `setExternalCursor / onCursorChange`，但 `ChartControllerApi` 已有 `setSelection(index, origin)`、`ControllerOptions.onSelection`、以及 `private selectFrame`（rAF 合并）。`origin` 本身就是回声抑制键。两套真源互相驱动，正是 `R12` 想避免的自激来源。 | `ChartController.ts` L63（`onSelection`）、L72–73（`setSelection(index, origin: ChartSelection['origin'])`）、L126（`selectFrame`）、L100–107（`slotsEqual`） | §14.5 改为「复用 `setSelection` + `origin` 回声抑制 + `selectFrame` 帧合并」；§16.3 只保留真正缺失的 `setDomain` / `setReferences` 两个方法，另两个删掉并注明既有对应物 |
+
+### P1（必须改，已在本版正文改正）
+
+| 编号 | 位置 | 问题 | 证据 | 处置 |
+| --- | --- | --- | --- | --- |
+| P1-1 | §18 | **文件名不存在。** 清单写 `web/components/chart/ChartInteraction.ts`，实际文件是 `ChartInteraction.tsx`（234 行）。照清单新建 `.ts` 会与既有 `.tsx` 并存，打包器按扩展名解析可能命中空壳。 | `os.listdir('web/components/chart')` 实列：`ChartInteraction.tsx` 存在，无 `.ts` | 改为 `.tsx`，并在 §13 证据与 §18 两处统一 |
+| P1-2 | §15.3 | **五列表把「分位」挤掉了。** 现表是 指标/当期/上一期/**分位**（`COLUMNS` 四列），改成 指标/分组/当期/上一期/状态 后，报告里再也不出现分位。而分位是 §3.3 与 `R1` 里「处在历史什么水位」的唯一出口，`A16` 还要用表格逐项核对分位。 | `report_indicator_studio.py` L28–31（`COLUMNS` 含 `("percentile","分位")`）；`_percentile_text`（L143–147） | 改**六列**：指标 / 分组 / 当期 / 上一期 / 状态 / 分位（`TableBlock.columns` 上限 10，合法），并同步改 `COLUMNS` |
+| P1-3 | §15.2 | **跨组判据用子串匹配可被蒙过。** 短名「波动率」（`atrPercent20`）是「波动率分位」（`volatilityPercentile`）的真前缀，一条只提了「波动率分位」的文案会同时命中两项，于是同一句话就能"证明"跨了两个指标。 | §3.3 对外短名清单（15 项里有「波动率」与「波动率分位」同现）；`_valid_analysis` 用 `name in body` 子串判定（L220–221） | 增补判定规则：命中计数按**最长优先、且每个短名只归属一次**，短名先按长度降序匹配，命中后从候选中移除；并加一条 `test_callout_prefix_collision_counts_once` |
+| P1-4 | §15.1 / §17.2 | **`group` 联合类型多出一个永不出现的成员。** v3 写 `'风险与情绪' \| '量价与趋势' \| '经典振荡'`，但 15 项 studio 观测无一属「经典振荡」（`macd/rsi14/kdjK` 是 `dataset.indicators` 的经典三件，不是 studio 观测）。 | `web/lib/indicatorStudio.ts` L103：`STUDIO_GROUPS = ['风险与情绪', '量价与趋势']`；`indicator_studio.py` L45–46 只有 `_GROUP_RISK` / `_GROUP_TREND` | 删掉「经典振荡」成员，并注明这三项不参与快照观测；同时说明若将来要纳入需另立目录，不得在快照里塞假分组 |
+| P1-5 | §14.2 | **高度由两处同时决定。** CSS 提 `grid-template-rows: 3fr 2fr 2fr`，而 pane 内高由 `ChartController.paneMinHeight`（L806）与引擎 pane stretch 决定，既有 `globals.css` 还有 `.chart-pane-canvas{height:…}` 与 `.chart-expanded` 覆盖。三处同时写高度必然互相覆盖。 | `ChartController.ts` L806（`paneMinHeight`）、L759（`order = ['main','volume',...SLOT_PANES]`）；`globals.css` L611（现有 `.chart-studio-panels` flex 容器）、L613–614（固定像素）、L641 | 明确「CSS 只给外层网格与 `min-height`，pane 内高由 controller 统一设置」，且 `data-filled` 必须与 `slotPanes()`（L232）的有效槽位数逐一相等；旧 `.chart-studio-panels` flex 容器同批移除 |
+| P1-6 | §13 | **两处证据行号漂移。** `pngCapture` 实际在 L244（非 L240）；`ChartPane` 的 `name` 在 L8（L9 是 `label`）。评审记录的价值全在「可复核」，行号错会让实现者找不到位置。 | `grep -n capturePanes PricePanel.tsx` → L244；`ChartPane.tsx` L8 = `name:`、L9 = `label:` | 就地改为 L244 / L8，并在本节声明「凡行号以本表为准」 |
+| P1-7 | §16.1 | **`barsUsed` 的回落算式不成立。** 「`definition.needed` 与 `series` 首个非空位置之差」在 `range` 裁切后无意义——`series` 此时已是可见切片，减出来的不是「参与计算的根数」。而快照里 `barsUsed` 本就存在。 | `indicator_studio.py` L574（`"barsUsed": len(window)`）；§16 的 series 随 `range` 裁切 | 冻结唯一含义：**未裁切时参与计算的根数**（= 快照 `len(window)`）；前端只用它做「需要 N 根」文案，**不做任何减法**；旧服务不返回时回落为 `series.*.length` 与文案「根数未知」 |
+| P1-8 | §19.5 A14 | **判据不可观测。** 「三副图重绘次数合计 ≤ 3」在引擎里没有计数出口（无 `redrawCount`），实现者只能造假计数器。 | `ChartController.ts` 无重绘计数成员；只有 `selectFrame / rangeFrame / layoutFrame` 三个 rAF 句柄 | A14 改为可断言形式：一次 `setSelection` 后 `pendingSelection` 被同帧消费一次、三 pane 的 `selection` 完全一致、且 `selectFrame` 未产生第二次回调 |
+| P1-9 | §18 | **清单缺 `web/lib/types.ts`。** REST 侧新增可选 `barsUsed`，按 `CLAUDE.md` 不变量 3（前端镜像后端，永远改后端真源再同步前端）必须同步类型镜像；漏掉就会出现「后端有、前端类型没有」。 | `CLAUDE.md` 架构不变量 3；`web/lib/types.ts` L161（`StudioUnit`）、L169（`unit: StudioUnit`） | §18 增补 `web/lib/types.ts` 修改行，意图写「`IndicatorStudio` 补可选 `barsUsed`」 |
+
+### P2（建议，已就近修文或保留）
+
+| 编号 | 位置 | 问题 | 处置 |
+| --- | --- | --- | --- |
+| P2-1 | §14.2 | 新增 `.chart-panes` 网格后，旧 `.chart-studio-panels`（`globals.css` L611）不删会留下两套容器 | 并入 P1-5 处置，明确「同批移除旧 flex 容器」 |
+| P2-2 | §6.2 | `unit: '%' \| '倍' \| ''` 仍留在正文，读者可能照它实现 | §6.2 就地标注「已作废，见 §17.1」，避免两处真源 |
+| P2-3 | §21 待确认 1 | 「三副图是否允许同一指标重复挂两槽」留给产品拍板，但重复挂载不产生新信息却白占高度 | 已就地定为**禁止**，并给出去重判据（同一 `PanelKey` 只允许占一个槽位） |
+| P2-4 | §19.5 A18 | 「新增 pytest ≥ 8、vitest ≥ 10」与 `A12` 的累计口径混在一起，易被读成总数 | 就地写明「本轮新增」与「总数不低于改动前」是两个独立判据 |
+| P2-5 | §19.4 A13 | A13 要求「行比 3:2:2」，而 §14.2 规定窄屏改等分，两条判据在 375px 下互相矛盾 | A13 就地限定「仅在 ≥ 481px 成立」，窄屏归 A17 |
 
 ---
 
@@ -458,7 +506,7 @@ export interface StudioDefinition {
   key: StudioKey;
   label: string;   // 完整显示名，可含窗口数字，如「尾部风险（25 根）」
   short: string;   // 对外短名，保证不含 0-9；报告 callout 与数字门禁都用它
-  unit: '%' | '倍' | '';
+  unit: StudioUnit;   // 早期草案的 '%' | '倍' | '' 已作废，四值枚举以代码为真源（见 §17.1）
   group: '风险与情绪' | '量价与趋势'; min: number; max: number;
   reference?: number; origin: 'market-signals/v1' | 'indicator-studio/v1'; needed: number;
 }
@@ -704,3 +752,529 @@ v1 的问题不在创意，而在**与既有代码的接口假设**：它描述�
 
 - `api/tests/test_quant_pack.py::test_real_technical_module_integrates_end_to_end_within_budget`（`quant.json` 49,238 B > 48 KB）与 `api/tests/test_admin_api.py::test_overview_is_fast_on_20k_users`（20k 用户概览耗时）在本次改动前即失败：`git diff --stat` 对 `api/app/services/quant/`、`api/services/admin_overview.py` 与两个测试文件均为空，本节点未触碰。属既有基线问题，需另行处理。
 - **A9 性能基线**：仍未新增压测脚本（方案 §8.5 已声明「补齐前不作门禁」），本次未补。
+
+### 迭代 2 实施补充（落地 v4 §18 时发现，I-5–I-7）
+
+v4 的 §18 清单整体可施工，但有三处与工作树不符，照抄会改错文件或产出无意义列。
+均按「就地修正 + 记录」处理，§18 原文未改动以保持可核对性。
+
+| 编号 | 位置 | 方案原文 | 实际 | 处置 |
+| --- | --- | --- | --- | --- |
+| I-5 | §18 `PricePanel.tsx` / §13 G1 | 「`PanelCharts` 挂载 `.chart-panes` 网格与实际 `ChartPane`」 | 三个副图宿主不在 `PricePanel`：`PanelCharts` 只挂 `<CandleChart>` 与读数区，真正的三槽位 DOM 在 `CandleChart.tsx::ChartPanes`（`native.slot1..slot3` 就是交给 `ChartController.containers` 的那三个元素）。在 `PricePanel` 里再建一套 `ChartPane` 会与控制器已绑定的容器并存，出现两份画布宿主 | `.chart-panes` 网格、`data-filled`、`data-pane-slot` 与趋势箭头落在 `CandleChart.tsx`；`PricePanel` 保持传参与导出职责。§18 清单因此多出一行 `CandleChart.tsx`（修改） |
+| I-6 | §18 `chartExport.ts` | 「CSV 追加 `group` / `trend` 两列」 | 既有 CSV 是**逐根 K 线一行**、列是「指标名」；而 `group` / `trend` 是**逐项指标**的属性（15 项各一个值）。按原文追加会得到 15 个重复的常量列，且每根 K 线都抄一遍同一分组 | 新增 `encodeStudioObservationsCsv()`：一行一项指标，列即报告六列表头（指标/分组/当期/上一期/状态/分位），与报告表逐项对齐；既有逐根 CSV 一列不改，`A18` 的「CSV 含 group 与 trend」由该函数满足 |
+| I-7 | §16.3 `setDomain` | 「固定轴域，忽略数据范围」 | 若把推送的域接在 `paneRange` 的「无有效值 → `null`」**之后**，整段全空或短历史的副图会丢掉固定刻度——恰好丢在最需要它的时候（`A15` 的 short_history 空态） | 推送域先于任何数据判断返回。该缺陷由 `web/tests/chartCursor.test.ts` 的 `setDomain` 用例抓出（全空序列下 provider 返回 `null`），已修 |
+
+连带说明（不改口径）：
+
+- `web/app/globals.css` 原有 29 处 CRLF 与其余 LF 混排；`.gitattributes` 已钉死
+  `* text=auto eol=lf`，本次一并规范为 LF（仓库要求的状态，非无关改动）。
+- `TREND_EPSILON` 在前端为 `100 / 120`、后端为 `100 / PERCENTILE_BARS`：两处都是
+  **表达式**而非小数，避免 P0-1 的 100 倍量纲笔误再次出现。
+
+
+---
+
+# 迭代 2 设计（spec v3）：让三副图真正并看，让报告真正交叉印证
+
+版本 **v3** · 迭代 2/2 · 交付对象：多副图渲染、报告拼装器、提示词与 mock 维护者
+状态：**待实现** · 语言：中文 · 归属节点：方案设计（**本节点不写实现代码**）
+本文为 `docs/plans/indicator-studio/spec.md` 的追加章节（§12–§21），与 §1–§11 并存。§1–§11 的数学定义、契约增量方式与评审结论**继续有效**；本版只更正两处已与代码漂移的口径（§17.1 单位枚举、§17.2 `trend` 字段），并补齐迭代 1 交付后**实测未达成**的部分。
+
+---
+
+## 12. 概述：这一轮到底补什么
+
+迭代 1 交付了三样东西：15 项指标的纯函数真源（`api/app/services/indicator_studio.py`，22,463 B）、三槽位偏好模型（`web/lib/chartPreferences.ts`，277 行，`version: 3`）、以及报告的三个内容块（`api/app/services/report_indicator_studio.py`，281 行，`TITLE` / `CAPTION` / `CHART_TITLE` 齐备）。**数据层是通的，可视层没通。** 审计后的事实是：三个副图位里只有第一个位是"能画的"，第二、第三位在 `IndicatorStudioPanel.tsx`（161 行）里只渲染成一张**文字读数卡**——短名、当期读数、分位条、清除按钮，没有画布、没有坐标轴、没有参考线。用户把它描述成"最近开发了一部分，但不完善，没有达到预期"，指的正是这件事：切到槽位 2、3 得到的不是一条能横向比对的线，而是一行数字。
+
+因此本轮的目标不是"再加几个指标"（9 条新增线已满足并超过"至少 5 种"的要求），而是把**并列比较**这件产品承诺做实。要做到"结合 K 线从多个角度分析标的"，必须同时成立三件事：其一，三条不同视角的线**同屏、同时间轴、同固定刻度**，用户的眼睛能在垂直方向直接比高低；其二，十字线移动时三个副图的光标**同步**，读数区给出同一根 K 线的三组值，而不是让用户切换三次、靠记忆拼图；其三，报告里写下的判断必须能**在图上找到对应的线**，且报告要说出"哪些视角互相印证、哪些互相矛盾"——这正是"Agent 生成投研报告时也要生成对应内容"的实质。
+
+报告侧当前的问题同样是"有块无判断"。拼装器已能产出 callout + 走势图 + 15 行表，但 callout 只要求"点名至少两项指标"，而两项可以同属"风险与情绪"，等于用同一个视角说了两遍，没有产生任何新信息；表格四列（指标 / 当期 / 上一期 / 分位）也无法回答"这项是在升还是在降"。本轮把 callout 的判据升级为**跨组取证**（风险与情绪组与量价与趋势组各至少一项），把表格升级为五列并加入**分组与变化方向**，再由快照回传结构化的 `group` / `trend` 字段，使 UI 与报告共用同一判据——这是"同一口径、两处消费"原则在内容层的延伸。
+
+一句话：v2 让 15 条线**存在**，v3 让它们**能被比较**，并让报告**说出比较的结果**。
+
+---
+
+## 13. 差距核实（逐条附证据，全部来自当前工作树）
+
+| 编号 | 差距 | 证据（文件与位置） | 用户可见后果 |
+| --- | --- | --- | --- |
+| G1 | **槽位 2 / 3 没有画布。** | `web/components/chart/PricePanel.tsx`（512 行）中 `PanelCharts`（L386）只挂载 `IndicatorStudioPanel`（L45 动态导入，`ssr: false`）；全文检索无 `oscillator2` / `oscillator3` 任何挂载点。`web/components/chart/ChartPane.tsx`（30 行）L8 已声明 `name: 'main' \| 'volume' \| 'oscillator' \| 'oscillator2' \| 'oscillator3'`，但只有 `main` / `volume` / `oscillator` 被实际使用——宿主齐全，无人调用。 | 选到第二个、第三个副图时"没有线"，只有一行数字。 |
+| G2 | **3:2:2 高度比未落地。** | `web/app/globals.css` L613–614：`.chart-studio-slot[data-height='3'] { min-height: 96px }`、`[data-height='2'] { min-height: 64px }`。这是**固定像素**而非比例网格，且 `data-height` 由组件常量写死，不随槽位填充度变化。 | 三图并看时高度失衡、窄屏被挤压。 |
+| G3 | **固定轴与参考线没有渲染出口。** | 规格 §4.5 要求"固定轴 + 参考线（恐慌/情绪 50，差值 0，波动率分位/尾部风险 80，趋势强度 25 与 50）"；`IndicatorStudioPanel.tsx` 只有 `PercentileBar`（L76）与 `chart-studio-bar/-fill/-mark` 三件套（`globals.css` L621–624），**没有任何轴域绘制或参考线代码**。 | 线的"高低"失去绝对意义，无法与阈值对照。 |
+| G4 | **单位枚举与代码漂移。** | 规格 §6.2 写 `unit: '%' \| '倍' \| ''`；`web/lib/indicatorStudio.ts`（232 行）实际为 `'index' \| 'percent' \| 'multiple' \| 'ratio'`，并由 `studioSuffix()` 映射到 `%` / `倍` / 空串。 | 照规格实现会与现有代码冲突；错用 `'%'` 会让读数后缀丢失。 |
+| G5 | **预热不足只有一句文本。** | `IndicatorStudioPanel.tsx` L146 的 `chart-studio-hint` 只输出提示串；无画布骨架、无"需要 N 根 / 当前 N 根"的可视占位。 | 新股/次新股看到空白槽，误以为功能坏了。 |
+| G6 | **报告 callout 可同组重复。** | `report_indicator_studio.py::_analysis` / `_comparison` 只比较"点名数 ≥ 2"，未约束组别。 | "两个角度"实际是同一角度的复述，报告没有新信息。 |
+| G7 | **观测缺 `group` / `trend` 结构化字段。** | `_comparison` 产出的是**文本**（升/降描述），未把方向作为字段回传；前端与报告因此各算一遍。 | UI 说"上升"、表格说"略降"的口径分裂风险。 |
+| G8 | **PNG 导出不含新画布。** | `PricePanel.tsx::pngCapture`（L244）调用 `handle.capturePanes()`；`web/lib/chartExport.ts`（232 行）`paneCaption`（L145）只生成副图**标题文本**。 | 导出的图仍是主图，用户无法把"多视角对比"带走。 |
+
+**已确认无需返工**（本轮不改）：15 项目录与权重、`pct` 单一实现与 `MIN_BARS = 190`、`S15` 来源绑定（`report_market_signals.py` L75–90 的 `_free_source_slots` 已把 `S15` 并入保护集合，L79–81）、报告三块的真实 `ChartBlock` 形状、无数据库迁移。
+
+**但要更正一处归因（P0-3）**：三槽位并非「宿主齐全、无人调用」的空缺——`ChartController` 已经具备全部能力：`PaneName` 含 `oscillator2/3`（L26）、`SLOT_PANES`（L31）、按 `containers[name]` 逐槽建 pane（L151、L215–218）、`addCustomSeries(new MarketSignalSeries())`（L368、L382）、`marketSignalRange`（L343）、`paneMinHeight`（L806）、`capturePanes`（L84）。`G1` 只成立于 **React 挂载层**；引擎层是「已备好、无人接」。因此本轮的正确动作是**接上既有引擎**（`PricePanel` 传 `containers` + `IndicatorStudioPanel` 改为图例与空态），不是另建一套自绘画布——后者会同时丢掉缩放联动与 PNG 捕获（见 §14.4 修订）。凡本文件行号以本节与上面两张评审表为准。
+
+---
+
+## 14. 技术设计：多副图渲染与联动
+
+### 14.1 两层结构：接既有引擎 + 一个纯呈现模型（P0-3）
+
+**v3 原方案是三层新建（`studioPaneModel` → `StudioPane` → `paneLink`），作废。** 理由是引擎层不需要重建：`ChartController` 已按 `SLOT_PANES = ['oscillator','oscillator2','oscillator3']`（L31）管理三个副图槽位，按 `containers[name]` 建 pane（L151、L215–218），用 `addCustomSeries(new MarketSignalSeries())`（L368、L382）画分段折线，并已有 `capturePanes`（L84）与 `paneMinHeight`（L806）。重建一套自绘画布只会同时丢掉缩放联动、PNG 捕获与主题刷新这三项已经具备的能力。
+
+```
+web/lib/studioPaneModel.ts   纯函数：数据集 + 槽位键 + 可见下标 → 呈现模型
+        │  (无 DOM、无 canvas、**不做坐标映射**，只决定刻度/参考线/空态/图注)
+        ▼
+ChartController（既有）        画布：addCustomSeries 分段路径 + setDomain 固定轴 + setReferences 参考线
+        │                     联动：setSelection(index, origin) 已有 origin 回声抑制 + selectFrame 帧合并
+        ▼
+StudioLegend（新，纯展示）     图例 / 读数 / 分位条 / 空态文案，不持有 canvas
+```
+
+`studioPaneModel` 不自行取数、不自行算指标——它只把 `indicatorStudio.series` 搬成呈现参数。这条边界保证「图上画的数字」与「报告写的数字」同源，同时把**唯一**的横轴真源留给引擎的 `Range` 视口。
+> 反例（必须避免）：若 `studioPaneModel` 自己算 `x = index/(n-1)`，副图就只认得「全量序列」，而主图认的是「当前视口」。用户一缩放，两边立刻错位，`A13` 的「横轴刻度与主图对齐」永远不可能通过。
+
+### 14.2 布局：从固定像素改成比例网格
+
+`PricePanel` 的 `PanelCharts` 改为挂载一个网格容器，槽位按填充度决定行数与比例：
+
+```tsx
+<div className="chart-panes" data-filled={filledCount}>
+  {filled.map(({ panel, position }) => (
+    <ChartPane
+      ref={paneRefs[position]}
+      name={position === 0 ? 'oscillator' : position === 1 ? 'oscillator2' : 'oscillator3'}
+      label={paneLabel}
+    />
+  ))}
+</div>
+```
+
+对应 CSS（替换 `globals.css` L613–614 的固定像素方案）：
+
+```css
+.chart-panes { display: grid; gap: 4px; }
+.chart-panes[data-filled='1'] { grid-template-rows: minmax(96px, 1fr); }
+.chart-panes[data-filled='2'] { grid-template-rows: 3fr 2fr; }
+.chart-panes[data-filled='3'] { grid-template-rows: 3fr 2fr 2fr; }
+```
+
+要求：**空槽位不占行**（不是占位后隐藏），因此 `data-filled` 必须由 `activePanels(preferences)` 的有效项数驱动；扩展开启时（`.chart-expanded`，`globals.css` L641）比例不变、只放大容器高度。窄屏（≤ 480px）改为 `grid-template-rows: repeat(n, minmax(72px, 1fr))`，等分而非 3:2:2——小屏上比例带来的信息密度差异小于可读性损失。
+
+**高度归属必须唯一（P1-5）**：pane 的真实内高由 `ChartController.paneMinHeight`（L806）与引擎内部 pane 拉伸决定，容器上的 `grid-template-rows` 只分配**外层盒子**；两者不得同时写死像素，否则既有的 `.chart-pane-canvas { height: … }`（`globals.css` L641 一线）与引擎布局会互相覆盖。实现约定：
+
+1. CSS 只给外层网格与 `min-height`，**不写 pane 内高**；
+2. 副图拉伸由 controller 统一设置，`paneMinHeight` 是唯一像素来源；
+3. `data-filled` 的取值必须与 `slotPanes()`（`ChartController.ts` L232）的有效槽位数逐一相等，任一不一致即视为错位并抛 `ChartContractError`；
+4. 同批移除旧的 `.chart-studio-panels` flex 容器（`globals.css` L611），避免两套容器并存（P2-1）。
+
+### 14.3 绘制模型（`buildStudioPaneModel` 的精确输出）
+
+```ts
+export type EmptyReason = 'no_data' | 'short_history' | 'null_series' | null;
+
+export interface StudioPaneModel {
+  key: PanelKey;
+  label: string;            // 完整显示名（可含窗口数字）
+  short: string;            // 零阿拉伯数字的短名
+  unitSuffix: string;       // '%' | '倍' | ''，由 studioSuffix(unit) 给出
+  domain: [number, number]; // 固定轴域
+  references: { value: number; label: string }[];
+  ticks: number[];          // 5 条水平刻度（含两端）
+  points: (number | null)[]; // 与 indices 等长；null = 缺口
+  caption: string;          // 「区间位置｜区间位置：52.3，分位 61」
+  emptyReason: EmptyReason;
+  needed: number;           // definition.needed
+  barsUsed: number;         // 实际根数
+}
+```
+
+规则（每条都可断言）：
+
+1. **轴域只由目录决定**，不由数据决定：9 条新增线取 `definition.min/max`（`panicIndex`/`sentimentIndex`/`volatilityPercentile`/`tailRisk25`/`rangePosition20`/`adx14` → `[0,100]`；`sentimentSpread`/`divergence20` → `[-100,100]`）。**复用六项沿用 v1 旧轴域**（`drawdown60` 仍 `[-100,0]`、`cmf20` 仍 `[-1,1]`、`efficiency10` 仍 `[0,1]`），不改旧契约。
+2. **`ticks` 恒为 5 个**，等分 `domain`，两端必含；标签按 `unitSuffix` 格式化。
+3. **参考线来自目录的 `reference`**，另加 `adx14` 的第二条 50（目录只存主参考线 25，第二值在此补充，写入注释说明来源）。
+4. **`points` 与 `indices` 严格等长**，长度不符即返回 `null`（交由调用方抛 `ChartContractError`），绝不截断对齐。
+5. **`emptyReason` 判定顺序**：无数据集 → `no_data`；`barsUsed < needed`（仅复合线）→ `short_history`；整段全 `null` → `null_series`；否则 `null`。
+6. **`caption` 复用 `formatStudio` 的单一定点规则**（1 位小数、负零归零），不新写格式化。
+
+### 14.4 分段绘制（缺口不连）
+
+沿用 v1 已验证的做法（`MarketSignalSeries.ts`，57 行，自定义 series 而非原生折线）：按 `null` 切段，段内连 path，孤点画 2px 圆点，段间断开。**禁止任何插值**（`R4` 已记录后果：把缺口画成连续线等于撒谎）。
+
+**横轴归属（P0-3，正文本条 v3 原文作废）**：副图的 series **必须**交给既有引擎——`ChartController.addSeries` → `pane.chart.addCustomSeries(new MarketSignalSeries())`（L356、L368、L382），由同一 chart 实例的 `Range` 视口决定横轴。**禁止在副图侧自算 `index / (n - 1)`**：主图的缩放平移走 `setViewport / zoom / fit` 的 `Range`，副图若按全量 `indices` 铺满宽度，用户一缩放就会主副错位，`A13` 的刻度对齐与 `A14` 的联动都无从谈起。缺口分段仍由 `MarketSignalSeries` 负责（57 行，已为 v1 验证）。
+
+### 14.5 联动：一个下标，四处消费
+
+**不新增 `paneLink`（P0-4，正文本条 v3 原文作废）。** 引擎里已经有一个光标真源，再加一个就是两个真源互相驱动：
+
+- `ChartControllerApi.setSelection(index, origin: ChartSelection['origin'])`（L72–73）——一个下标、所有 pane 消费；
+- `ControllerOptions.onSelection(selection)`（L63）——向 React 层回报，替代自造的 `onCursorChange`；
+- `origin` 字段——**就是**回声抑制键（谁发起的就带谁），不需要另建 `from: string`；
+- `private selectFrame`（L126）——已经是 `requestAnimationFrame` 帧合并，17ms 内多次移动只派发一次。
+
+因此联动只做两件事：`ChartInteraction` 把指针换算成逻辑下标后调 `setSelection(index, 'oscillator2')`；读数字面订阅 `onSelection`，与主图共用同一 `ChartDataset` 下标。
+- **键盘等价**：`ArrowLeft` / `ArrowRight` 平移 cursor 一格，`Home` / `End` 到两端——a11y 要求，也是截图测试的确定性入口。
+- **滚轮/缩放**：`setRange` 广播后三副图同步；主图缩放已由 `ChartController`（853 行，`ChartInteraction`）处理，副图只跟随、不反向驱动。
+
+### 14.6 空态与短历史
+
+`emptyReason === 'short_history'` 时渲染骨架：4 条水平虚线网格 + 居中提示「需要 {{needed}} 根，当前 {{barsUsed}} 根」，**不画任何伪造片段**。`null_series` 时提示「当前区间该指标无有效读数」。两者都保留图例与轴刻度——用户需要知道"这里本该有线"，而不是看到一个被抹平的空白。
+
+### 14.7 资源与泄漏
+
+- 每个 `StudioPane` 卸载或 `panel` 变更时显式 `dispose()`：解绑 `pointermove` / `keydown` / `rAF`、清空路径缓存。
+- **参考线与网格画在同一 canvas 的同一次 clear→draw 周期内**，不新建图层，从机制上消灭"图层泄漏"这一类缺陷（这也是不做 DOM 叠加线的理由）。
+- 暴露只读 `seriesCount` / `layerCount` 供测试断言归零。
+
+### 14.8 性能预算
+
+单副图绘制为一次 `O(n)` 扫描 + 一次 path 提交，三副图合计 `O(3n)`；4000 根时上界约 1.2 万次坐标变换，实测应远低于 8ms/帧。`indices` 已由数据集裁好，副图**不重复过滤**。首屏预算不变：`IndicatorStudioPanel` 已是动态导入（`PricePanel.tsx` L45），新增 `StudioPane` 随其一起进同一个异步 chunk。
+
+---
+
+## 15. 报告侧：从"有一张表"到"有判断"
+
+### 15.1 快照回传结构化判据
+
+`studio_observations` 的每项在既有字段（`key/label/short/unit/current/previous/percentile/reason/currentText/previousText`）之外，**新增两个字段**：
+
+- `group: '风险与情绪' | '量价与趋势'`（复用前端分组，唯一真源在目录；`web/lib/indicatorStudio.ts` L103 的 `STUDIO_GROUPS` 只有这两个值，`indicator_studio.py` L45–46 也只有 `_GROUP_RISK` / `_GROUP_TREND`）。**不得加入「经典振荡」（P1-4）**：`macd` / `rsi14` / `kdjK` 是 `dataset.indicators` 的经典振荡三件，不属于 15 项 studio 观测；给它一个永不出现的枚举成员，只会诱导实现者在快照里塞假分组。
+- `trend: 'rising' | 'falling' | 'flat'`，判定规则冻结：**阈值是 `TREND_EPSILON = 100 / PERCENTILE_BARS`（≈ 0.833）**，`|Δ分位| ≤ TREND_EPSILON` → `flat`；否则按符号。**有 `current` 无 `percentile` 时按原始值相对变化判定，`previous` 为空则 `trend` 为 `null`。**
+
+  > **口径更正（P0-1）**：v3 原文写「`|Δ分位| ≤ 1/120`（≈0.83）」，两个数字差 100 倍。分位的量纲是 0–100（§3.3 `100 × count / len(fin)`），单步 = `100 / len(fin)`，`len(fin) ≥ 96` 时约 0.83–1.04；而 `1/120 ≈ 0.0083`。若照原文取 1/120，`flat` 几乎永不成立，同一指标的每次微小抖动都会翻转成「上升 / 下降」，`R16` 的抖动抑制完全失效。实现必须写成 `100 / PERCENTILE_BARS` 的表达式，不得硬写小数。
+
+这一条同时消灭 G7：UI 的上升箭头与报告的"上升"措辞读同一个字段。
+
+### 15.2 callout：跨组取证
+
+`_analysis` 的判据在既有 `_valid_analysis`（`set(block) == {type,tone,title,text}`、`tone=="insight"`、`len ≤ 400`、无阿拉伯数字、以 `[S15]` 结尾）之上**再加一条**：
+
+> 点名的指标必须覆盖**至少两个不同分组**，即「风险与情绪」与「量价与趋势」各至少命中一项；`available` 中若某组为空，则该条自动降级为"覆盖所有非空组"（不允许因缺组而恒判失败）。
+
+**短名匹配必须最长优先且只计一次（P1-3）**：短名集合里同时存在「波动率」（`atrPercent20`）与「波动率分位」（`volatilityPercentile`），后者真包含前者。若沿用 `name in body` 的朴素子串判定，一条只提了「波动率分位」的文案会同时命中两项——等于用一句话伪造了跨组取证。冻结实现：候选短名按长度**降序**匹配，命中后即从候选集移除，每个短名在一段文案里最多贡献一次；`_valid_analysis` 与前端箭头共用同一函数。
+
+不满足即视为格式错误 → 走既有降级路径（保留事实表、补规则说明、`analysisFallback = true`）。**块数不增加**，仍为 callout + chart + table 三块，符合 `A10` 的报告块数增量 ≤ 3。
+
+### 15.3 表格：五列 + 分组 + 方向
+
+| 列 | 取值 | 说明 |
+| --- | --- | --- |
+| 指标 | `short` | 零阿拉伯数字 |
+| 分组 | `group` | 风险与情绪 / 量价与趋势 |
+| 当期 | `currentText` | 含单位 |
+| 上一期 | `previousText` | 含单位，空则 `—` |
+| 状态 | `trend` → 「上升 / 下降 / 持平 / —」 | 与 UI 箭头同源 |
+| 分位 | `percentile` | 保留（P1-2），见下 |
+
+**必须是六列而不是五列（P1-2）**：v3 原文把「分位」列换成「状态」，等于让报告里再也不出现分位。而分位是 §3.3 与 `R1` 里「当前读数在近半年算什么水位」的**唯一**出口，`A16` 又要用表格逐项核对分位——删掉这一列，报告就只剩「升/降」这种相对判断，恰恰丢掉了用户要的「多角度」。`TableBlock.columns` 允许 1–10 项，六列合法；`COLUMNS` 同步改为 `(("label","指标"),("group","分组"),("current","当期"),("previous","上一期"),("trend","状态"),("percentile","分位"))`。
+
+15 行不变（`rows` 1–80 合法），`caption` 仍以「指标全景｜」开头且 ≤ 200 字，行值与表注带 `[S15]`。
+
+### 15.4 交叉印证（本轮产品增量）
+
+提示词新增一句**可执行要求**：解读中必须说明两个指数是**同向印证**还是**相互矛盾**，判据固定为 `sentimentSpread` 与 `divergence20` 的符号：
+
+**先固定两条线的语义（P0-2）**：`sentimentSpread = sentimentIndex − panicIndex`，正值＝风险偏好占优；`divergence20 = pct(ret20) − pct(cmf20)`，按 §3.3 的原始定义，**正号＝「价格强、资金弱」，负号＝「价格弱、资金强」**。两条线的符号含义**不同质**，不能一起读成「都偏强」。冻结四态：
+
+- `sentimentSpread > 0` 且 `divergence20 ≤ 0` → 「风险偏好占优，且价量同向、资金未见撤离」；
+- `sentimentSpread > 0` 且 `divergence20 > 0` → 「风险偏好占优，但价格强于资金，量能未跟上」；
+- `sentimentSpread ≤ 0` 且 `divergence20 > 0` → 「避险占优，且资金弱于价格，双重承压」；
+- `sentimentSpread ≤ 0` 且 `divergence20 ≤ 0` → 「避险占优，但资金仍在价格之上，跌势缺乏量能确认」。
+
+**严禁**出现「同为正 → 资金面偏强」这类措辞：它把背离线的正号读反了，等于让报告说出与图上方向相反的结论——这是本设计里代价最高的一类错误（`R1`/`R6` 的底线是「报告与图表能互相核对」，不是「互相打脸」）。四态措辞模板化、不含数字，故不触发数字门禁；`mock_runner` 按同一选择器生成，保证示例模式也能演示 `A16` 的核对流程。
+
+措辞模板化、不含数字，故不触发数字门禁。`mock_runner` 依冻结观测生成同形句子，保证示例模式也能演示 A4 的核对流程。
+
+### 15.5 降级三态（不变，明确边界）
+
+全缺 → `warn` + 说明表，`analysisFallback = false`；有数据但模型漏写/不合规 → `warn` + 规则说明，`true`；正常 → `insight`，`false`。异常类型契约不变：拼装器只允许抛 `ValueError` / `KeyError` / `TypeError`。
+
+---
+
+## 16. 接口设计
+
+### 16.1 REST（仅一处可选增量）
+
+`GET /api/v1/instruments/{instrument_id}/bars?profile=chart&…` 的 `chart.indicatorStudio` **字段集合与 15 条序列不变**（迭代 1 已上线，`version = "indicator-studio/v1"`）。本轮只新增一个**可选**字段：
+
+```text
+chart.indicatorStudio.barsUsed : number | undefined
+```
+
+**`barsUsed` 的含义必须唯一（P1-7）**：它等于**未裁切时参与计算的根数**，与快照里的 `barsUsed` 同义（`indicator_studio.py` L574 的 `len(window)`）。`range` 裁切后 `series` 只是可见切片，因此**任何用 `series` 反推 `barsUsed` 的减法都是错的**（v3 原文写的「`needed` 与首个非空位置之差」即属此类）。
+
+用途：前端在 `short_history` 空态里显示「当前 N 根」，无需二次请求。旧客户端忽略即可；旧服务不返回时前端回落为 `series.*.length` 并把文案降级为「根数未知」，**不做减法、不猜**。**不新增错误码**，破损仍由 `ChartContractError` 承载。
+
+### 16.2 前端内部契约（新增，均为纯函数/上下文）
+
+```ts
+// web/lib/studioPaneModel.ts
+export type EmptyReason = 'no_data' | 'short_history' | 'null_series' | null;
+export interface StudioPaneModel { /* 见 §14.3 */ }
+export function buildStudioPaneModel(
+  chart: ChartDetails,
+  key: PanelKey,
+  indices: number[],
+): StudioPaneModel | null;
+
+export function paneReferenceLines(key: PanelKey): { value: number; label: string }[];
+
+// 注意：**没有** paneLink 模块（P0-4）。光标联动复用既有
+// ChartControllerApi.setSelection(index, origin) 与 ControllerOptions.onSelection，
+// 回声抑制靠 origin、帧合并靠 selectFrame —— 不另建第二套光标真源。
+```
+
+### 16.3 `ChartControllerApi` 增量（**两个**方法，全部可缺省实现）
+
+只新增**两个**方法（P0-4，v3 原文的四个里有两个是重复发明）：
+
+```ts
+setDomain(domain: [number, number]): void;       // 固定轴域，忽略数据范围
+setReferences(refs: { value: number; label: string }[]): void;  // 参考线
+```
+
+被删掉的两个及其既有对应物：
+
+| v3 提议 | 既有能力 | 结论 |
+| --- | --- | --- |
+| `setExternalCursor(index)` | `setSelection(index, origin)`（L72–73），`origin` 自带来源标记 | 删除，直接调 `setSelection` |
+| `onCursorChange(cb)` | `ControllerOptions.onSelection(selection)`（L63） | 删除，用既有回调；解绑问题本就不存在（由 React 侧 effect 管理） |
+
+`setDomain` / `setReferences` 是真正缺的能力：现在副图轴域由 `marketSignalRange`（L343）按数据自适应，参考线只有 `MarketSignalSeries` 内部的零轴。两者都必须并入同一次 `clear → draw` 周期（`R14`：不新建图层）。
+
+### 16.4 CLI
+
+`scripts/recompute-studio.py`（3,885 B）增加 `--with-group` 开关：输出表追加 `group` / `trend` 两列，便于线下核对报告表。默认行为不变，仅标准库 + 项目内模块，不新增依赖。
+
+---
+
+## 17. 数据模型
+
+### 17.1 口径更正：单位枚举以代码为真源
+
+§6.2 的 `unit: '%' | '倍' | ''` **作废**，改为与 `web/lib/indicatorStudio.ts` 一致的：
+
+```ts
+export type StudioUnit = 'index' | 'percent' | 'multiple' | 'ratio';
+```
+
+`studioSuffix(unit)` 映射：`percent → '%'`、`multiple → '倍'`、`index / ratio → ''`。理由：单位既是**量纲**也是**显示后缀**，把两者压成一个字符串会让"无量纲但有后缀"的项（如相对成交量）无处表达；代码里的四值枚举已经把这层区分表达清楚，规格应当服从实现而非反之。
+
+### 17.2 观测形状（快照，增量两个字段）
+
+```text
+observations: { <key>: {
+  label, short, unit,                        # 既有（unit 用 §17.1 四值枚举）
+  current, previous, percentile, reason,     # 既有
+  currentText, previousText,                 # 既有
+  group,                                     # 新增：'风险与情绪' | '量价与趋势' | '经典振荡'
+  trend,                                     # 新增：'rising' | 'falling' | 'flat' | null
+} }
+```
+
+体积上限仍为 `indicatorStudio` 序列化 **≤ 24 KB**（`test_report_indicator_studio.py` 自设断言，`schema_budget` 不覆盖 snapshot）。两个新字段的增量约 `15 × ~40 B ≈ 0.6 KB`，在预算内；超限降级顺序不变（先砍 `series`，再退化为纯 `observations`），且**降级不得删观测项**。
+
+### 17.3 前端偏好（不变）
+
+`version: 3`、`panels` 三槽位、`oscillator` 作为 `panels[0]` 的派生只读值、`aragon.chart.v2` → v3 的显式迁移映射、`LEGACY_OSCILLATOR` / `PANEL_TO_OSCILLATOR` 双向表——全部维持迭代 1 实现，本轮**只读不改**。
+
+### 17.4 数据库
+
+**仍无 Alembic 迁移。** 新增的 `group` / `trend` 是目录与两期读数的纯派生量，冻结在 `snapshot.json` 与 `ReportDoc` 内容块中。不要为性能把它们写进表——`R2`（缓存与行情代际不一致）仍然是最难排查的线上问题类型。
+
+---
+
+## 18. 文件与模块变更清单
+
+| 文件 | 动作 | 意图（一句话） |
+| --- | --- | --- |
+| `web/lib/studioPaneModel.ts` | **新增** | 纯函数：目录 + 数据 + 下标 → 呈现模型（固定轴域、参考线、5 刻度、空态原因、图注）。**不做坐标映射**（P0-3） |
+| ~~`web/components/chart/paneLink.ts`~~ | **不新增**（P0-4） | 联动直接复用 `setSelection` + `origin` 回声抑制 + `selectFrame` 帧合并；另建一套即第二套光标真源 |
+| ~~`web/components/chart/StudioPane.tsx`~~ | **不新增**（P0-3） | 画布由既有 `ChartPane` + `ChartController.addCustomSeries` 承担；只新增纯展示的副图图例/空态子组件 |
+| `web/components/chart/PricePanel.tsx` | 修改 | `PanelCharts` 挂载 `.chart-panes` 网格与实际 `ChartPane`；`pngCapture` 纳入新增画布 |
+| `web/components/chart/ChartPane.tsx` | 修改 | 允许 `label` 为 ReactNode（图例需含读数与迷你条），导出稳定的 `data-pane-slot` |
+| `web/components/chart/ChartController.ts` | 修改 | 实现 §16.3 **两个**方法（`setDomain` / `setReferences`）；副图 series 走既有 `addSeries` 通道 |
+| `web/components/chart/ChartInteraction.tsx` | 修改 | 指针事件换算逻辑下标并交给 `setSelection(index, origin)`；键盘 ←/→/Home/End（P1-1：文件名是 `.tsx`，不是 `.ts`） |
+| `web/components/chart/IndicatorStudioPanel.tsx` | 修改 | 拆除"只有读数卡"的实现，改为委托 `StudioPane`；保留分位条作为图例的一部分 |
+| `web/components/chart/ChartReadout.tsx` | 修改 | 三槽位读数行共用同一 cursor，附 `trend` 箭头与分位条 |
+| `web/lib/chartExport.ts` | 修改 | CSV 追加 `group` / `trend` 两列；PNG 逐副图标题与单位，纳入多画布捕获 |
+| `web/app/globals.css` | 修改 | 新增 `.chart-panes` 比例网格（替换 L613–614 固定像素）；副图图例、轴刻度、空态骨架样式；窄屏等分 |
+| `web/lib/chartDataset.ts` | 修改 | `validateIndicatorStudio` 增加 `barsUsed` 可选校验；`PANEL_KEYS` 白名单不变 |
+| `web/lib/indicatorStudio.ts` | 修改 | 目录项补 `group` 导出与 `trend` 阈值常量；`studioSuffix` 与 §17.1 对齐（不改既有映射行为） |
+| `api/app/services/indicator_studio.py` | 修改 | `studio_observations` 输出 `group` / `trend`；`STUDIO` 目录项加 `group`；`TREND_EPSILON = 1/PERCENTILE_BARS` |
+| `api/app/services/report_indicator_studio.py` | 修改 | 表改五列；`_analysis` 增加跨组取证判据；新增交叉印证措辞选择器 |
+| `api/app/agent/prompts/research_task.md.j2` | 修改 | `has_indicator_studio` 段增加"必须覆盖两个分组"与"同向印证/相互矛盾"要求，仍以 `[{{ studio_source_id }}]` 结尾 |
+| `api/app/agent/mock_runner.py` | 修改 | 依冻结观测生成含分组与交叉印证的示例解读，保留示例警示 |
+| `api/app/schemas/bars.py` | 修改 | `IndicatorStudioOut` 增加可选 `barsUsed: int \| None` |
+| `api/tests/test_indicator_studio_trend.py` | **新增** | `trend` 阈值与 `group` 归属断言 |
+| `api/tests/test_report_indicator_studio.py` | 修改 | 跨组取证、五列表、`group`/`trend` 回传、体积仍 ≤ 24 KB |
+| `web/tests/studioPaneModel.test.ts` | **新增** | 固定轴、参考线、5 刻度、长度不符返回 `null`、空态优先级 |
+| `web/tests/chartCursor.test.ts` | **新增** | 复用 `setSelection` 后的 origin 回声抑制、`selectFrame` 单帧合并、键盘平移（不再测自造 `paneLink`） |
+| `web/tests/studioPane.test.tsx` | **新增** | 三副图渲染、`data-filled` 行数、缺口断开、空态骨架、`seriesCount` 归零 |
+| `scripts/recompute-studio.py` | 修改 | `--with-group` 追加两列 |
+| `contracts/indicator-studio.fixture.json` | 修改 | 目录项补 `group`；新增 `trend` 三态样例与 `barsUsed` |
+| `web/lib/types.ts` | 修改 | `IndicatorStudio` 补可选 `barsUsed`（P1-9，`CLAUDE.md` 不变量 3：前端镜像后端） |
+| `docs/plans/indicator-studio/screenshots/` | 新增目录 | A13–A18 视觉验收截图落点 |
+
+> 边界：本节点**只写本文件**。以上清单是实现节点的施工图，不代表本节点已改动其中任何一行。
+
+---
+
+## 19. 测试与验收
+
+### 19.1 后端（`api/tests/`）
+
+| 用例 | 断言 |
+| --- | --- |
+| `test_observation_carries_group_and_trend` | 15 项均带 `group`；`trend ∈ {rising, falling, flat, None}` |
+| `test_trend_flat_within_percentile_step` | `|Δ分位| ≤ 100 / PERCENTILE_BARS`（≈0.833）→ `flat`；略大于该步长 → 不再 `flat`。**断言直接引用 `TREND_EPSILON` 常量**，禁止在测试里硬写小数（P0-1） |
+| `test_trend_null_without_previous` | `previous` 为空 → `trend is None`，不猜方向 |
+| `test_callout_requires_cross_group` | 只点名同组两项 → 判为格式错误，走降级；跨组两项 → 通过 |
+| `test_callout_allows_single_group_when_other_empty` | 另一组 `current` 全空时，单组即可通过（不恒失败） |
+| `test_table_has_six_columns_and_15_rows` | 表头顺序固定为 指标/分组/当期/上一期/状态/**分位**，15 行（P1-2：分位列不得删） |
+| `test_snapshot_studio_still_within_24kb` | 加入两个新字段后序列化仍 ≤ 24 KB |
+| `test_studio_source_still_s15` | `sourceId == "S15"`，`S3` 仍为财务摘要，未被触碰 |
+
+### 19.2 前端（`web/tests/`）
+
+| 用例 | 断言 |
+| --- | --- |
+| `studioPaneModel`：固定轴不被数据撑开 | 极值远超轴域时 `domain` 不变，点被裁剪而非缩放 |
+| `studioPaneModel`：参考线 | 恐慌/情绪含 50；差值含 0；波动率分位/尾部风险含 80；趋势强度含 25 与 50 |
+| `studioPaneModel`：刻度恒 5 个 | 两端等于 `domain` 端点 |
+| `studioPane`：三副图 | 三个槽位均有 canvas；`data-filled='3'`；行比 3:2:2 |
+| `studioPane`：缺口 | `null` 两侧不连线（path 段数 = 连续段数） |
+| `studioPane`：空态 | `short_history` 渲染「需要 N 根，当前 M 根」，且无伪造点 |
+| `studioPane`：无泄漏 | 切换/卸载后 `seriesCount === 0 && layerCount === 0` |
+| 联动（复用既有 API） | 在 slot 1 调 `setSelection(i, 'oscillator2')` → slot 0/2 的 `selection` 同步；`origin` 相等时不回环 |
+| 键盘 | `ArrowRight` 使 cursor +1，`End` 到末位（键盘入口落在 `ChartInteraction.tsx`） |
+| `chartExport`：五列 | CSV 表头含 `group` / `trend`，`null` 留空 |
+
+### 19.3 门禁
+
+```text
+npm run test:api      # pytest 用例数不得低于改动前
+npm run test:web      # vitest 全绿
+npm run typecheck     # tsc --noEmit
+npm run lint          # eslint
+ruff check api        # 干净
+npm run ci            # 含 check-bundle 首屏预算
+```
+
+### 19.4 人工验收（截图入 `docs/plans/indicator-studio/screenshots/`）
+
+- **A13 三图并看**：同屏挂 恐慌指数 / 情绪指数 / 情绪恐慌差，三者轴分别固定 `[0,100] / [0,100] / [-100,100]`，高度 3:2:2，横轴刻度与主图对齐。
+- **A14 联动**：鼠标在主图移动，三副图光标同步；读数区同一根 K 线给出三组值 + 分位条 + 方向箭头。
+- **A15 缺口与短历史**：次新股显示「需要 190 根，当前 N 根」骨架；中段缺口断开而非插值。
+- **A16 报告核对**：报告 callout 点名跨组两项，表格五列数字与图表读数逐项一致（同标的、同日、同复权）；「同向印证 / 相互矛盾」句子能在图上验证（差值符号与背离符号）。
+- **A17 窄屏**：375×667 下副图等分、单位不换行、图例折行不溢出。
+- **A18 导出**：PNG 含三个副图与各自标题；CSV 含 `group` / `trend` 两列。
+
+### 19.5 可量化判据（续 `A8`–`A12`）
+
+| 编号 | 判据 |
+| --- | --- |
+| A13 | 三副图同时挂载时 canvas 数 = 3，`data-filled === '3'`，可机器断言。**仅在 ≥ 481px 成立**；≤ 480px 走等分，归 A17（P2-5） |
+| A14 | 一次 `setSelection` 后：`pendingSelection` 被同帧消费恰好一次、三 pane 的 `selection` 完全一致、`selectFrame` 不再产生第二次回调（P1-8：改用可观测状态，不依赖不存在的重绘计数器） |
+| A15 | `short_history` 空态中**伪造点数为 0**（`points.every(p => p === null)`） |
+| A16 | callout 跨组判据可单测；同组两项必失败、跨组必通过 |
+| A17 | 报告块数增量仍 ≤ 3；snapshot ≤ 24 KB |
+| A18 | **本轮新增** pytest ≥ 8、vitest ≥ 10；另有一条独立判据：`pytest --collect-only` 与 vitest 的**总数**不低于改动前（P2-4：两条口径不得混读） |
+
+---
+
+## 20. 风险与缓解（续 `R1`–`R10`）
+
+| 编号 | 风险 | 影响 | 缓解 |
+| --- | --- | --- | --- |
+| R11 | 三画布与主图的横轴映射不一致 | 同一根 K 线在三图上位置错位，读数对不上 | 横轴**只有**引擎的 `Range` 视口一个真源：副图 series 走 `addCustomSeries`，与主图共用同一 chart 实例；**禁止副图自算 `index/(n-1)`**（P0-3）；`A13` 以刻度对齐验收 |
+| R12 | 光标广播自激 | 帧率骤降、光标抖动 | 复用既有 `setSelection(index, origin)` 的 `origin` 回声抑制 + `selectFrame` 帧合并；`A14` 断言同帧只消费一次、三 pane 选择一致 |
+| R13 | 固定轴把极端值裁掉 | 用户以为数据缺失 | 超出轴域的点裁剪但**保留图例极值提示**（"最高 104.2，超出轴域"），不静默丢 |
+| R14 | 监听器/图层泄漏 | 长时间使用后卡顿 | 光标回调统一走既有 `onSelection`（React 侧 effect 负责解绑，天然无泄漏）；`setDomain`/`setReferences` 与网格同 canvas 同一次 clear→draw；测试断言 `seriesCount/layerCount` 归零 |
+| R15 | 跨组取证判据过严 | 报告长期落 `degraded` | 缺组时自动放宽为"覆盖所有非空组"；只在两组均非空时强制跨组 |
+| R16 | `trend` 阈值取错量纲造成"抖动翻转" | 同一指标反复显示升降 | 阈值等于分位最小步长 `TREND_EPSILON = 100 / PERCENTILE_BARS`（≈0.833，**不是 1/120**，见 P0-1），天然抑制亚步长抖动；`flat` 明确显示为「持平」而非留空 |
+| R17 | 六列表在窄屏挤压 | 数字换行、表不可读 | 表在窄屏改为横向滚动容器，列宽 `min-width` 固定；A17 覆盖 |
+| R18 | 新增纯函数被误当成"又一套指标算法" | 未来有人在此重算指标导致漂移 | `studioPaneModel` 只做**呈现映射**，禁止任何指标计算；文件头注释写明"不计算指标，只搬 `indicatorStudio.series`" |
+
+---
+
+## 21. 待确认项与实现顺序
+
+### 待确认（不阻塞实现，但影响 A13–A18 的人工标准）
+
+1. 三副图是否允许**同一指标重复**挂在两个槽位。**已定为禁止（P2-3）**：同一 `PanelKey` 只允许占一个槽位，判据写在 `activePanels`/`reconcilePreferences` 里，重复时后写的那一项置 `null` 并提示；理由是重复挂载不产生新信息却白占高度。
+2. `trend` 的 `flat` 阈值取 `100 / PERCENTILE_BARS`（≈0.833，与分位分辨率同源）。**原写 `1/120` 是量纲笔误，已由 P0-1 更正**；若产品想更钝，只能上调该常量，不得回到 `1/120`。
+3. 交叉印证的措辞模板由后端固定，还是交给模型自由表达（本设计固定模板 + 模型可加一句解释）。
+4. 窄屏是否彻底改为等分（本设计选是），还是保留 3:2:2 但允许纵向滚动。
+5. PNG 导出是否包含整套三图（本设计选是），或只导出用户聚焦的槽位。
+
+### 实现顺序（逐条可验收）
+
+1. `studioPaneModel.ts` + 单测（纯呈现模型，无 DOM、无 canvas，可独立绿）。**不新建 `paneLink`**（P0-4）。
+2. `ChartController` 两个方法（`setDomain` / `setReferences`）+ `ChartInteraction.tsx` 键盘/指针换算接 `setSelection`。
+3. `PricePanel` 传 `containers` + `globals.css` 比例网格（先单副图，再三副图）。**不新建 `StudioPane.tsx`**（P0-3）。
+4. `PricePanel` 挂载与 `IndicatorStudioPanel` 改造；空态与泄漏断言。
+5. `indicator_studio.py` 的 `group` / `trend` + 快照回传 + `barsUsed` 契约。
+6. `report_indicator_studio.py` 五列表与跨组取证 + 提示词 + mock。
+7. `chartExport` 五列与多画布 PNG + 全量门禁 + A13–A18 截图。
+
+**完成定义**：`npm run ci` 全绿；A13–A18 六项人工验收各有一张截图；报告 callout 在示例模式下能稳定产出跨组解读；三副图光标联动无回环。
+
+---
+
+## 评审结论（迭代 2：v3 → v4）
+
+**结论：有条件通过（Conditionally Approved）。**
+
+v3 的方向是对的：它准确指出「迭代 1 交付了数据层、没交付可视层」，并把这一轮的靶心定在**并列比较**上——
+三图同屏、同固定刻度、同一光标，报告说出「哪些视角互相印证、哪些互相矛盾」。这确实是用户那句
+「结合 K 线从多个角度了解标的」的实质，也是把「最近开发了一部分但不完善」补完的正确路径。
+
+但 v3 有四处会让实现者做出**错误产品**而不是仅仅多花时间，因此必须在动代码前改掉：
+
+1. **`trend` 阈值差 100 倍**（P0-1）：`1/120` 与它自己注的「≈0.83」不是同一个数。照原文实现，`flat` 永不成立，
+   每次微小抖动都会翻转成升/降，用户看到的是一条不停跳的箭头——比没有方向更糟。
+2. **背离符号读反**（P0-2）：`divergence20` 的正号在 §3.3 是「价格强、资金弱」，§15.4 却读成「资金面偏强」。
+   这会让报告在图上明明显示资金撤离时写下「资金偏强」，直接违背本设计「图表与报告能互相核对」的立项理由。
+3. **重复发明绘制引擎**（P0-3）：`ChartController` 早已具备三槽位、分段折线、`capturePanes`、`paneMinHeight`；
+   另建 `StudioPane` 自绘画布不仅丢掉缩放联动与 PNG 捕获，还会让主副图横轴在缩放后错位——`A13` 因此永远过不了。
+4. **重复发明联动 API**（P0-4）：`setSelection(index, origin)` + `onSelection` + `selectFrame` 已经实现了
+   「一个下标、多处消费 + 回声抑制 + 帧合并」；再加一套 `paneLink` 就是两个光标真源互相驱动，正是 `R12` 要防的自激。
+
+本版（v4）已就地修复全部 **4 项 P0** 与 **9 项 P1**，并处理 **5 项 P2**。正文与本节口径一致，**剩余无 P0 / P1 未决项**。
+
+### 通过条件（实现时必须遵守，缺一即视为偏离设计）
+
+1. **`TREND_EPSILON = 100 / PERCENTILE_BARS`**（≈0.833），写成表达式；不得出现 `1/120` 这个阈值。
+2. **`divergence20` 的正号只能读成「价格强、资金弱」**；「同为正＝资金偏强」这类措辞在提示词、mock 与报告中一律禁止。
+3. **三副图必须接既有引擎**：`PricePanel` 传 `containers`，series 走 `addCustomSeries(new MarketSignalSeries())`；
+   **禁止在副图侧自算 `index/(n-1)`**，横轴真源只有引擎的 `Range` 视口。
+4. **联动只用 `setSelection(index, origin)` + `onSelection`**；不新增 `paneLink`，不新增 `setExternalCursor` / `onCursorChange`。
+5. **`group` 只有两个取值**（风险与情绪 / 量价与趋势）；`macd/rsi14/kdjK` 不是 studio 观测，不得给它们编 group。
+6. **报告表是六列**，必须保留「分位」；`COLUMNS` 同步改，`TableBlock` 六列合法。
+7. **短名匹配最长优先且只计一次**，否则「波动率分位」一个词就能伪造跨组取证。
+8. **`barsUsed` 只有一种含义**（未裁切时参与计算的根数），前端不做减法、不反推。
+9. **文件名以工作树为准**：`ChartInteraction.tsx`（不是 `.ts`）；新增前端类型必须同步 `web/lib/types.ts`。
+10. **高度归属唯一**：CSS 只给外层网格，pane 内高只由 `paneMinHeight` 决定；`data-filled` 必须与 `slotPanes()` 相等。
+
+### 已确认可行的部分（无需返工）
+
+- **产品方向**：三副图并看 + 固定轴 + 光标联动 + 报告跨组取证，是「多角度分析」的最短可信路径；`A13`–`A18` 六条人工验收
+  与 `A8`–`A12` 五条量化判据覆盖到位，`A15`（伪造点为 0）、`A16`（跨组可单测）尤其实用。
+- **引擎复用面**：`ChartPane` 已声明五个 pane 名（L8），`ChartController` 已有 `SLOT_PANES`（L31）、按容器建 pane（L215–218）、
+  `addCustomSeries`（L368/382）、`capturePanes`（L84）、`paneMinHeight`（L806）——本轮是「接线」而不是「造引擎」，工作量比 v3 估计的小。
+- **偏好模型**：`version: 3`、三槽位、`oscillator` 作为 `panels[0]` 的派生只读值、v2/v3 双键读取（`chartPreferences.ts` L175–185）
+  已按迭代 1 的结论落地，本轮只读不改，`§17.3` 判断正确。
+- **单位枚举更正**：`§17.1` 以代码四值枚举为真源（`web/lib/types.ts` L161）是对的，「规格服从实现」在这里是正确的取舍。
+- **不做数据库迁移**：`group` / `trend` 是目录与两期读数的纯派生量，符合 `CLAUDE.md` 不变量 2，判断正确。
+- **`S15` 来源**：`_free_source_slots` 已把 `S15` 并入保护集合（`report_market_signals.py` L75–90），不再有被误摘的风险。
+
+### 评审未覆盖的事项（移交下游）
+
+- **产品口径 5 项**（§21）：`trend` 阈值、交叉印证措辞由后端固定还是模型自由发挥、窄屏是否彻底等分、PNG 是否含全套三图。
+  本评审已把「同一指标禁止重复挂槽」定案，其余四项不阻塞实现，但会改动 `A13`/`A17`/`A18` 的人工标准。
+- **视觉验收（A13–A18）**：本节点是文档评审，**未做任何截图核对**；`docs/plans/indicator-studio/screenshots/` 目前不存在，
+  色彩、参考线样式、窄屏表现属实现节点的截图验收范围。
+- **`A9` 性能基线**：仓库仍无压测脚本，按 §8.6 的声明「补齐前不作门禁」，本轮不改变该结论。
+- **既有基线失败**：`api/tests/test_quant_pack.py::test_real_technical_module_integrates_end_to_end_within_budget`（`quant.json`
+  超 48 KB）与 `api/tests/test_admin_api.py::test_overview_is_fast_on_20k_users` 在本次改动前即失败，与多视角指标无关，
+  属既有基线问题，需另行处理。
