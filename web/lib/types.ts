@@ -12,7 +12,25 @@ export type Severity = 'low' | 'medium' | 'high';
 export type Tone = 'info' | 'warn' | 'insight';
 export type MetricTone = 'pos' | 'neg' | 'neutral';
 /** ★机构级 §15.2：`equity` 是"上轴权益 + 下轴回撤"的双轴图，见 `blocks/EquityChart`。 */
-export type ChartKind = 'line' | 'bar' | 'area' | 'scatter' | 'waterfall' | 'band' | 'equity';
+/**
+ * 图表类型（镜像 `schemas/report.py::ChartKind`，方向单一：后端 → 前端）。
+ *
+ * ★本轮（spec §6.1 / R-14）新增四值：`calibration` / `reliability` 走可靠性曲线，
+ * `coverage` 走区间覆盖率，`elasticity` 走成本弹性。**它们不是新块类型** ——
+ * `ChartBlock.type` 恒为 `'chart'`，分派点在 `chart.kind`。
+ */
+export type ChartKind =
+  | 'line'
+  | 'bar'
+  | 'area'
+  | 'scatter'
+  | 'waterfall'
+  | 'band'
+  | 'equity'
+  | 'calibration'
+  | 'reliability'
+  | 'elasticity'
+  | 'coverage';
 /** ★机构级 §15.2：`chart.variant` 只描述"这张图想表达什么"，不改变渲染技术。 */
 export type ChartVariant = 'forecast' | 'scenario' | 'drawdown';
 export type ReportStatus = 'ready' | 'degraded' | 'provisional' | 'superseded';
@@ -516,6 +534,16 @@ export interface ProfessionalCoverage {
   blocksExpected: number;
   blocksPresent: number;
   score: number;
+  /**
+   * ★本轮（spec R-7）：6 个增强模块的可用性。**与 `missing` 并列**，不混进去 ——
+   * `missing` 是章节 id 集合，模块名放进去会被后端过滤掉。
+   *
+   * 全部可选：旧报告没有它们，界面不渲染这一行（不需要数据迁移）。
+   */
+  modulesExpected?: number;
+  modulesAvailable?: number;
+  /** 模块名 + `reason`（已 sanitize，≤120 字），前端原样展示。 */
+  modulesMissing?: { module: string; reason: string }[];
 }
 
 export type QuantStatus = 'ok' | 'partial' | 'unavailable';
@@ -532,6 +560,11 @@ export interface QuantDigestDim {
   /** 点击后跳转的章节 id。 */
   section?: string | null;
   reason?: string | null;
+  /**
+   * ★本轮（spec R-1）：该维度是否由**代理量**派生（估值维度用价格位置代替 PE 分位）。
+   * 为 `true` 时必须显示 `proxy` 徽标，不允许用颜色暗示一个没有数据支撑的确定性。
+   */
+  proxy?: boolean;
 }
 
 /** `quality.quant.digest`（≤ 1 KB）。字段全部可缺省：旧版本或降级时按缺失渲染。 */

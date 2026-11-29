@@ -185,10 +185,70 @@ def _calibration_table(calibration: dict[str, Any]) -> dict[str, Any]:
             {"item": "P25 至 P75 区间覆盖", "value": f"{fmt_pct(calibration.get('cover50'))}（理论值约五成）"},
             {"item": "判读", "value": calibration.get("text") or DASH},
         ]
+        # 95% 层只有新口径（`CALIB_LEVELS = (95, 80, 50)`）才算得出来。老报告的
+        # `levels` 是 `(80, 50)`，多写一行等于让读者看见一个从未被检验的层。
+        if 95 in (calibration.get("levels") or []):
+            rows.insert(1, {
+                "item": "P2.5 至 P97.5 区间覆盖",
+                "value": f"{fmt_pct(calibration.get('cover95'))}（理论值约九成五）",
+            })
     detail = "滚动起点自检，区间覆盖率偏离时需谨慎使用预测区间"
     return table(
         fit_caption(contract()["captions"]["calibration"], detail, SOURCE), [("item", "项目"), ("value", "取值")], rows
     )
+
+
+def _coverage_chart(calibration: dict[str, Any]) -> dict[str, Any] | None:
+    """三层区间：名义 vs 实际覆盖率（`chart.kind="coverage"`）。"""
+    intervals = [row for row in calibration.get("intervals") or [] if isinstance(row, dict)]
+    if not intervals:
+        return None
+    labels = [f"{float(row.get('level') or 0):g}%" for row in intervals]
+    nominal = [float(row.get("level") or 0.0) for row in intervals]
+    actual = [row.get("actual") for row in intervals]
+    if not any(value is not None for value in actual):
+        return None
+    prefix = contract()["captionPrefix"]
+    note = "名义覆盖率为区间设计值，实际覆盖率为复盘样本中的兑现比例；两者差距即校准偏差。"
+    return chart(
+        "coverage",
+        f"{prefix}区间覆盖率（名义 vs 实际）",
+        labels,
+        [{"name": "名义", "data": nominal}, {"name": "实际", "data": actual}],
+        note,
+    )
+
+
+def _reliability_chart(calibration: dict[str, Any]) -> dict[str, Any] | None:
+    """可靠性曲线（`chart.kind="reliability"`）：预测概率 vs 实际频率，note 写 ECE。"""
+    bins = [row for row in calibration.get("bins") or [] if isinstance(row, dict)]
+    if not bins:
+        return None
+    labels = [f"{index + 1}" for index in range(len(bins))]
+    predicted = [row.get("predicted") for row in bins]
+    actual = [row.get("actual") for row in bins]
+    ece = calibration.get("ece")
+    note = "对角虚线为完美校准；柱高为每箱样本的实际兑现频率。"
+    if isinstance(ece, (int, float)):
+        note = f"期望校准误差 ECE {float(ece):.3f}；{note}"
+    prefix = contract()["captionPrefix"]
+    return chart(
+        "reliability",
+        f"{prefix}概率可靠性曲线",
+        labels,
+        [{"name": "预测概率", "data": predicted}, {"name": "实际频率", "data": actual}],
+        note,
+    )
+
+
+def _depth_charts(facts: dict[str, Any]) -> list[dict[str, Any]]:
+    """校准两个图；不可得时不出图（表与 callout 已经说明原因，不重复占版面）。"""
+    calibration = facts.get("calibrationDepth")
+    if not isinstance(calibration, dict) or not calibration.get("available"):
+        return []
+    return [block for block in (
+        _reliability_chart(calibration), _coverage_chart(calibration),
+    ) if block is not None]
 
 
 def _ledger_table(ledger: dict[str, Any], forecast: dict[str, Any]) -> dict[str, Any] | None:
@@ -328,6 +388,7 @@ def build_outlook_section(
     blocks += scenario_blocks
     blocks += [heading(contract()["falsifiers"]["heading"]), {"type": "bullets", "items": falsifiers or fallback_items}]
     blocks.append(_calibration_table(facts.get("calibration") or {}))
+    blocks += _depth_charts(facts)
     ledger = _ledger_table(facts.get("ledger") or {}, forecast)
     if ledger is not None:
         blocks.append(ledger)

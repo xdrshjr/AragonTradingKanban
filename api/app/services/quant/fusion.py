@@ -61,11 +61,18 @@ def _band(value: float, cuts: tuple[float, float, float, float]) -> int:
 # ── 五个维度 ─────────────────────────────────────────────────────────────
 
 
-def _dim(dim_id: str, score: float | None, basis: str) -> dict:
+def _dim(dim_id: str, score: float | None, basis: str, *, proxy: bool = False) -> dict:
+    """One fusion dimension; ``proxy`` marks a score derived from a stand-in.
+
+    `proxy` is part of the payload, not a comment: a reader (and the web layer)
+    must be able to see that the valuation score came from price position rather
+    than from an earnings multiple. Silently scoring it like a real PE would put
+    a fabricated certainty into the conclusion.
+    """
     return {
         "id": dim_id, "label": LABELS[dim_id], "weight": WEIGHTS[dim_id],
         "score": None if score is None else round(score, 2),
-        "available": score is not None, "basis": basis,
+        "available": score is not None, "basis": basis, "proxy": proxy,
     }
 
 
@@ -109,20 +116,43 @@ def fundamentals_dim(snapshot: Mapping) -> dict:
     return _dim("fundamentals", score, growth_text + quality_text + margin_text)
 
 
+#: 代理维度（`relativePosition` → 估值打分）的权重折扣（spec R-1 第 3 点）。
+#: 价格位置只能回答「相对自己贵不贵」，回答不了「相对盈利贵不贵」；按全额 0.15 计权
+#: 会让融合分过度依赖一个替代量。折扣后它仍能改变结论方向，但不能单独主导结论。
+PROXY_WEIGHT_DISCOUNT = 0.6
+
+
 def valuation_dim(snapshot: Mapping) -> dict:
+    """估值维度：优先真实 PE 分位，退到价格位置代理量并打 `proxy` 标记。
+
+    真实 PE 分位需要市值与盈利，免费数据源给不全（`snapshot.py` 里 `peTtm` 恒 `None`）。
+    因此这里读 `relativePosition`——最新收盘价在自身三年区间里的位置——并把它**显式**
+    标成代理量（R-1）。没有这一步，估值维度在每份报告里都是「数据不足」，等于整个维度
+    形同虚设。
+    """
     valuation = snapshot.get("valuation") or {}
     percentile, pe = _num(valuation.get("pePercentile3y")), _num(valuation.get("peTtm"))
-    if percentile is None or pe is None or pe <= 0:
+    if percentile is not None and pe is not None and pe > 0:
+        return _dim("valuation", _score_percentile(percentile), f"PE 近3年分位 {percentile:.1f}%")
+    position = _num(valuation.get("relativePosition"))
+    if position is None:
         return _dim("valuation", None, "数据不足：无可用的估值分位")
+    return _dim(
+        "valuation", _score_percentile(position),
+        f"近3年价格位置 {position:.1f}%（基于价格位置，非 PE 分位）",
+        proxy=True,
+    )
+
+
+def _score_percentile(percentile: float) -> int:
+    """分位 → 打分：越低越便宜（+2），越高越贵（-2）。PE 分位与价格位置共用一套分档。"""
     if percentile <= 20:
-        score = 2
-    elif percentile <= 40:
-        score = 1
-    elif percentile < 60:
-        score = 0
-    else:
-        score = -1 if percentile < 80 else -2
-    return _dim("valuation", score, f"PE 近3年分位 {percentile:.1f}%")
+        return 2
+    if percentile <= 40:
+        return 1
+    if percentile < 60:
+        return 0
+    return -1 if percentile < 80 else -2
 
 
 def technicals_dim(tech: Mapping | None) -> dict:
@@ -172,17 +202,31 @@ def _lean(score: float, coverage: float) -> str:
     return "sell" if score <= -LEAN_THRESHOLD else "hold"
 
 
+def _effective_weight(dimension: Mapping) -> float:
+    """A dimension's voting weight; proxy dimensions count at a discount (spec R-1).
+
+    The valuation dimension runs on price position, not on an earnings multiple.
+    Letting it vote at the full 0.15 would let a stand-in dominate a conclusion it
+    cannot actually support, so it is scaled down — still influential, never
+    decisive on its own.
+    """
+    weight = dimension["weight"]
+    return weight * PROXY_WEIGHT_DISCOUNT if dimension.get("proxy") else weight
+
+
 def build_fusion(snapshot: Mapping, *, tech: Mapping | None, backtest: Mapping | None,
                  news: Mapping | None) -> dict:
     dims = [fundamentals_dim(snapshot), valuation_dim(snapshot), technicals_dim(tech),
             strategy_dim(backtest), news_dim(news)]
     usable = [d for d in dims if d["available"]]
-    weight_sum = sum(d["weight"] for d in usable)
+    weight_sum = sum(_effective_weight(d) for d in usable)
     if not usable:
         return {"dims": dims, "score": None, "coverage": 0.0, "dispersion": None,
                 "lean": "watch", "suggestedConviction": 1}
-    score = sum(d["weight"] * d["score"] for d in usable) / weight_sum
-    spread = math.sqrt(sum(d["weight"] * (d["score"] - score) ** 2 for d in usable) / weight_sum)
+    score = sum(_effective_weight(d) * d["score"] for d in usable) / weight_sum
+    spread = math.sqrt(
+        sum(_effective_weight(d) * (d["score"] - score) ** 2 for d in usable) / weight_sum
+    )
     coverage = weight_sum
     conviction = 1 + _half_up(1.5 * abs(score))
     conviction -= int(spread > CONVICTION_DISPERSION) + int(coverage < CONVICTION_COVERAGE)

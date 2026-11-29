@@ -327,27 +327,47 @@ def _derive_valuation(
     Real PE/PB need shares out + earnings, which the free providers do not give
     consistently. When it is unavailable we emit ``None`` rather than a number —
     a fabricated PE would poison every downstream paragraph.
+
+    Because PE is structurally unavailable, the valuation dimension reads
+    ``relativePosition`` instead: where the latest close sits inside its own
+    trailing three-year range. It answers "贵不贵" from price alone, which is a
+    weaker but honest question, and every consumer must label it as a proxy.
     """
     latest = fundamentals[0] if fundamentals else None
     last = quote_row.last or (closes[-1] if closes else None)
-    pe = None
     net_margin = latest.net_margin if latest else None
-    if latest and latest.revenue and latest.net_profit and last:
-        # Not a true PE (needs market cap) — surfaced as a *relative* valuation
-        # proxy only, and clearly labelled in the prompt as a proxy.
-        pe = None
-    percentile = None
-    if pe is not None and len(closes) > 30:
-        percentile = indicators.percentile_rank(closes[-750:], pe)
     return {
-        "peTtm": pe,
-        "pePercentile3y": percentile,
+        "peTtm": None,
+        "pePercentile3y": None,
+        "relativePosition": _relative_position(closes, last),
         "pb": None,
         "dividendYield": None,
         "marketCap": None,
         "netMargin": net_margin,
         "proxy": True,
     }
+
+
+def _relative_position(closes: list[float], last: float | None) -> float | None:
+    """Latest close's percentile inside the trailing window (0-100), else ``None``.
+
+    This is where the *price* sits, not where the *PE* sits — the two read the
+    same only when earnings are flat. Callers must label it as a proxy; the
+    distinction lives in the field name so it cannot be mistaken for a PE
+    percentile downstream.
+
+    Args:
+        closes: Daily closes in ascending date order; may be short or empty.
+        last: Latest price; falls back to the last close when a quote is missing.
+
+    Returns:
+        Percentile in 0-100, or ``None`` when there is too little history to
+        rank against (fewer than 31 closes — a percentile over a month is noise).
+    """
+    price = last if last is not None else (closes[-1] if closes else None)
+    if price is None or len(closes) <= 30:
+        return None
+    return indicators.percentile_rank(closes[-750:], price)
 
 
 def _derive_peers(instrument: Instrument) -> list[dict[str, Any]]:

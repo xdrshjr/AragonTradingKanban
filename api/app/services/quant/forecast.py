@@ -35,9 +35,12 @@ CALIB_FIRST_ORIGIN = 250
 CALIB_STRIDE = 10
 CALIB_MIN_ORIGINS = 12
 CALIB_WELL_RANGE = (65.0, 92.0)
-#: 被检验的两个名义覆盖率（%）：P10–P90 与 P25–P75。写进 `facts.calibration.levels`，
-#: 渲染时从这里取——否则 markdown 里的 `80%` / `50%` 是字面量，数字溯源会判为缺口。
-CALIB_LEVELS = (80, 50)
+#: 被检验的三个名义覆盖率（%）：P2.5–P97.5、P10–P90 与 P25–P75。
+#: 写进 `facts.calibration.levels`，渲染时从这里取——否则 markdown 里的
+#: `95%` / `80%` / `50%` 是字面量，数字溯源会判为缺口。
+#: **三层共用同一次 `make_seed` 循环**（spec R-2）：新增 95% 层只是多读同一批
+#: 模拟终值的一个分位，绝不另起一条 RNG 路径。
+CALIB_LEVELS = (95, 80, 50)
 
 QUANTILES = (("p5", 0.05), ("p10", 0.10), ("p25", 0.25), ("p50", 0.50),
              ("p75", 0.75), ("p90", 0.90), ("p95", 0.95))
@@ -260,16 +263,22 @@ def calibration_origins(count: int) -> list[int]:
     return list(range(CALIB_FIRST_ORIGIN, count - CALIB_H, CALIB_STRIDE))
 
 
-def _origin_hits(closes: list[float], origin: int, seed: int) -> tuple[bool, bool] | None:
+def _origin_hits(closes: list[float], origin: int, seed: int) -> tuple[bool, bool, bool] | None:
+    """一个滚动起点上三层区间是否覆盖实际价：`(inside95, inside80, inside50)`。
+
+    三层共用 `sim` 的同一次抽样——这正是 spec R-2 的修正：95% 层不是第二套随机
+    路径，而是把同一批终值再取一次分位。
+    """
     state = fit_state(closes[: origin + 1])
     if state is None:
         return None
     sim = simulate(state, CALIB_PATHS, [CALIB_H], seed)
     prices = sorted(_price(closes[origin], x) for x in sim.terminal[CALIB_H])
     actual = closes[origin + CALIB_H]
+    inside95 = quantile(prices, 0.025) <= actual <= quantile(prices, 0.975)
     inside80 = quantile(prices, 0.10) <= actual <= quantile(prices, 0.90)
     inside50 = quantile(prices, 0.25) <= actual <= quantile(prices, 0.75)
-    return inside80, inside50
+    return inside95, inside80, inside50
 
 
 def _verdict(cover80: float) -> tuple[str, str]:
@@ -284,7 +293,7 @@ def _verdict(cover80: float) -> tuple[str, str]:
 def calibrate(closes: list[float], *, symbol: str, last_date: str, version: str) -> dict:
     """在该标的自己的历史上滚动检验 P10-P90 / P25-P75 的真实覆盖率。"""
     window = closes[-MAX_WINDOW:]
-    results: list[tuple[bool, bool]] = []
+    results: list[tuple[bool, bool, bool]] = []
     for origin in calibration_origins(len(window)):
         seed = make_seed(symbol, last_date, version, CALIB_PATHS, salt=str(origin))
         hit = _origin_hits(window, origin, seed)
@@ -292,10 +301,11 @@ def calibrate(closes: list[float], *, symbol: str, last_date: str, version: str)
             results.append(hit)
     base = {"h": CALIB_H, "origins": len(results), "levels": list(CALIB_LEVELS)}
     if len(results) < CALIB_MIN_ORIGINS:
-        return {"status": "insufficient", **base, "cover80": None, "cover50": None,
-                "verdict": None, "text": "样本不足，不判断"}
-    cover80 = _pct(sum(1 for a, _ in results if a), len(results))
-    cover50 = _pct(sum(1 for _, b in results if b), len(results))
+        return {"status": "insufficient", **base, "cover95": None, "cover80": None,
+                "cover50": None, "verdict": None, "text": "样本不足，不判断"}
+    cover95 = _pct(sum(1 for a, _, _ in results if a), len(results))
+    cover80 = _pct(sum(1 for _, b, _ in results if b), len(results))
+    cover50 = _pct(sum(1 for _, _, c in results if c), len(results))
     verdict, text = _verdict(cover80)
-    return {"status": "ok", **base, "cover80": cover80, "cover50": cover50,
-            "verdict": verdict, "text": text}
+    return {"status": "ok", **base, "cover95": cover95, "cover80": cover80,
+            "cover50": cover50, "verdict": verdict, "text": text}

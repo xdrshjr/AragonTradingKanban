@@ -340,7 +340,12 @@ def render_block(block: dict[str, Any], sources_by_id: dict[str, dict[str, Any]]
         # ★本轮：`equity` 走同一条折线渲染（两条序列：权益 + 回撤）。
         # 之前它落到 `render_series_table`，导出的 HTML 里根本没有曲线——
         # 而报告页面上有，这种"报告有、导出没有"的差异最难被发现。
-        if chart.get("kind") in ("line", "bar", "area", "equity"):
+        # ★本轮（R-11）：四个新 kind 走同一条折线渲染。落在 `render_series_table`
+        # 意味着导出的研报静默丢掉校准曲线与成本弹性图，而报告页面上有。
+        if chart.get("kind") in (
+            "line", "bar", "area", "equity",
+            "calibration", "reliability", "elasticity", "coverage",
+        ):
             return render_chart_svg(chart)
         return render_series_table(chart)
     if kind == "quote":

@@ -96,6 +96,66 @@ def _robustness(values: list[float | None]) -> float | None:
     return round(middle / top, 4)
 
 
+def param_order(strategy: str) -> tuple[str, ...]:
+    """策略参数的位置名（公开包装，供诊断模块复用，避免各处复制一张顺序表）。
+
+    Args:
+        strategy: `strategies.STRATEGY_IDS` 之一。
+
+    Returns:
+        参数名元组，顺序与 `spec.default` / 位置参数元组一致。
+
+    Raises:
+        ValueError: 策略没有声明参数名。
+    """
+    return _param_order(strategy)
+
+
+def grid_trials(
+    bars: list[BarRow],
+    strategy: str,
+    grid: dict[str, list],
+    *,
+    max_runs: int | None = None,
+) -> list[tuple[tuple, list[float]]] | None:
+    """按**与 `sensitivity()` 相同的网格定义**重跑，并保留每个格子的逐期收益。
+
+    `sensitivity()` 只把 `run.returns` 折算成一个指标就丢弃（spec E-15），而 CSCV 形式的
+    过拟合概率需要「每个参数组的收益路径」。本函数把同一套展开逻辑再暴露一次，
+    避免诊断模块复制一份参数顺序表——复制出来的那份迟早与这里分叉。
+
+    Args:
+        bars: 日线 `BarRow` 列表，顺序任意。
+        strategy: `strategies.STRATEGY_IDS` 之一。
+        grid: `{参数名: [取值, ...]}`，取前两维；每维至多 `DIM_LIMIT` 个取值。
+        max_runs: 回测次数上限；`None` 时用 `DEFAULT_MAX_RUNS`。
+
+    Returns:
+        `[(参数元组, 逐期收益), ...]`，按「行优先、列其次」的顺序；维度越界或需要
+        的回测次数超预算时返回 `None`（调用方据此降级，**不硬跑半个网格**）。
+
+    Raises:
+        ValueError: 策略未注册或 `grid` 为空。
+    """
+    spec = _spec(strategy)
+    row_name, col_name = _axes(grid)
+    rows, cols = list(grid[row_name]), list(grid[col_name])
+    budget = DEFAULT_MAX_RUNS if max_runs is None else max_runs
+    if len(rows) > DIM_LIMIT or len(cols) > DIM_LIMIT or len(rows) * len(cols) > budget:
+        return None
+    series = build_series(bars)
+    base = dict(zip(_param_order(strategy), spec.default, strict=True))
+    cost = cost_model(None)
+    trials: list[tuple[tuple, list[float]]] = []
+    for row_value in rows:
+        for col_value in cols:
+            params = _params(strategy, base, row_name, row_value, col_name, col_value)
+            targets = spec.run(series, params)
+            run = run_backtest(series, targets, cost, None, 1)
+            trials.append((params, list(run.returns)))
+    return trials
+
+
 def sensitivity(
     bars: list[BarRow],
     strategy: str,

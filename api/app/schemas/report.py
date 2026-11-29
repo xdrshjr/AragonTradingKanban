@@ -18,7 +18,10 @@ Stance = Literal["buy", "hold", "sell", "watch"]
 Severity = Literal["low", "medium", "high"]
 Tone = Literal["info", "warn", "insight"]
 CalloutTone = Literal["info", "warn", "insight"]
-ChartKind = Literal["line", "bar", "area", "scatter", "waterfall", "band", "equity"]
+ChartKind = Literal[
+    "line", "bar", "area", "scatter", "waterfall", "band", "equity",
+    "calibration", "reliability", "elasticity", "coverage",
+]
 BandVariant = Literal["forecast", "scenario", "drawdown"]
 ScenarioName = Literal["bear", "base", "bull"]
 

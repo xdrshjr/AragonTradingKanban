@@ -85,8 +85,20 @@ def is_fresh(row: MarketExtra, *, now: datetime | None = None) -> bool:
     return expiry > moment
 
 
-def get(session: Session, kind: str, symbol: str, as_of: date) -> dict[str, Any] | None:
-    """读一条**未过期**载荷；不存在/过期/JSON 坏掉一律 `None`（不抛）。"""
+def get(
+    session: Session, kind: str, symbol: str, as_of: date, *, now: datetime | None = None,
+) -> dict[str, Any] | None:
+    """读一条**未过期**载荷；不存在/过期/JSON 坏掉一律 `None`（不抛）。
+
+    Args:
+        session: 数据库会话。
+        kind: `MARKET_EXTRA_KINDS` 之一。
+        symbol: 标的代码。
+        as_of: 交易日（`trading_day()` 的产物）。
+        now: 判定 TTL 的时刻；`None` 表示用真实时钟。**仅供测试注入**——
+            与 `is_fresh(row, now=...)` 同一入口，否则「惰性 TTL」无法被确定性验证
+            （历史上那条用例正是因此在某个日期之后必然变红）。
+    """
     if kind not in MARKET_EXTRA_KINDS:
         raise ValueError(f"未知 market_extra.kind={kind!r}，允许：{', '.join(MARKET_EXTRA_KINDS)}")
     try:
@@ -100,7 +112,7 @@ def get(session: Session, kind: str, symbol: str, as_of: date) -> dict[str, Any]
     except Exception as exc:  # noqa: BLE001 - 缓存读失败只是错过加速
         logger.warning("market_extra 读取失败 kind=%s symbol=%s: %s", kind, symbol, exc)
         return None
-    if row is None or not is_fresh(row):
+    if row is None or not is_fresh(row, now=now):
         return None
     try:
         payload = json.loads(row.payload_json)

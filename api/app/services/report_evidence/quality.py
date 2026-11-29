@@ -41,6 +41,9 @@ def build_digest(facts: dict[str, Any]) -> dict[str, Any] | None:
                 "score": d.get("score"),
                 "available": bool(d.get("available")),
                 "direction": _direction(d.get("score")),
+                # ★本轮（spec R-1）：代理量必须能被读者看见。估值维度跑的是价格
+                # 位置而非 PE 分位，不打这个标记等于把替代量当真实数据展示。
+                "proxy": bool(d.get("proxy")),
             }
             for d in fusion.get("dims") or []
         ],

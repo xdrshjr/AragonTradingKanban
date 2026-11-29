@@ -189,6 +189,18 @@ class Settings(BaseSettings):
     #: 实测单域可达 28s；超时即放弃整块载荷并降级为 8 章报告，绝不拖累主链路。
     report_pro_timeout_sec: int = Field(default=6, ge=1, le=120)
 
+    # ── ★本轮：分析深度与预测可信度（spec §6.2）─────────────────────
+    #: 关闭后不产出校准块（旧实例可关掉噪声）。
+    report_enable_calibration: bool = True
+    #: 关闭后不产出稳健性（DSR / PBO）块。
+    report_enable_robustness: bool = True
+    #: 关闭后不做跨章自洽审计。
+    report_enable_consistency: bool = True
+    #: **覆盖率**（L1）样本门槛：每行一个布尔值，样本效率高。
+    report_min_reviews: int = Field(default=8, ge=2, le=200)
+    #: **ECE / Brier**（L2）分箱门槛：分箱量在 n 小时是噪声，故门槛更高。
+    report_min_reviews_calibrated: int = Field(default=30, ge=8, le=500)
+
     # ── Storage ──────────────────────────────────────────────────────────
     workspace_root: str = ""
     run_retention_days: int = 14

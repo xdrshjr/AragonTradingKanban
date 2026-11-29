@@ -12,8 +12,12 @@ from collections.abc import Callable, Mapping, Sequence
 from typing import Any
 
 from ..market_data.base import BarRow, _session_date
+from . import calibration as calibration_mod
+from . import cost_elasticity as cost_elasticity_mod
+from . import forecast_eval as forecast_eval_mod
 from . import fusion as fusion_mod
 from . import ledger as ledger_mod
+from . import robustness as robustness_mod
 from .forecast import ALPHA, BETA, HORIZONS, MIN_CLOSES, build_forecast, calibrate
 
 logger = logging.getLogger("aragon.quant")
@@ -44,6 +48,13 @@ _PRO_KEYS_EMPTY: dict[str, Any] = {
     "liquidity": None,
     "eventStudy": None,
     "targetSensitivity": None,
+    # ★本轮（spec §5.1）：分析深度四键。同上，键必须在且显式缺位。
+    "robustness": None,
+    "costElasticity": None,
+    "forecastEval": None,
+    "impactHistory": None,
+    #: 复盘台账推出的 L1/L2 校准事实（与 `calibration` 的滚动自检并列，不覆盖）。
+    "calibrationDepth": None,
 }
 
 
@@ -100,6 +111,107 @@ def _fan_plot(dates: list[str], closes: list[float], fan: Mapping) -> dict:
     tail = slice(-FAN_HISTORY, None)
     return {"history": {"labels": [d[5:] for d in dates[tail]], "close": [round(c, 2) for c in closes[tail]]},
             "future": dict(fan)}
+
+
+def _depth_flags() -> dict[str, Any]:
+    """读本轮三个开关与两个样本门槛；配置不可读时用模块默认值。
+
+    Returns:
+        `{calibration, robustness, consistency, min_reviews, min_reviews_calibrated}`。
+        「读不到就全开」是刻意的：静默关掉一项等于让报告少一块而读者无从察觉
+        （I-92 的教训——配置存在但不生效，比配置报错更难发现）。
+    """
+    try:
+        from ...config import get_settings
+
+        settings = get_settings()
+        return {
+            "calibration": bool(getattr(settings, "report_enable_calibration", True)),
+            "robustness": bool(getattr(settings, "report_enable_robustness", True)),
+            "consistency": bool(getattr(settings, "report_enable_consistency", True)),
+            "min_reviews": int(
+                getattr(settings, "report_min_reviews", calibration_mod.MIN_REVIEWS)
+            ),
+            "min_reviews_calibrated": int(
+                getattr(settings, "report_min_reviews_calibrated",
+                        calibration_mod.MIN_REVIEWS_CALIBRATED)
+            ),
+        }
+    except Exception:  # noqa: BLE001 - 配置读不到时宁可多算一项
+        return {
+            "calibration": True, "robustness": True, "consistency": True,
+            "min_reviews": calibration_mod.MIN_REVIEWS,
+            "min_reviews_calibrated": calibration_mod.MIN_REVIEWS_CALIBRATED,
+        }
+
+
+def _depth_facts_for(
+    *,
+    bars: Sequence[BarRow],
+    snapshot: Mapping,
+    news: Mapping | None,
+    prior_ledgers: Sequence[Mapping] | None,
+    dates: list[str],
+    closes: list[float],
+    facts: dict[str, Any],
+) -> dict[str, Any]:
+    """本轮四个新事实键；每一项独立降级，**从不抛**。
+
+    校准用的是**全量**复盘序列（`limit=None`）：`MAX_REVIEW_ROWS = 10` 的截断服务于
+    「给读者看最近几条」，与校准需要的样本量是两件事（spec R-5）。
+    """
+    flags = _depth_flags()
+    full_review = ledger_mod.review_prior(prior_ledgers, dates, closes, limit=None)
+    out: dict[str, Any] = {
+        "forecastEval": forecast_eval_mod.evaluate(full_review),
+        # `impactHistory` 由 `depth_runtime` 计算：`quant` 不得 import `news`
+        # （两者是并列数据域，`test_depth_contracts` 守着这条）。
+        "robustness": None,
+        "costElasticity": None,
+    }
+    if flags["calibration"]:
+        # 校准读 `facts.ledger.review` 会拿到被截断的 10 条；这里改用全量重算。
+        out["calibrationDepth"] = calibration_mod.build_calibration(
+            {"quant": {"facts": {"ledger": {"review": full_review}}}},
+            min_reviews=flags["min_reviews"],
+            min_reviews_calibrated=flags["min_reviews_calibrated"],
+        )
+    # 历史不足 `BACKTEST_MIN_BARS` 时回测本身是 `insufficient`，而稳健性与成本弹性
+    # 各要重跑一遍参数网格（合计可达 32 次回测）。对这类标的做诊断既无意义、
+    # 又会把 run 的耗时成倍放大，所以直接留空——消费端拿到 `None` 会出说明性 callout。
+    if flags["robustness"] and len(bars) >= BACKTEST_MIN_BARS:
+        out["robustness"] = _robustness_facts(bars, facts)
+        out["costElasticity"] = _cost_facts(bars, snapshot)
+    return out
+
+
+def _robustness_facts(bars: Sequence[BarRow], facts: Mapping) -> dict[str, Any]:
+    """过拟合诊断：复用敏感性网格的规模，先看它是否已跳过（R-22）。"""
+    try:
+        from .pro_facts import DEFAULT_GRID, DEFAULT_STRATEGY
+
+        return robustness_mod.build_robustness(
+            bars=list(bars), strategy=DEFAULT_STRATEGY, grid=DEFAULT_GRID,
+            sensitivity=facts.get("sensitivity"), walkforward=facts.get("walkforward"),
+        )
+    except Exception:  # noqa: BLE001
+        return {"available": False, "reason": "过拟合诊断未执行", "dsr": None, "pbo": None,
+                "observedSharpe": None, "expectedMaxSharpe": None, "trials": 0,
+                "samples": 0, "stability": None, "minTrials": 2}
+
+
+def _cost_facts(bars: Sequence[BarRow], snapshot: Mapping) -> dict[str, Any]:
+    """成本弹性：与诊断同一个策略，保证读者看到的是同一条回测。"""
+    try:
+        from .pro_facts import DEFAULT_PARAMS, DEFAULT_STRATEGY
+
+        market = str(((snapshot.get("instrument") or {}).get("market")) or "") or None
+        return cost_elasticity_mod.build_cost_elasticity(
+            bars=list(bars), strategy=DEFAULT_STRATEGY, params=DEFAULT_PARAMS, market=market,
+        )
+    except Exception:  # noqa: BLE001
+        return {"available": False, "reason": "成本弹性未执行", "points": [],
+                "factor": None, "status": "unavailable", "text": None}
 
 
 def _status(backtest: Mapping, news: Mapping | None) -> str:
@@ -184,6 +296,12 @@ def build_quant_pack(*, instrument: Mapping, bars: Sequence[BarRow], snapshot: M
         # 而全绿（这正是本轮评审发现的 P0）。
         **_pro_facts_for(bars, snapshot, forecast, technical.get("plot") or {}),
     }
+    # ★本轮（spec §3.3 第 1 段）：分析深度四键。**由接线层算**，因为 evidence 阶段
+    # 拿不到 `bars`，也不许在组装阶段做 IO/重活（R-18）。
+    facts.update(_depth_facts_for(
+        bars=bars, snapshot=snapshot, news=news, prior_ledgers=prior_ledgers,
+        dates=dates, closes=closes, facts=facts,
+    ))
     plot = {**(technical.get("plot") or {}), "fan": _fan_plot(dates, closes, predicted["fan"])}
     pack = {"version": VERSION, "status": _status(facts["backtest"] or {}, news),
             "inputs": inputs, "facts": facts, "plot": plot}

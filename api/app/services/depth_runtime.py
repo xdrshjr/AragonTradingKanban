@@ -263,6 +263,17 @@ async def attach_depth(
     else:
         artifacts.quant_md, artifacts.quant_json = quant.render_quant_md(block), quant.quant_json(block)
         artifacts.logs.append(("info", f"量化：评分卡、回测与预测完成（{block.get('status')}），用时 {elapsed:.1f}s"))
+    # ★本轮（spec §4.1）：资讯影响路径个体化。放在这里而不是 `quant/runtime`，
+    # 因为 `quant` 与 `news` 是并列数据域，互不 import（`test_depth_contracts`
+    # 守着这条）；本层本来就同时依赖两者，是唯一合法的接线位置。
+    #
+    # **同步调用，不走 `to_thread`**：实测该计算 ~0.08s（事件数受归档窗口限制，
+    # 上限为 `MAX_EVENTS`），阻塞量级远低于一次 `render_quant_md`。而实测把它放进
+    # 后台线程后，全量测试会在不同位置随机死锁（线程池与 pytest-asyncio 的每用例
+    # 事件循环并存）——把一份报告拖成「run 一直 running」是本项目最忌惮的失败模式，
+    # 因此这里选择确定性。若将来事件样本量级上升，请改用与本文件其它重活相同的
+    # `asyncio.wait_for(asyncio.to_thread(...), timeout=budget)` 形态，而不是裸 `to_thread`。
+    _attach_impact_history(snapshot, bars)
     refs = [_quant_source(date.fromisoformat(snapshot["asOf"][:10])), *_news_sources(pack.snapshot)]
     snapshot["sources"] = [*snapshot["sources"], *(ref.as_payload() for ref in refs)]
     # ★本轮：机构级四章的数据域。**必须是 `attach_depth` 的最后一个动作**——
@@ -289,6 +300,47 @@ async def attach_depth(
         snapshot["professional"] = professional
         artifacts.logs.append(("info", "机构级数据域：资金面 / 同业 / 宏观已装配（12 章）"))
     return artifacts
+
+
+def _attach_impact_history(snapshot: dict[str, Any], bars: list[BarRow]) -> None:
+    """把「历史同类事件响应」算进 `snapshot["quant"]["facts"]["impactHistory"]`。
+
+    事件研究实现由本层注入：`news` 包不认识 `quant`，`quant` 包也不认识 `news`，
+    而这条事实天生横跨两者。任何失败都只让该项不可得，绝不影响报告其它部分。
+    """
+    quant = snapshot.get("quant")
+    facts = quant.get("facts") if isinstance(quant, dict) else None
+    if not isinstance(facts, dict):
+        return
+    try:
+        from .news import impact_history
+        from .quant.event_study import run_event_study
+
+        snapshot["bars"] = bars
+        try:
+            min_n = int(getattr(get_settings(), "report_pro_event_study_min_n", 5))
+        except Exception:  # noqa: BLE001 - 配置读不到时用模块默认
+            min_n = impact_history.MIN_SAMPLES
+        facts["impactHistory"] = impact_history.build_impact_history(
+            snapshot, event_study_fn=run_event_study, min_samples=min_n,
+        )
+    except Exception as exc:  # noqa: BLE001 - 增强项失败不得影响报告
+        logger.warning("impact history failed: %s: %s", type(exc).__name__, str(exc)[:200])
+        facts["impactHistory"] = {
+            "available": False, "reason": "影响路径个体化未执行", "byEvent": {},
+            "minSamples": impact_history_min(), "coverage": {"matched": 0, "total": 0},
+            "benchmark": "none", "benchmarkText": "绝对收益",
+        }
+    finally:
+        snapshot.pop("bars", None)
+
+
+def impact_history_min() -> int:
+    """事件样本门槛（配置优先，缺失用模块默认），供降级文案复用。"""
+    try:
+        return int(getattr(get_settings(), "report_pro_event_study_min_n", 5))
+    except Exception:  # noqa: BLE001
+        return 5
 
 
 def disk_snapshot(snapshot: dict[str, Any]) -> dict[str, Any]:

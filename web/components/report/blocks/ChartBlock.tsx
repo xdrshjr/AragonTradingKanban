@@ -20,6 +20,31 @@ const BandChart = dynamic(() => import('./BandChart').then((module) => module.Ba
   loading: () => <p className="px-2 py-6 text-center text-[11.5px] text-[var(--text-tertiary)]">图表加载中…</p>,
 });
 
+/** 加载中占位：与 `BandChart` 同一条文案，避免两块图说两种话。 */
+function ChartLoading() {
+  return <p className="px-2 py-6 text-center text-[11.5px] text-[var(--text-tertiary)]">图表加载中…</p>;
+}
+
+/**
+ * ★本轮（spec §5.3 / R-14）：四个新 `ChartKind` 全是独立 async chunk。
+ *
+ * 分派点是 **`chart.kind` 的二级分派**，不是新增块类型分支 —— `ChartBlock.type`
+ * 恒为 `'chart'`。`check-bundle.mjs` 的懒加载边界因此只有一条规则：报告图表一律
+ * 按需加载，首屏不为「读者可能不会滚到的那张图」付任何字节。
+ */
+const CalibrationCurve = dynamic(() => import('./CalibrationCurve').then((module) => module.CalibrationCurve), {
+  ssr: false,
+  loading: () => <ChartLoading />,
+});
+const IntervalCoverage = dynamic(() => import('./IntervalCoverage').then((module) => module.IntervalCoverage), {
+  ssr: false,
+  loading: () => <ChartLoading />,
+});
+const CostElasticity = dynamic(() => import('./CostElasticity').then((module) => module.CostElasticity), {
+  ssr: false,
+  loading: () => <ChartLoading />,
+});
+
 /** 报告图表可切换为数据表，供读者核对每个数据点。 */
 export function ChartView({ chart, sectionId }: { chart: ChartPayload; sectionId?: string | null }) {
   const [showTable, setShowTable] = useState(false);
@@ -78,6 +103,13 @@ const PALETTE = [
  */
 function ChartCanvas({ chart, labels }: { chart: ChartPayload; labels: string[] }) {
   if (chart.kind === 'band') return <BandChart chart={chart} labels={labels} />;
+  // ★本轮：四个新 kind 走各自的专用渲染器。它们都读同一套 `series` 协议，
+  // 因此「看图 / 看数据」的切换与空态（`available=false` → 上游出 callout）不变。
+  if (chart.kind === 'reliability' || chart.kind === 'calibration') {
+    return <CalibrationCurve chart={chart} />;
+  }
+  if (chart.kind === 'coverage') return <IntervalCoverage chart={chart} />;
+  if (chart.kind === 'elasticity') return <CostElasticity chart={chart} />;
   const multi = chart.series.length > 1;
   const width = 620;
   const height = 220;

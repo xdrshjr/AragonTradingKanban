@@ -46,10 +46,12 @@ def test_expired_payload_is_not_returned(session) -> None:
     """TTL 是**惰性**判定的：没人跑 sweep，过期值也读不出来。"""
     now = datetime(2026, 11, 28, 6, tzinfo=UTC)
     me.put(session, "peers", "600519.SH", DAY, {"value": 1}, now=now)
-    assert me.get(session, "peers", "600519.SH", DAY) == {"value": 1}
+    # 读路径同样注入 `now`：用真实时钟会让这条用例在 `now + TTL` 之后必然变红。
+    assert me.get(session, "peers", "600519.SH", DAY, now=now) == {"value": 1}
     later = now + timedelta(seconds=me.TTL_SECONDS["peers"] + 1)
     row = session.execute(select(MarketExtra)).scalar_one()
     assert me.is_fresh(row, now=later) is False
+    assert me.get(session, "peers", "600519.SH", DAY, now=later) is None
 
 
 def test_missing_key_returns_none_not_raise(session) -> None:

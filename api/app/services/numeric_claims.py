@@ -894,7 +894,114 @@ def derived_values(
                 "距布林下轨",
             )
 
+    # ── ★本轮（R-9）：校准 / 稳健性 / 成本弹性 / 方向评估的派生百分数 ─────────
+    # 不登记的话，`grounding_report()` 会把这些百分数判成「编造」，直接把接地率拉下来，
+    # 而模型学到的最优策略是"少写校准"——正好抹掉本轮刚做出来的东西。
+    quant = source.get("quant")
+    facts = quant.get("facts") if isinstance(quant, Mapping) else None
+    if isinstance(facts, Mapping):
+        # 只读**新口径** `calibrationDepth`。回退到既有 `calibration` 会让旧报告里
+        # 「50」「80」这类普通数字因新增派生量而碰巧接地（A2/A3 禁止的假接地），
+        # 并让 `test_grounding_baseline` 的历史基线整体漂移。
+        calibration = facts.get("calibrationDepth")
+        if isinstance(calibration, Mapping):
+            put("calibration:ece", _pct(calibration.get("ece")), "%", "期望校准误差 ECE")
+            put("calibration:brier", _pct(calibration.get("brier")), "%", "Brier 分数")
+            put("calibration:logLoss", _pct(calibration.get("logLoss")), "%", "对数损失")
+            for row in calibration.get("intervals") or []:
+                if isinstance(row, Mapping):
+                    level = _finite(row.get("level"))
+                    put(
+                        f"calibration:coverage@{int(level) if level is not None else 'x'}",
+                        _finite(row.get("actual")),
+                        "%",
+                        "区间实际覆盖率",
+                    )
+            # 区间两端的**名义分位尾**同样是可溯源的派生量：95% 层写 P2.5–P97.5，
+            # 80% 层写 P10–P90，50% 层写 P25–P75。不登记就会被判成编造数字，
+            # 而它们只是 `forecast.CALIB_LEVELS` 的定义值，不是观测数据。
+            # 名义分位尾既要覆盖校准模块的 `intervals`，也要覆盖 `forecast.calibrate`
+            # 的裸 `levels`（后者才是 12 章路径真正消费的形状）。
+            levels = list(calibration.get("levels") or [])
+            levels += [row.get("level") for row in calibration.get("intervals") or []
+                       if isinstance(row, Mapping)]
+            for tail in _nominal_tails(levels):
+                put(f"calibration:tail@{tail:g}", tail, "%", "区间名义分位尾")
+            # 「距下一档还差 N 个样本」里的 N 是本轮新增的**可溯源计数**，
+            # 不登记就会被接地闸门判成编造数字。
+            samples, need = calibration.get("samples"), calibration.get("minSamples")
+            if isinstance(samples, (int, float)) and isinstance(need, (int, float)):
+                gap = need - samples
+                if gap > 0:
+                    put("calibration:gap", float(gap), "个", "距样本门槛还差")
+        robustness = facts.get("robustness")
+        if isinstance(robustness, Mapping):
+            put("robustness:dsr", _pct(robustness.get("dsr")), "%", "有效夏普 DSR")
+            put("robustness:pbo", _pct(robustness.get("pbo")), "%", "过拟合概率 PBO")
+        cost = facts.get("costElasticity")
+        if isinstance(cost, Mapping):
+            put("cost:breakEven", _finite(cost.get("factor")), "倍", "盈亏平衡成本倍数")
+        evaluation = facts.get("forecastEval")
+        if isinstance(evaluation, Mapping):
+            put("forecastEval:directionHit", _finite(evaluation.get("directionHit")), "%", "方向命中率")
+            put("forecastEval:mape", _finite(evaluation.get("mape")), "%", "幅度平均绝对百分比误差")
+        # 一致性判定式条数是**系统常量**，与快照无关；但只有存在量化事实时文档里才会
+        # 出现「已通过 N 项」，所以登记也放在这个分支里 —— 空快照仍返回空目录。
+        rules = _consistency_rule_count()
+        if rules is not None:
+            put("consistency:rules", float(rules), "项", "一致性判定式条数")
+
     return out
+
+
+def _consistency_rule_count() -> int | None:
+    """一致性判定式条数（与 `consistency.AUDIT_RULES` 同源，不写字面量）。
+
+    Returns:
+        判定式个数；导入失败时 `None`（少一条派生量，不影响出报告）。
+    """
+    try:
+        from .report_evidence.consistency import AUDIT_RULES
+
+        return len(AUDIT_RULES)
+    except Exception:  # noqa: BLE001 - 缺失时只是少一条派生量
+        return None
+
+
+def _calibration_levels(levels: Any) -> list[Any]:
+    """区间名义覆盖率：优先用快照给的，退到系统定义的三层（`forecast.CALIB_LEVELS`）。
+
+    为什么可以退到定义值：P2.5 / P97.5 这类分位尾**不是观测数据**，而是
+    `forecast.CALIB_LEVELS` 的定义常量。老快照（以及测试夹具）只带 `cover50/cover80`
+    时，报告里的「P2.5 至 P97.5」仍然要能溯源，否则整张校准表都会被判成编造。
+    """
+    given = [value for value in levels or [] if value is not None]
+    if given:
+        return given
+    try:
+        from .quant.forecast import CALIB_LEVELS
+
+        return list(CALIB_LEVELS)
+    except Exception:  # noqa: BLE001 - 导入失败时只是少一条派生量
+        return []
+
+
+def _nominal_tails(levels: Any) -> list[float]:
+    """名义覆盖率 → 区间两端的尾概率（95 → 2.5/97.5）。只收合法百分比。"""
+    tails: set[float] = set()
+    for value in levels or []:
+        level = _finite(value)
+        if level is None or not 0.0 < level < 100.0:
+            continue
+        tail = round((100.0 - level) / 2.0, 4)
+        tails.update((tail, round(100.0 - tail, 4)))
+    return sorted(tails)
+
+
+def _pct(value: Any) -> float | None:
+    """比例（0–1）→ 百分数；已是百分数或非数值时原样返回缺值语义，不做二次缩放。"""
+    number = _finite(value)
+    return None if number is None else number * 100.0
 
 
 def _scenario_prices(doc: Mapping[str, Any] | None) -> list[float]:

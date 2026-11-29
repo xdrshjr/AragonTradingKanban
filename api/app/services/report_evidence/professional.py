@@ -21,9 +21,23 @@ from typing import Any
 
 from ...schemas.report import DEPTH_SECTION_IDS_V2
 from . import disclosure as disclosure_mod
+from . import evidence_strength as strength_mod
 from . import exec_summary as exec_mod
 from . import flows_blocks, macro_blocks, peers_blocks
-from .common import DASH, cite, fmt_price, fmt_signed_pct, matrix, quant_facts, table
+from . import manifest as manifest_mod
+from .common import (
+    DASH,
+    callout,
+    cite,
+    fmt_price,
+    fmt_signed_pct,
+    matrix,
+    metric,
+    metrics_block,
+    quant_facts,
+    sanitize_reason,
+    table,
+)
 
 #: 期望块数（§3.1 的硬性块）：用于 `professionalCoverage.blocksExpected`。
 EXPECTED_REQUIRED: dict[str, int] = {
@@ -50,6 +64,11 @@ class ProfessionalOutcome:
     missing: list[str] = field(default_factory=list)
     exec_summary: bool = False
     depth_level: int = 2
+    #: ★本轮（spec R-7）：6 个增强模块的可用性。**不塞进 `missing`**——
+    #: `missing` 是「章节 id 集合的交集」，模块名会被静默过滤掉。
+    modules_missing: list[dict[str, str]] = field(default_factory=list)
+    modules_expected: int = 0
+    modules_available: int = 0
 
 
 def _section(doc: dict[str, Any], section_id: str) -> dict[str, Any] | None:
@@ -313,8 +332,11 @@ def assemble_professional(
         return ProfessionalOutcome(active=False)
     outcome = ProfessionalOutcome(active=True)
     outcome.missing = _install_professional_sections(doc, snapshot, repairs)
+    _record_modules(outcome, snapshot)
     _augment_valuation(doc, snapshot)
     _augment_technicals(doc, snapshot, repairs)
+    _augment_manifest(doc, snapshot)
+    _augment_strength(doc, snapshot)
     outcome.exec_summary = _prepend_exec_summary(doc, snapshot, repairs)
     thesis = _section(doc, "thesis")
     if thesis is not None:
@@ -328,6 +350,98 @@ def assemble_professional(
     if outcome.missing:
         repairs.append(f"机构级章节降级：{', '.join(sorted(set(outcome.missing)))}")
     return outcome
+
+
+STRENGTH_TITLE = "结论可信度"
+MANIFEST_CAPTION = "系统计算｜复现清单"
+
+
+def _augment_manifest(doc: dict[str, Any], snapshot: dict[str, Any]) -> bool:
+    """把复现清单表追加到免责章（spec §4.7 / R-17 的 `TableBlock` 出口）。
+
+    `manifest.py` 早就有实现，但此前没有任何生产链路调用它——清单只出现在单测里，
+    读者永远看不到。挂在这里而不是技术章：复现是「这份报告怎么算出来的」的说明，
+    与免责声明同章才符合阅读顺序。
+    """
+    section = _section(doc, "disclosure")
+    if section is None:
+        return False
+    block = manifest_mod.manifest_block(manifest_mod.build_manifest(snapshot))
+    if block is None:
+        return False
+    blocks = [b for b in (section.get("blocks") or []) if isinstance(b, dict)
+              and b.get("caption") != block.get("caption")]
+    blocks.append(block)
+    section["blocks"] = blocks
+    return True
+
+
+def _augment_strength(doc: dict[str, Any], snapshot: dict[str, Any]) -> bool:
+    """把结论可信度分级追加到论点章（spec §4.6 / R-25）。
+
+    `grade == "anecdotal"` 时并列显示具体缺口（如「事件样本 n=2 < 5」）：只给一个
+    「样本不足」的灰标签，读者无法判断离可用还差多远。
+    """
+    section = _section(doc, "thesis")
+    if section is None:
+        return False
+    facts = strength_mod.grade_evidence_strength(snapshot)
+    if not facts.get("available"):
+        return False
+    items = [
+        metric("结论可信度", str(facts.get("gradeText") or DASH),
+               _strength_polarity(facts.get("grade"))),
+        metric("可信度得分", str(facts.get("score"))),
+    ]
+    blocks = [b for b in (section.get("blocks") or []) if isinstance(b, dict)
+              and not (b.get("type") == "callout" and b.get("title") == STRENGTH_TITLE)]
+    blocks.append(metrics_block(items))
+    gaps = [gap for gap in facts.get("gaps") or [] if gap]
+    if gaps:
+        blocks.append(callout(
+            "info", STRENGTH_TITLE,
+            sanitize_reason(f"样本缺口：{'；'.join(gaps)}，相关结论仅供参考"),
+        ))
+    section["blocks"] = blocks
+    return True
+
+
+def _strength_polarity(grade: Any) -> str:
+    """分级 → 指标色：只有 `strong` 是正向后验，`anecdotal` 明确不作为结论。"""
+    return {"strong": "pos", "moderate": "neutral",
+            "weak": "neutral", "anecdotal": "neg"}.get(str(grade), "neutral")
+
+
+#: 本轮 6 个增强模块在 `facts` 里的键与展示名（spec §3.3 第 2 段）。
+DEPTH_MODULES: tuple[tuple[str, str], ...] = (
+    ("calibrationDepth", "预测校准"),
+    ("robustness", "过拟合诊断"),
+    ("costElasticity", "成本弹性"),
+    ("forecastEval", "方向与幅度评估"),
+    ("impactHistory", "历史同类事件响应"),
+    ("eventStudy", "事件研究"),
+)
+
+
+def _record_modules(outcome: ProfessionalOutcome, snapshot: dict[str, Any]) -> None:
+    """统计 6 个增强模块的可用性，缺的记 `reason`（R-7 的 `modulesMissing`）。
+
+    只读 `snapshot`，不碰 DB、不发网络请求（R-18）。某项缺位时 `reason` 取模块自己
+    给的原因，取不到就写「未产出可用数据」——绝不写空串，空串会让前端渲染出空告警。
+    """
+    facts = quant_facts(snapshot)
+    outcome.modules_expected = len(DEPTH_MODULES)
+    missing: list[dict[str, str]] = []
+    available = 0
+    for key, label in DEPTH_MODULES:
+        payload = facts.get(key)
+        if isinstance(payload, dict) and payload.get("available"):
+            available += 1
+            continue
+        reason = payload.get("reason") if isinstance(payload, dict) else None
+        missing.append({"module": label, "reason": str(reason or "未产出可用数据")[:120]})
+    outcome.modules_available = available
+    outcome.modules_missing = missing
 
 
 def coverage_payload(
@@ -357,6 +471,11 @@ def coverage_payload(
         "blocksExpected": expected_total,
         "blocksPresent": blocks_present,
         "score": score,
+        # ★本轮（R-7）：模块可用性**并列**新增，不动 `missing` 的既有语义。
+        # 前端全部按可选字段读取，旧报告没有它们时不渲染，无需数据迁移。
+        "modulesExpected": outcome.modules_expected,
+        "modulesAvailable": outcome.modules_available,
+        "modulesMissing": list(outcome.modules_missing),
     }
 
 

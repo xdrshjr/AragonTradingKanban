@@ -26,6 +26,7 @@ from .common import (
     metric,
     metrics_block,
     polarity_for,
+    sanitize_reason,
     table,
 )
 
@@ -263,4 +264,102 @@ def build_technicals_section(
         blocks.append(levels)
     blocks += _signals(facts.get("signals") or [])
     tail, bt_status = _backtest_blocks({**facts, "_plot": plot}, plain, known_ids, repairs)
-    return [*blocks, *tail, *extras], {"technicals": "model" if picked else "fallback", "backtest": bt_status}
+    depth_blocks = [*_robustness_blocks(facts), *_cost_blocks(facts)]
+    return (
+        [*blocks, *tail, *depth_blocks, *extras],
+        {"technicals": "model" if picked else "fallback", "backtest": bt_status},
+    )
+
+# ── ★本轮：稳健性（DSR / PBO）与成本弹性（spec §4.2 / §4.3）───────────────
+
+ROBUST_TITLE = "过拟合诊断"
+COST_TITLE = "成本弹性"
+
+
+def _robustness_blocks(facts: dict[str, Any]) -> list[dict[str, Any]]:
+    """稳健性：指标卡 + 不可得时一条说明性 callout。矩阵复用既有敏感性块。"""
+    payload = facts.get("robustness")
+    if not isinstance(payload, dict):
+        return []
+    if not payload.get("available"):
+        return [callout("info", ROBUST_TITLE, sanitize_reason(payload.get("reason")))]
+    items = [
+        metric("有效夏普 DSR", _ratio_text(payload.get("dsr")), _polarity(payload.get("dsr")), ["S4"]),
+        metric("过拟合概率 PBO", _ratio_text(payload.get("pbo")), _polarity_inverse(payload.get("pbo")), ["S4"]),
+        metric("试参组数", fmt_int(payload.get("trials")), "neutral", ["S4"]),
+        metric("观测夏普", fmt_num(payload.get("observedSharpe")), "neutral", ["S4"]),
+    ]
+    blocks: list[dict[str, Any]] = [metrics_block(items)]
+    basis = payload.get("basis")
+    if basis:
+        blocks.append(
+            callout(
+                "info", ROBUST_TITLE,
+                sanitize_reason(f"观测序列口径：{basis}；DSR 已按 {payload.get('trials')} 组试参做多重检验校正"),
+            )
+        )
+    pbo = payload.get("pbo")
+    if isinstance(pbo, (int, float)) and pbo >= 0.5:
+        blocks.append(
+            callout(
+                "warn", ROBUST_TITLE,
+                f"过拟合概率 {pbo:.0%}：样本内最优在样本外掉队的可能性偏高，请降低对回测夏普的依赖。",
+            )
+        )
+    return blocks
+
+
+def _cost_row(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "factor": f"{float(row.get('factor') or 0):g}x",
+        "cagr": fmt_signed_pct(row.get("cagr")),
+        "sharpe": fmt_num(row.get("sharpe")),
+        "maxDd": fmt_signed_pct(row.get("maxDd")),
+        "verdict": "成立" if _is_positive(row.get("cagr")) else "不成立",
+    }
+
+
+def _cost_blocks(facts: dict[str, Any]) -> list[dict[str, Any]]:
+    """成本弹性：四档表 + 盈亏平衡倍数（caption 写结论，表体写原值）。"""
+    payload = facts.get("costElasticity")
+    if not isinstance(payload, dict):
+        return []
+    if not payload.get("available"):
+        return [callout("info", COST_TITLE, sanitize_reason(payload.get("reason")))]
+    rows = [_cost_row(row) for row in payload.get("points") or [] if isinstance(row, dict)]
+    if not rows:
+        return []
+    detail = sanitize_reason(payload.get("text")) if payload.get("text") else "成本按基准成本模型等比例缩放"
+    caption = fit_caption(
+        f"系统计算｜{COST_TITLE}", detail, f"日线，来源 Aragon 本地计算 {cite('S4')}"
+    )
+    columns = [
+        ("factor", "成本倍数"),
+        ("cagr", "年化收益"),
+        ("sharpe", "夏普"),
+        ("maxDd", "最大回撤"),
+        ("verdict", "是否成立"),
+    ]
+    return [table(caption, columns, rows)]
+
+
+def _is_positive(value: Any) -> bool:
+    """年化收益为正即「成本上升后策略仍成立」（与 `cost_elasticity.POSITIVE_METRIC` 同口径）。"""
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0
+
+
+def _ratio_text(value: Any) -> str:
+    number = value if isinstance(value, (int, float)) and not isinstance(value, bool) else None
+    return DASH if number is None else f"{float(number) * 100:.0f}%"
+
+
+def _polarity(value: Any) -> str:
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return "neutral"
+    return "bullish" if value >= 0.9 else "bearish" if value < 0.5 else "neutral"
+
+
+def _polarity_inverse(value: Any) -> str:
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
+        return "neutral"
+    return "bullish" if value <= 0.2 else "bearish" if value >= 0.5 else "neutral"

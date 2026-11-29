@@ -306,3 +306,19 @@ def polarity_for(score: Any, threshold: float) -> str:
     if number >= threshold:
         return "bullish"
     return "bearish" if number <= -threshold else "neutral"
+
+#: `reason` 的字数上限（spec §6.1 / R-24）：不可得说明必须能在一行 callout 里读完。
+REASON_LIMIT = 120
+
+
+def sanitize_reason(value: Any, limit: int = REASON_LIMIT) -> str:
+    """把模块给出的 `reason` 洗成可安全展示的一句话（≤ `limit` 字）。
+
+    只走 `news/sanitize.clean_text`：provider 名、异常文本、URL 都会原样透传到报告里，
+    不洗一遍等于把内部细节直接印在研报上。洗成空串时退回中性文案——前端拿到空 `reason`
+    会渲染出一条没有文字的告警，比原文更难读。
+    """
+    from ..news.sanitize import clean_text
+
+    text = clean_text(value, limit) if value is not None else ""
+    return text or "该项数据暂不可得"

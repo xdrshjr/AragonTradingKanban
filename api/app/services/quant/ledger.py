@@ -12,6 +12,9 @@ from typing import Any
 
 MAX_REVIEW_ROWS = 10
 MIN_SUMMARY_ROWS = 4
+#: `freeze_rows` 冻结的**预测概率**子键名（spec R-4）：L2 校准（Brier / ECE）的唯一
+#: 数据来源。老台账没有它，读侧必须整体判不可得，绝不用分位数反推概率。
+PROB_KEY = "prob"
 QUANTILE_KEYS = ("p5", "p25", "p50", "p75", "p95")
 HORIZON_LABELS = {5: "1周", 21: "1月", 63: "3月", 126: "6月"}
 BUCKETS = ("<P5", "P5-P25", "P25-P75", "P75-P95", ">P95")
@@ -44,12 +47,29 @@ def freeze_rows(s0: float, last_date: str, horizons: Sequence[Mapping],
     for row in horizons:
         frozen = {"originDate": last_date, "originPrice": round(s0, 2), "h": row["h"],
                   "q": {key: row[key] for key in QUANTILE_KEYS}}
+        probability = _probability(row)
+        if probability is not None:
+            frozen[PROB_KEY] = probability
         scenario = _scenario_key(row, {"scenarioKey": scenario_key})
         if scenario is not None:
             frozen["horizonDays"] = row["h"]
             frozen["scenarioKey"] = scenario
         rows.append(frozen)
     return rows
+
+
+def _probability(row: Mapping) -> float | None:
+    """行内冻结的预测概率；缺失 / 越界 / 非有限一律 `None`（缺失不是 0）。
+
+    `0` 是合法概率（「我确信不会发生」），所以不能用 `or` 兜底——那会把 `0`
+    悄悄变成缺值，让一份正确的预测台账看起来没有记录概率。
+    """
+    value = row.get(PROB_KEY)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    if not math.isfinite(value) or value < 0.0 or value > 1.0:
+        return None
+    return round(float(value), 4)
 
 
 def bucket_of(actual: float, q: Mapping[str, float]) -> str:
@@ -89,15 +109,23 @@ def _review_row(version: Any, row: Mapping, dates: list[str], closes: list[float
         "actual": round(actual, 2), "bucket": bucket_of(actual, q),
         "hit50": q["p25"] <= actual <= q["p75"], "hit90": q["p5"] <= actual <= q["p95"],
         "dueDate": dates[due],
+        "prob": _probability(row),
     }
 
 
 def review_prior(prior_ledgers: Sequence[Mapping] | None, dates: list[str],
-                 closes: list[float]) -> list[dict]:
+                 closes: list[float], *, limit: int | None = MAX_REVIEW_ROWS) -> list[dict]:
     """对账：`originDate + h` 个交易日后的实际收盘；未到期 / 起点不在序列里的行跳过。
 
     去重键是 `(起点日, 期限, 情景键)`：同一期限在三个情景下各有一行时三条都保留，
     而单值台账（`scenarioKey` 为 None）的行为与本轮扩展前完全相同。
+
+    Args:
+        prior_ledgers: 上期台账列表；畸形条目一律跳过。
+        dates: 交易日序列（升序）。
+        closes: 与 `dates` 对齐的收盘价。
+        limit: 保留最近多少条；`None` 取**全量**（校准侧专用）。`MAX_REVIEW_ROWS`
+            服务于「给读者看最近几条」，与校准需要的样本量是两件事（spec R-5）。
     """
     reviewed: list[dict] = []
     seen: set[tuple[str, int, str | None]] = set()
@@ -113,7 +141,7 @@ def review_prior(prior_ledgers: Sequence[Mapping] | None, dates: list[str],
                 seen.add(key)
                 reviewed.append(item)
     reviewed.sort(key=lambda r: (r["dueDate"], r["originDate"], r["h"]), reverse=True)
-    return reviewed[:MAX_REVIEW_ROWS]
+    return reviewed if limit is None else reviewed[:limit]
 
 
 def summarize(review: Sequence[Mapping]) -> dict | None:

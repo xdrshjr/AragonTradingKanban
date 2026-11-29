@@ -35,7 +35,7 @@ from .numeric_claims import (
     numbers_in_text,
     snapshot_number_corpus,
 )
-from .report_evidence import pro_rules
+from .report_evidence import pro_rules, soft_checks
 from .report_evidence.common import has_depth as snapshot_has_depth
 from .report_evidence.common import snapshot_depth_level
 from .report_evidence.professional import coverage_payload as professional_coverage_payload
@@ -710,6 +710,10 @@ def validate_doc(
     # 临时文档（provisional）不是分析结论，两个键都留空（`None` ⇒ 不出现在 quality 里）。
     depth_level = None if provisional else snapshot_depth_level(snapshot)
     coverage = professional_coverage_payload(repaired, stage.professional) if stage.professional.active else None
+    # ★本轮（R-12）：三类软失败校验（自洽 / 校准 / 复现）只在有量化事实时追加说明块，
+    # 永不把「某项不可得」升级成整份失败（上一轮 D-23 的教训）。
+    if not provisional:
+        soft_checks.apply_to_doc(repaired, snapshot, repairs)
     errors.extend(stage.errors)
     try:
         jsonschema.validate(repaired, schema)
