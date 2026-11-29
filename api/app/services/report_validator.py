@@ -37,6 +37,7 @@ from .numeric_claims import (
 )
 from .report_evidence import pro_rules, soft_checks
 from .report_evidence.common import has_depth as snapshot_has_depth
+from .report_evidence.common import has_studio as snapshot_has_studio
 from .report_evidence.common import snapshot_depth_level
 from .report_evidence.professional import coverage_payload as professional_coverage_payload
 from .report_evidence.sections import ensure_sections as _ensure_sections
@@ -690,8 +691,11 @@ def validate_doc(
     packet = snapshot.get("marketSignals")
     has_signals = not provisional and isinstance(packet, dict) and packet.get("version") == MARKET_SIGNALS_VERSION
     has_depth = not provisional and snapshot_has_depth(snapshot)
+    # indicator-studio §4.4：三态闸门之一，缺它新拼装器永不执行（P0-5）。
+    has_studio = not provisional and snapshot_has_studio(snapshot)
+    deferred = has_signals or has_depth or has_studio
     repaired, repairs, pruned, missing = normalize_doc(
-        copy.deepcopy(doc), snapshot, provisional=provisional, defer_sources=has_signals or has_depth,
+        copy.deepcopy(doc), snapshot, provisional=provisional, defer_sources=deferred,
     )
     # ★实施发现（I-91）：抢救路径已经裁过一次未知块（`salvage_doc` 内部的
     # `normalize_doc`），那个数字由调用方转交进来，否则 `quality.prunedBlocks` 会归零。
@@ -702,7 +706,8 @@ def validate_doc(
     # 构造性正确：直接用当次交付的那份字节，不复用进程级缓存的"真源"。
     schema = json.loads(schema_path.read_text(encoding="utf-8")) if schema_path is not None else load_schema()
     stage = run_evidence_stage(
-        repaired, snapshot, repairs, schema, _clamp_node, mock=mock, has_signals=has_signals, has_depth=has_depth,
+        repaired, snapshot, repairs, schema, _clamp_node, mock=mock,
+        has_signals=has_signals, has_depth=has_depth, has_studio=has_studio,
     )
     signal_quality_degraded, scoring_doc = stage.degraded, stage.scoring_doc
     # ★本轮（spec §13.2）：`depthLevel` 与 `professionalCoverage` 都是**派生**值，
@@ -1030,15 +1035,18 @@ def salvage_doc(raw: Any, snapshot: dict[str, Any]) -> tuple[dict[str, Any] | No
     packet = snapshot.get("marketSignals")
     has_signals = isinstance(packet, dict) and packet.get("version") == MARKET_SIGNALS_VERSION
     has_depth = snapshot_has_depth(snapshot)
+    has_studio = snapshot_has_studio(snapshot)
+    deferred = has_signals or has_depth or has_studio
     repaired, _repairs, _pruned, _missing = normalize_doc(
-        candidate, snapshot, defer_sources=has_signals or has_depth,
+        candidate, snapshot, defer_sources=deferred,
     )
     # ★v12（S3 / §22.3.4）：`normalize_doc()` 里的 clamp 救回来几处，只有这里知道。
     # 不数出来，"抢救后仍不合 schema"与"抢救后截了 3 处"在界面上长得一模一样。
     try:
-        if has_signals or has_depth:
+        if deferred:
             bind_and_clamp_sources(
-                repaired, snapshot, _repairs, schema, _clamp_node, has_signals=has_signals, has_depth=has_depth,
+                repaired, snapshot, _repairs, schema, _clamp_node,
+                has_signals=has_signals, has_depth=has_depth, has_studio=has_studio,
             )
         report.clamped = len(clamp_payload(_repairs)["fields"])
         jsonschema.validate(repaired, schema)
@@ -1051,7 +1059,7 @@ def salvage_doc(raw: Any, snapshot: dict[str, Any]) -> tuple[dict[str, Any] | No
 
     report.used = (
         report.droppedKeys + report.droppedSections + report.droppedBlocks > 0
-        or ((has_signals or has_depth) and repaired != raw)
+        or (deferred and repaired != raw)
     )
     # 理由去重并截断（`as_payload()` 只放前 5 条）。
     report.reasons = list(dict.fromkeys(reason for reason in report.reasons if reason))

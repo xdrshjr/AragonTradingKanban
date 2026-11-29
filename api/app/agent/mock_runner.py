@@ -278,6 +278,35 @@ def _market_analysis(snapshot: dict[str, Any]) -> list[dict[str, str]]:
     }]
 
 
+def _studio_analysis(snapshot: dict[str, Any]) -> list[dict[str, str]]:
+    """示例模式的定性解读；数字门禁与 `_valid_analysis` 的judge 完全一致。"""
+    packet = snapshot.get("indicatorStudio") or {}
+    if packet.get("version") != "indicator-studio/v1":
+        return []
+    observations = packet.get("observations") or {}
+    descriptions = []
+    for fact in observations.values():
+        current, previous = fact.get("current"), fact.get("previous")
+        if current is None:
+            continue
+        if previous is None:
+            change = "已有当期观察，暂无前值可比"
+        elif previous == current:
+            change = "与上一期持平"
+        else:
+            change = "较上一期上升" if current > previous else "较上一期下降"
+        descriptions.append(str(fact.get("short")) + change)
+        if len(descriptions) == 2:
+            break
+    if not descriptions:
+        return []
+    condition = "多角度读数需要相互印证，单一视角不足以确认趋势。"
+    return [{
+        "type": "callout", "title": "多视角指标", "tone": "insight",
+        "text": "示例：从风险与情绪两个角度看，" + "，".join(descriptions) + "。" + condition + "[S15]",
+    }]
+
+
 def build_mock_document(
     snapshot: dict[str, Any], *, extra_sections: list[dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
@@ -399,7 +428,9 @@ def build_mock_document(
 
     sections: list[dict[str, Any]] = []
 
-    thesis_blocks: list[dict[str, Any]] = [MOCK_CALLOUT, *_market_analysis(snapshot)]
+    thesis_blocks: list[dict[str, Any]] = [
+        MOCK_CALLOUT, *_market_analysis(snapshot), *_studio_analysis(snapshot),
+    ]
     if warnings:
         thesis_blocks.append(
             {

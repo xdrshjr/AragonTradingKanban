@@ -127,9 +127,67 @@ class MarketSignalsOut(BaseModel):
     version: Literal["market-signals/v1"] = "market-signals/v1"
     series: MarketSignalSeriesOut
 
+SignedPercentage = Annotated[
+    FiniteNumber, Field(ge=-100 - _TOLERANCE, le=100 + _TOLERANCE),
+]
+
+StudioKey = Literal[
+    "panicIndex", "sentimentIndex", "sentimentSpread",
+    "volatilityPercentile", "tailRisk25", "divergence20",
+    "rangePosition20", "adx14", "atrPercent20",
+    "downside20", "psy12", "drawdown60",
+    "cmf20", "relativeVolume20", "efficiency10",
+]
+
+
+class StudioDefinitionOut(BaseModel):
+    """一条统计线的元数据；`short` 零阿拉伯数字，报告数字门禁依赖它。"""
+
+    model_config = ConfigDict(extra="forbid")
+    key: StudioKey
+    label: str
+    short: str
+    unit: Literal["percent", "multiple", "ratio", "index"]
+    group: str
+    min: float | None = None
+    max: float | None = None
+    reference: float | None = None
+    origin: Literal["market-signals/v1", "indicator-studio/v1"]
+    needed: int = Field(ge=1)
+
+
+class IndicatorStudioSeriesOut(BaseModel):
+    """15 条与行情等长的序列；复用六项与 `marketSignals` 同值同精度。"""
+
+    model_config = ConfigDict(extra="forbid")
+    panicIndex: list[Percentage | None]
+    sentimentIndex: list[Percentage | None]
+    sentimentSpread: list[SignedPercentage | None]
+    volatilityPercentile: list[Percentage | None]
+    tailRisk25: list[Percentage | None]
+    divergence20: list[SignedPercentage | None]
+    rangePosition20: list[Percentage | None]
+    adx14: list[Percentage | None]
+    atrPercent20: list[Nonnegative | None]
+    downside20: list[Nonnegative | None]
+    psy12: list[Percentage | None]
+    drawdown60: list[Drawdown | None]
+    cmf20: list[SignedRatio | None]
+    relativeVolume20: list[Nonnegative | None]
+    efficiency10: list[UnitRatio | None]
+
+
+class IndicatorStudioOut(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    version: Literal["indicator-studio/v1"] = "indicator-studio/v1"
+    weightsVersion: str
+    definitions: list[StudioDefinitionOut] = Field(min_length=15, max_length=15)
+    series: IndicatorStudioSeriesOut
+
 
 class ChartDetailsOut(BaseModel):
     marketSignals: MarketSignalsOut | None = None
+    indicatorStudio: IndicatorStudioOut | None = None
     version: Literal["chart/v1"] = "chart/v1"
     stats: list[BarStatsOut]
     calculationBarsCount: int
@@ -150,6 +208,21 @@ class ChartDetailsOut(BaseModel):
         partial = [i for i, stat in enumerate(self.stats) if stat.leadingPartial]
         for name in MarketSignalSeriesOut.model_fields:
             values = getattr(self.marketSignals.series, name)
+            if len(values) != len(self.stats):
+                raise ValueError(f"{name} 与行情统计行数不一致")
+            if any(values[i] is not None for i in partial):
+                raise ValueError(f"{name} 首个不完整周期应为空值")
+        return self
+
+    @model_validator(mode="after")
+    def check_studio_alignment(self) -> Self:
+        """拒绝未对齐的序列与残桶读数，与 `check_signal_alignment` 同一锚点。"""
+        studio = self.indicatorStudio
+        if studio is None:
+            return self
+        partial = [i for i, stat in enumerate(self.stats) if stat.leadingPartial]
+        for name in IndicatorStudioSeriesOut.model_fields:
+            values = getattr(studio.series, name)
             if len(values) != len(self.stats):
                 raise ValueError(f"{name} 与行情统计行数不一致")
             if any(values[i] is not None for i in partial):

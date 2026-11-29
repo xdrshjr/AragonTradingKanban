@@ -16,8 +16,12 @@ describe('图表偏好迁移', () => {
       expect(loadChartPreferences().oscillator).toBe(oscillator);
     }
     localStorage.setItem('aragon.chart.v2', '{"version":2,"oscillator":"unlisted"}');
+    // v3 存在时按 spec §4.5 的读取顺序以 v3 为准，所以这里先清掉上一轮写入的 v3，
+    // 让「未知单值回落 MACD」这条判据真的作用在 v2 载荷上。
+    localStorage.removeItem('aragon.chart.v3');
     expect(loadChartPreferences().oscillator).toBe('macd');
     localStorage.setItem('aragon.chart.v2', '{"version":2,"oscillator":["cmf20"]}');
+    localStorage.removeItem('aragon.chart.v3');
     expect(loadChartPreferences().oscillator).toBe('macd');
   });
   it('默认开启MA5/20/60、成交量和MACD', () => {

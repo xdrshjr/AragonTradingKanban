@@ -5,9 +5,13 @@ import { getSeriesToken } from '@/lib/chartPalette';
 import { copy } from '@/lib/copy';
 import {
   DEFAULT_CHART_PREFERENCES,
+  activePanels,
   loadChartPreferences,
   saveChartPreferences,
+  setPanel,
+  type ChartPreferences,
 } from '@/lib/chartPreferences';
+import { panelLabel } from '@/lib/indicatorStudio';
 
 export interface IndicatorState {
   ma5: boolean;
@@ -56,6 +60,56 @@ export function saveIndicators(state: IndicatorState): void {
   saveChartPreferences({
     ...previous, main: { ...previous.main, ...main }, volume,
   });
+}
+
+/**
+ * 三槽位的紧凑入口：显示当前三个副图位，并可一键清空或恢复默认。
+ * 详细选择在 `ChartSettings` 里做——工具栏只承担「我现在在看什么」。
+ */
+export function StudioSlotBar({
+  preferences, onChange,
+}: {
+  preferences: ChartPreferences;
+  onChange: (next: ChartPreferences) => void;
+}) {
+  const panels = activePanels(preferences);
+  return (
+    <div className="flex flex-wrap items-center gap-1"
+      role="group" aria-label="副图位">
+      {panels.map((panel, position) => (
+        <button
+          key={position}
+          type="button"
+          className={cn(
+            'h-10 rounded-[var(--radius-sm)] border px-1.5 text-[11px]',
+            panel
+              ? 'border-[var(--border-strong)] bg-[var(--bg-surface-3)] '
+                + 'text-[var(--text-primary)]'
+              : 'border-dashed border-[var(--border-strong)] '
+                + 'text-[var(--text-tertiary)]',
+          )}
+          aria-label={`副图位 ${position + 1}：${
+            panel ? panelLabel(null, panel) : '未启用'}`}
+          onClick={() => onChange(setPanel(preferences, position as 0 | 1 | 2, null))}
+        >
+          {panel ? panelLabel(null, panel) : '空'}
+        </button>
+      ))}
+      <button
+        type="button"
+        className={cn(
+          'h-10 rounded-[var(--radius-sm)] px-1.5 text-[11px]',
+          'text-[var(--text-tertiary)] hover:bg-[var(--bg-hover)]',
+        )}
+        onClick={() => onChange({
+          ...preferences, panels: [...DEFAULT_CHART_PREFERENCES.panels],
+          oscillator: DEFAULT_CHART_PREFERENCES.oscillator,
+        })}
+      >
+        恢复默认
+      </button>
+    </div>
+  );
 }
 
 export function IndicatorToggles({

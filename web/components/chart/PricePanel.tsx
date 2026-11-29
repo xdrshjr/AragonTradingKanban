@@ -10,12 +10,14 @@ import { copy } from '@/lib/copy';
 import { deltaArrow, epochToDate } from '@/lib/format';
 import { chartBarsQuery } from '@/lib/chartQuery';
 import { isMarketSignal } from '@/lib/marketSignals';
+import { isStudioKey, isReusedKey } from '@/lib/indicatorStudio';
 import {
   buildChartDataset, findDateIndex, calculateMeasurement, getLatestChartChange,
   type ChartDataset, type ChartSelection, type ChartTool, type Measurement,
 } from '@/lib/chartDataset';
 import {
-  DEFAULT_CHART_PREFERENCES, loadChartPreferences, saveChartPreferences,
+  DEFAULT_CHART_PREFERENCES, activePanels, loadChartPreferences,
+  saveChartPreferences, setPanel,
   type ChartPreferences,
 } from '@/lib/chartPreferences';
 import {
@@ -39,6 +41,9 @@ const ChartSettings = dynamic(() => import('./ChartSettings')
   .then(module => module.ChartSettings), { ssr: false });
 const ChartDataTable = dynamic(() => import('./ChartDataTable')
   .then(module => module.ChartDataTable), { ssr: false });
+// 新面板动态导入：首屏预算由 `check-bundle.mjs` 机器化断言（A11）。
+const IndicatorStudioPanel = dynamic(() => import('./IndicatorStudioPanel')
+  .then(module => module.IndicatorStudioPanel), { ssr: false });
 
 export interface PricePanelProps {
   instrumentId: string;
@@ -153,14 +158,25 @@ function usePanelPreferences(state: PanelState, data: DatasetState) {
     }
   }, [canUseLog, changePreferences, invalidLog, preferences]);
   const hasMarketSignals = Boolean(data.dataset?.chart.marketSignals);
-  const effectivePreferences = useMemo<ChartPreferences>(() => ({
-    ...preferences,
-    oscillator: !hasMarketSignals && isMarketSignal(preferences.oscillator)
-      ? 'macd' : preferences.oscillator,
-    scale: canUseLog ? preferences.scale : 'linear',
-  }), [preferences, canUseLog, hasMarketSignals]);
+  const hasIndicatorStudio = Boolean(data.dataset?.chart.indicatorStudio);
+  const effectivePreferences = useMemo<ChartPreferences>(() => {
+    const panels = activePanels(preferences).map(panel => {
+      // 旧服务没有 `indicatorStudio`：新增九项没有数据源，降级为空槽；
+      // 复用六项仍由 `chart.marketSignals` 提供，保留不误伤（R9）。
+      if (!panel || hasIndicatorStudio || !isStudioKey(panel)) return panel;
+      return isReusedKey(data.dataset?.chart, panel) ? panel : null;
+    }) as ChartPreferences['panels'];
+    return {
+      ...preferences,
+      panels,
+      oscillator: !hasMarketSignals && isMarketSignal(preferences.oscillator)
+        ? 'macd' : preferences.oscillator,
+      scale: canUseLog ? preferences.scale : 'linear',
+    };
+  }, [preferences, canUseLog, hasMarketSignals, hasIndicatorStudio,
+    data.dataset?.chart]);
   return { preferences, effectivePreferences, canUseLog, hasMarketSignals,
-    changePreferences, invalidLog };
+    hasIndicatorStudio, changePreferences, invalidLog };
 }
 type PreferenceState = ReturnType<typeof usePanelPreferences>;
 
@@ -374,6 +390,13 @@ function PanelCharts({ state: s }: { state: Workbench }) {
       onLatest={() => s.chart.current?.controller
         ?.setSelection(null, 'latest')} />
       : null}
+    {s.dataset && s.enabled ? <IndicatorStudioPanel
+      dataset={s.dataset}
+      preferences={s.effectivePreferences}
+      index={s.selection.index}
+      onClear={position => s.changePreferences(
+        setPanel(s.preferences, position, null))} />
+      : null}
     {s.latest ? <CandleChart ref={s.chart} key={s.key} bars={s.response!.bars}
       indicators={s.response!.indicators} dataset={s.dataset}
       preferences={s.effectivePreferences} selection={s.selection} tool={s.tool}
@@ -479,6 +502,7 @@ export function PricePanel(props: PricePanelProps) {
       }} preferences={state.preferences}
       effectiveOscillator={state.effectivePreferences.oscillator}
       hasMarketSignals={state.hasMarketSignals}
+      hasIndicatorStudio={state.hasIndicatorStudio}
       onChange={state.changePreferences} canUseLog={state.canUseLog}
       onInvalidLog={state.invalidLog} /> : null}
   </section>;

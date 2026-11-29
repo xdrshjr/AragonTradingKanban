@@ -143,8 +143,49 @@ export interface MarketSignals {
   series: Record<MarketSignalKey, (number | null)[]>;
 }
 
+/**
+ * 15 条统计线；与 `api/app/schemas/bars.py::StudioKey` 逐字对齐。
+ * 前 6 条是复用项（与 `MarketSignalKey` 同值同精度），后 9 条为新增。
+ */
+export type StudioKey =
+  | 'panicIndex' | 'sentimentIndex' | 'sentimentSpread'
+  | 'volatilityPercentile' | 'tailRisk25' | 'divergence20'
+  | 'rangePosition20' | 'adx14' | 'atrPercent20'
+  | 'downside20' | 'psy12' | 'drawdown60'
+  | 'cmf20' | 'relativeVolume20' | 'efficiency10';
+
+/**
+ * 单位枚举，与 `api/app/schemas/bars.py::StudioDefinitionOut.unit` 逐字对齐。
+ * 显示后缀由 `studioSuffix()` 单点换算，前端不另造一套取值。
+ */
+export type StudioUnit = 'percent' | 'multiple' | 'ratio' | 'index';
+
+export interface StudioDefinition {
+  key: StudioKey;
+  /** 完整显示名，可含窗口数字，如「尾部风险（25 根）」。 */
+  label: string;
+  /** 对外短名，保证不含 0-9；报告数字门禁与图例都用它。 */
+  short: string;
+  unit: StudioUnit;
+  group: '风险与情绪' | '量价与趋势';
+  min: number | null;
+  max: number | null;
+  reference?: number | null;
+  origin: 'market-signals/v1' | 'indicator-studio/v1';
+  needed: number;
+}
+
+export interface IndicatorStudio {
+  version: 'indicator-studio/v1';
+  weightsVersion: string;
+  definitions: StudioDefinition[];
+  series: Record<StudioKey, (number | null)[]>;
+}
+
 export interface ChartDetails {
   marketSignals?: MarketSignals | null;
+  /** 旧服务可能整体缺省；缺省时新副图位禁用而不是清空。 */
+  indicatorStudio?: IndicatorStudio | null;
   version: 'chart/v1';
   stats: BarStats[];
   calculationBarsCount: number;

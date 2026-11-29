@@ -5,7 +5,7 @@ import { forwardRef, type ReactNode } from 'react';
 import { cn } from '@/lib/cn';
 
 export interface ChartPaneProps {
-  name: 'main' | 'volume' | 'oscillator';
+  name: 'main' | 'volume' | 'oscillator' | 'oscillator2' | 'oscillator3';
   label: string;
   children?: ReactNode;
   className?: string;

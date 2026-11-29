@@ -1,0 +1,277 @@
+{
+  "version": "indicator-studio/v1",
+  "sourceId": "S15",
+  "keys": [
+    "panicIndex",
+    "sentimentIndex",
+    "sentimentSpread",
+    "volatilityPercentile",
+    "tailRisk25",
+    "divergence20",
+    "rangePosition20",
+    "adx14",
+    "atrPercent20",
+    "downside20",
+    "psy12",
+    "drawdown60",
+    "cmf20",
+    "relativeVolume20",
+    "efficiency10"
+  ],
+  "definitions": [
+    {
+      "key": "panicIndex",
+      "label": "恐慌指数（标的量价代理）",
+      "short": "恐慌指数",
+      "unit": "index",
+      "group": "风险与情绪",
+      "min": 0.0,
+      "max": 100.0,
+      "reference": 50.0,
+      "origin": "indicator-studio/v1",
+      "needed": 190
+    },
+    {
+      "key": "sentimentIndex",
+      "label": "情绪指数（标的量价代理）",
+      "short": "情绪指数",
+      "unit": "index",
+      "group": "风险与情绪",
+      "min": 0.0,
+      "max": 100.0,
+      "reference": 50.0,
+      "origin": "indicator-studio/v1",
+      "needed": 190
+    },
+    {
+      "key": "sentimentSpread",
+      "label": "情绪恐慌差",
+      "short": "情绪恐慌差",
+      "unit": "index",
+      "group": "风险与情绪",
+      "min": -100.0,
+      "max": 100.0,
+      "reference": 0.0,
+      "origin": "indicator-studio/v1",
+      "needed": 190
+    },
+    {
+      "key": "volatilityPercentile",
+      "label": "波动率分位",
+      "short": "波动率分位",
+      "unit": "index",
+      "group": "风险与情绪",
+      "min": 0.0,
+      "max": 100.0,
+      "reference": 80.0,
+      "origin": "indicator-studio/v1",
+      "needed": 190
+    },
+    {
+      "key": "tailRisk25",
+      "label": "尾部风险（25 根）",
+      "short": "尾部风险",
+      "unit": "index",
+      "group": "风险与情绪",
+      "min": 0.0,
+      "max": 100.0,
+      "reference": 80.0,
+      "origin": "indicator-studio/v1",
+      "needed": 190
+    },
+    {
+      "key": "divergence20",
+      "label": "量价背离（20 根）",
+      "short": "量价背离",
+      "unit": "index",
+      "group": "量价与趋势",
+      "min": -100.0,
+      "max": 100.0,
+      "reference": 0.0,
+      "origin": "indicator-studio/v1",
+      "needed": 190
+    },
+    {
+      "key": "rangePosition20",
+      "label": "区间位置（20 根）",
+      "short": "区间位置",
+      "unit": "index",
+      "group": "量价与趋势",
+      "min": 0.0,
+      "max": 100.0,
+      "reference": null,
+      "origin": "indicator-studio/v1",
+      "needed": 20
+    },
+    {
+      "key": "adx14",
+      "label": "趋势强度（ADX14）",
+      "short": "趋势强度",
+      "unit": "index",
+      "group": "量价与趋势",
+      "min": 0.0,
+      "max": 100.0,
+      "reference": 25.0,
+      "origin": "indicator-studio/v1",
+      "needed": 28
+    },
+    {
+      "key": "atrPercent20",
+      "label": "波动率（20 根）",
+      "short": "波动率",
+      "unit": "percent",
+      "group": "风险与情绪",
+      "min": 0.0,
+      "max": null,
+      "reference": null,
+      "origin": "indicator-studio/v1",
+      "needed": 21
+    },
+    {
+      "key": "downside20",
+      "label": "下行压力（恐慌代理）",
+      "short": "下行压力",
+      "unit": "percent",
+      "group": "风险与情绪",
+      "min": 0.0,
+      "max": null,
+      "reference": null,
+      "origin": "market-signals/v1",
+      "needed": 21
+    },
+    {
+      "key": "psy12",
+      "label": "上涨占比（情绪代理）",
+      "short": "上涨占比",
+      "unit": "percent",
+      "group": "风险与情绪",
+      "min": 0.0,
+      "max": 100.0,
+      "reference": null,
+      "origin": "market-signals/v1",
+      "needed": 13
+    },
+    {
+      "key": "drawdown60",
+      "label": "距近期高点",
+      "short": "距近期高点",
+      "unit": "percent",
+      "group": "量价与趋势",
+      "min": -100.0,
+      "max": 0.0,
+      "reference": null,
+      "origin": "market-signals/v1",
+      "needed": 60
+    },
+    {
+      "key": "cmf20",
+      "label": "量价压力（CMF）",
+      "short": "量价压力",
+      "unit": "ratio",
+      "group": "量价与趋势",
+      "min": -1.0,
+      "max": 1.0,
+      "reference": 0.0,
+      "origin": "market-signals/v1",
+      "needed": 20
+    },
+    {
+      "key": "relativeVolume20",
+      "label": "相对成交量",
+      "short": "相对成交量",
+      "unit": "multiple",
+      "group": "量价与趋势",
+      "min": 0.0,
+      "max": null,
+      "reference": null,
+      "origin": "market-signals/v1",
+      "needed": 21
+    },
+    {
+      "key": "efficiency10",
+      "label": "趋势效率",
+      "short": "趋势效率",
+      "unit": "ratio",
+      "group": "量价与趋势",
+      "min": 0.0,
+      "max": 1.0,
+      "reference": null,
+      "origin": "market-signals/v1",
+      "needed": 11
+    }
+  ],
+  "weights": {
+    "panicIndex": {
+      "downside20": 0.4,
+      "drawdownDepth60": 0.3,
+      "atrPercent20": 0.3
+    },
+    "sentimentIndex": {
+      "psy12": 0.3,
+      "cmf20": 0.25,
+      "efficiency10": 0.25,
+      "relativeVolume20": 0.2
+    }
+  },
+  "legacyKeys": [
+    "downside20",
+    "psy12",
+    "drawdown60",
+    "cmf20",
+    "relativeVolume20",
+    "efficiency10"
+  ],
+  "reusedFormatted": {
+    "downside20": {
+      "value": 0.0203854438,
+      "text": "0.02%",
+      "legacyText": "0.02%"
+    },
+    "psy12": {
+      "value": 91.6666666667,
+      "text": "91.67%",
+      "legacyText": "91.67%"
+    },
+    "drawdown60": {
+      "value": -0.0911664763,
+      "text": "-0.09%",
+      "legacyText": "-0.09%"
+    },
+    "cmf20": {
+      "value": -0.0434782609,
+      "text": "-0.043",
+      "legacyText": "-0.043"
+    },
+    "relativeVolume20": {
+      "value": 0.8370679241,
+      "text": "0.84倍",
+      "legacyText": "0.84倍"
+    },
+    "efficiency10": {
+      "value": 0.9726133191,
+      "text": "0.973",
+      "legacyText": "0.973"
+    }
+  },
+  "golden": {
+    "barsUsed": 190,
+    "lastThree": {
+      "panicIndex": [
+        9.3333333333,
+        9.9166666667,
+        12.75
+      ],
+      "sentimentIndex": [
+        63.8333333333,
+        65.0,
+        55.375
+      ],
+      "sentimentSpread": [
+        54.5,
+        55.0833333333,
+        42.625
+      ]
+    }
+  },
+  "notes": "复用六项必须原样调用 format_signal；只有新增九项走 format_studio（1 位小数）。短名一律不得含阿拉伯数字，否则报告数字门禁会让状态永久 degraded。"
+}

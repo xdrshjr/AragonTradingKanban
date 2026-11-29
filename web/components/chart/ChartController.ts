@@ -6,7 +6,7 @@ import {
 } from 'lightweight-charts';
 
 import type {
-  ChartDataset, ChartSelection, ChartTool,
+  ChartDataset, ChartSelection, ChartTool, PanelKey,
 } from '@/lib/chartDataset';
 import type { ChartPreferences } from '@/lib/chartPreferences';
 import { readChartPalette } from '@/lib/chartPalette';
@@ -14,10 +14,21 @@ import { formatVolume, pricePrecision } from '@/lib/chartFormat';
 import {
   formatMarketSignal, isMarketSignal, marketSignalRange, MARKET_SIGNALS,
 } from '@/lib/marketSignals';
+import { activePanels } from '@/lib/chartPreferences';
+import {
+  formatStudio, isReusedKey, isStudioKey, panelSeries, studioDefinition,
+  studioReferences,
+} from '@/lib/indicatorStudio';
+import { paneCaption } from '@/lib/chartExport';
 import { MarketSignalSeries } from './MarketSignalSeries';
 import type { ChartPaneCapture } from '@/lib/chartExport';
 
-type PaneName = 'main' | 'volume' | 'oscillator';
+type PaneName = 'main' | 'volume' | 'oscillator' | 'oscillator2' | 'oscillator3';
+/**
+ * 三个并列副图位的 pane 名，下标与 `ChartPreferences.panels` 一一对应。
+ * 首个沿用旧名 `oscillator`：DOM 类名、e2e 选择器与既有用例都锚在它上面。
+ */
+const SLOT_PANES = ['oscillator', 'oscillator2', 'oscillator3'] as const;
 type Series = ISeriesApi<SeriesType>;
 interface Range { from: number; to: number }
 interface Pane {
@@ -46,7 +57,8 @@ export interface ChartRuntime {
   tool: ChartTool;
 }
 export interface ControllerOptions {
-  containers: Record<PaneName, HTMLElement>;
+  /** 缺省的容器即「这个槽位没有 DOM 宿主」，对应 pane 不创建。 */
+  containers: Partial<Record<PaneName, HTMLElement>>;
   initialSettings: ChartPreferences;
   onSelection: (selection: ChartSelection) => void;
   onViewport?: (range: Range) => void;
@@ -82,6 +94,16 @@ const OSCILLATORS: Record<string, string[]> = {
 function rangesEqual(a: Range | null, b: Range | null) {
   return Boolean(a && b && Math.abs(a.from - b.from) <= 1e-6
     && Math.abs(a.to - b.to) <= 1e-6);
+}
+
+/** 三槽位数组逐项相等；`null` 与缺省视为同义。 */
+function slotsEqual(
+  a: readonly (string | null)[] | undefined,
+  b: readonly (string | null)[] | undefined,
+): boolean {
+  const left = a ?? [], right = b ?? [];
+  return left.length === right.length
+    && left.every((item, index) => (item ?? null) === (right[index] ?? null));
 }
 
 /** Keeps native chart state separate from PricePanel's data and preferences. */
@@ -128,10 +150,12 @@ class ChartController implements ChartControllerApi {
 
   private addPane(name: PaneName) {
     const container = this.options.containers[name];
+    // 没有 DOM 宿主就不建 pane：槽位为空时 DOM 本来就不渲染该副图。
+    if (!container) return;
     const axes = this.palette.axes;
     const chart = createChart(container, {
       width: Math.max(1, container.clientWidth),
-      height: Math.max(name === 'main' ? 220 : 110, container.clientHeight),
+      height: Math.max(this.paneMinHeight(name), container.clientHeight),
       layout: { ...axes.layout, fontSize: 10,
         background: { type: ColorType.Solid, color: 'transparent' } },
       grid: axes.grid,
@@ -190,23 +214,62 @@ class ChartController implements ChartControllerApi {
   private reconcilePanes() {
     const desired: PaneName[] = ['main'];
     if (this.settings.volume) desired.push('volume');
-    if (this.settings.oscillator !== 'none') desired.push('oscillator');
+    for (const name of this.slotPanes()) {
+      if (this.options.containers[name]) desired.push(name);
+    }
     for (const pane of this.panes.values()) {
       if (!desired.includes(pane.name)) this.removePane(pane);
     }
     for (const name of desired) {
       if (!this.panes.has(name)) this.addPane(name);
     }
-    desired.forEach((name, index) => this.panes.get(name)!.chart
-      .timeScale().applyOptions({ visible: index === desired.length - 1 }));
+    const present = desired.filter(name => this.panes.has(name));
+    present.forEach((name, index) => this.panes.get(name)!.chart
+      .timeScale().applyOptions({ visible: index === present.length - 1 }));
+  }
+
+  /** 生效槽位里非空的那些 → 它们的 pane 名（spec §4.5 的三个并列副图）。 */
+  private slotPanes(): PaneName[] {
+    return activePanels(this.settings).flatMap((panel, position) => {
+      // 旧 `atr` 不映射到任何槽位（新目录无 ATR 线），但它是 v2 的合法单值，
+      // 仍应保留原来的 atr14 副图，不能让老用户升级后凭空少一张图。
+      const legacyAtr = position === 0 && panel === null
+        && this.settings.oscillator === 'atr';
+      return panel !== null || legacyAtr ? [SLOT_PANES[position]!] : [];
+    });
+  }
+
+  /** pane → 槽位下标；`main` / `volume` 返回 -1。 */
+  private slotIndex(pane: Pane): number {
+    return (SLOT_PANES as readonly string[]).indexOf(pane.name);
+  }
+
+  private panelAt(slot: number): PanelKey | null {
+    return activePanels(this.settings)[slot] ?? null;
+  }
+
+  /**
+   * 一个槽位要画的列。
+   *
+   * 统计线一条、经典振荡展开成它自己的那组列。`activePanels()` 已把旧
+   * `oscillator` 单值协调进 `panels[0]`，因此既有「单值切副图」的调用点与
+   * 三槽位走同一条路径，行为不会分叉。
+   */
+  private slotKeys(slot: number): string[] {
+    const panel = this.panelAt(slot);
+    if (panel === null) {
+      return slot === 0 && this.settings.oscillator === 'atr' ? ['atr14'] : [];
+    }
+    if (isStudioKey(panel)) return [panel];
+    if (panel === 'macd') return ['macd', 'macdSignal', 'macdHistogram'];
+    if (panel === 'kdjK') return ['kdjK', 'kdjD', 'kdjJ'];
+    return [panel];
   }
 
   private keysFor(pane: Pane) {
     if (pane.name === 'volume') return ['volume', 'volumeMa5', 'volumeMa10'];
-    if (pane.name === 'oscillator') {
-      const key = this.settings.oscillator;
-      return isMarketSignal(key) ? [key] : OSCILLATORS[key]!;
-    }
+    const slot = this.slotIndex(pane);
+    if (slot >= 0) return this.slotKeys(slot);
     const keys: string[] = [this.settings.style];
     Object.entries(this.settings.main).forEach(([key, enabled]) => {
       if (!enabled) return;
@@ -219,8 +282,13 @@ class ChartController implements ChartControllerApi {
     return keys;
   }
 
-  private values(key: string) {
+  private values(key: string): (number | null)[] {
     if (!this.dataset) return [];
+    if (isStudioKey(key)) {
+      // 复用六项在旧服务上只由 `marketSignals` 提供，必须走同一条回退链
+      // （`panelSeries`），否则同一指标在新旧服务上会表现不一致。
+      return panelSeries(this.dataset.chart, this.dataset.studio, key);
+    }
     if (isMarketSignal(key)) return this.dataset.chart.marketSignals?.series[key] ?? [];
     if (key === 'volume') return this.dataset.bars.map((bar) => bar.v);
     if (key === 'line' || key === 'candlestick') {
@@ -231,8 +299,11 @@ class ChartController implements ChartControllerApi {
     return fields[key] ?? this.dataset.bars.map(() => null);
   }
 
-  private valueAt(key: string, index: number) {
+  private valueAt(key: string, index: number): number | null {
     if (!this.dataset) return null;
+    if (isStudioKey(key)) {
+      return panelSeries(this.dataset.chart, this.dataset.studio, key)[index] ?? null;
+    }
     if (isMarketSignal(key)) return this.dataset.chart.marketSignals?.series[key][index] ?? null;
     const bar = this.dataset.bars[index];
     if (key === 'volume') return bar?.v ?? null;
@@ -250,16 +321,34 @@ class ChartController implements ChartControllerApi {
       this.values(key).slice(from, to).filter((v): v is number => v !== null));
     if (!values.length) return null;
     let min = Math.min(...values), max = Math.max(...values);
-    const oscillator = this.settings.oscillator;
-    if (pane.name === 'oscillator' && isMarketSignal(oscillator)) {
-      return { priceRange: marketSignalRange(oscillator, min, max) };
+    const slot = this.slotIndex(pane);
+    const studioKey = this.keysFor(pane).find(
+      (key): key is PanelKey => isStudioKey(key)
+        && !isReusedKey(this.dataset?.chart, key),
+    );
+    if (slot >= 0 && studioKey) {
+      // 固定轴：线的高低必须能横向比较，不让每条线自己缩放到满屏（spec §4.5）。
+      const definition = studioDefinition(this.dataset?.chart, studioKey);
+      if (definition) {
+        return {
+          priceRange: {
+            minValue: definition.min ?? (min < 0 ? min : 0),
+            maxValue: definition.max ?? (max > 0 ? max : 1),
+          },
+        };
+      }
     }
-    if (pane.name === 'volume' || this.settings.oscillator === 'atr') min = 0;
-    if (this.settings.oscillator === 'rsi' && pane.name === 'oscillator') {
-      min = 0; max = 100;
-    } else if (pane.name === 'oscillator') {
-      min = Math.min(min, this.settings.oscillator === 'kdj' ? 20 : 0);
-      max = Math.max(max, this.settings.oscillator === 'kdj' ? 80 : 0);
+    const panel = slot >= 0 ? this.panelAt(slot) : null;
+    if (panel !== null && isMarketSignal(panel)) {
+      return { priceRange: marketSignalRange(panel, min, max) };
+    }
+    if (pane.name === 'volume' || panel === 'rsi14') min = 0;
+    if (panel === 'kdjK') {
+      min = Math.min(min, 20); max = Math.max(max, 80);
+    } else if (slot >= 0 && panel === null && this.settings.oscillator === 'atr') {
+      min = 0;
+    } else if (slot >= 0) {
+      min = Math.min(min, 0); max = Math.max(max, 0);
     }
     return { priceRange: { minValue: min, maxValue: min === max && max === 0 ? 1 : max } };
   }
@@ -272,6 +361,23 @@ class ChartController implements ChartControllerApi {
     });
     const autoscale = pane.name === 'main' ? undefined
       : () => this.paneRange(pane);
+    if (isStudioKey(key)) {
+      // 统计线走 `MarketSignalSeries`：原生折线会跨空点相连，中间缺口被画成
+      // 连续线就成了误导（spec R4）。
+      const definition = studioDefinition(this.dataset?.chart, key);
+      const line = pane.chart.addCustomSeries(new MarketSignalSeries(), {
+        ...common, color: theme.seriesColor(key), autoscaleInfoProvider: autoscale,
+        priceFormat: {
+          type: 'custom',
+          minMove: definition?.unit === 'percent' || definition?.unit === 'multiple'
+            ? 0.1 : 0.01,
+          formatter: (value: number) => (definition
+            ? formatStudio(definition, value) ?? '' : String(value)),
+        },
+      });
+      this.addReferences(pane, key, line);
+      return line;
+    }
     if (isMarketSignal(key)) {
       const line = pane.chart.addCustomSeries(new MarketSignalSeries(), {
         ...common, color: theme.seriesColor(key), autoscaleInfoProvider: autoscale,
@@ -288,7 +394,7 @@ class ChartController implements ChartControllerApi {
     const line = pane.chart.addLineSeries({ ...common,
       color: theme.seriesColor(key), lineWidth: 1,
       crosshairMarkerVisible: false, autoscaleInfoProvider: autoscale });
-    if (pane.name === 'oscillator') this.addReferences(pane, key, line);
+    if (pane.name !== 'main' && pane.name !== 'volume') this.addReferences(pane, key, line);
     return line;
   }
 
@@ -297,7 +403,14 @@ class ChartController implements ChartControllerApi {
     const levels: Record<string, number[]> = {
       rsi14: [30, 70], kdjK: [20, 80], macd: [0],
     };
-    const prices = reference === undefined ? levels[key] : [reference];
+    // 统计线的参考线取目录里的 `reference`（恐慌/情绪 50、差值/背离 0、
+    // 波动率分位/尾部风险 80、趋势强度 25 与 50）。漏掉这一条，固定轴会画成
+    // 一条没有任何刻度提示的空副图，用户无从判断「80 算高还是低」（spec §4.5）。
+    const definition = isStudioKey(key)
+      ? studioDefinition(this.dataset?.chart, key) : undefined;
+    const studioLevels = definition ? studioReferences(definition) : undefined;
+    const prices = studioLevels?.length ? studioLevels
+      : (reference === undefined ? levels[key] : [reference]);
     if (!prices) return;
     pane.references.set(key, prices.map(price => line.createPriceLine({
       price, color: this.palette.text, lineStyle: LineStyle.Dashed,
@@ -321,19 +434,21 @@ class ChartController implements ChartControllerApi {
         color: isHistogram ? (isUp ? theme.up : theme.down) : undefined };
     });
     series.setData(points);
-    if (isMarketSignal(key)) return;
+    // 统计线与量价代理在 `addSeries` 里已写好自定义精度与 formatter，
+    // 这里不能再用通用 `price` 格式把它盖掉（否则 1 位小数的刻度会变成价格精度）。
+    if (isMarketSignal(key) || isStudioKey(key)) return;
     const numeric = values.filter((v): v is number => v !== null);
     const priceKeys = ['ma5', 'ma10', 'ma20', 'ma60', 'ema12', 'ema26',
       'bollUpper', 'bollMiddle', 'bollLower'];
     const priceValues = pane.name === 'main'
       ? [...this.dataset.bars.flatMap((b) => [b.o, b.h, b.l, b.c]),
         ...priceKeys.flatMap((field) => this.values(field))] : numeric;
-    const oscillatorValues = this.settings.oscillator === 'macd'
+    const slot = this.slotIndex(pane);
+    const panel = slot >= 0 ? this.panelAt(slot) : null;
+    const classic = panel === 'macd'
       ? OSCILLATORS.macd!.flatMap(field => this.values(field)) : priceValues;
-    const precision = pane.name === 'oscillator'
-      && ['rsi', 'kdj'].includes(this.settings.oscillator)
-      ? 2 : pricePrecision(pane.name === 'oscillator'
-        ? oscillatorValues : priceValues);
+    const precision = slot >= 0 && (panel === 'rsi14' || panel === 'kdjK')
+      ? 2 : pricePrecision(slot >= 0 ? classic : priceValues);
     const isVolume = pane.name === 'volume';
     series.applyOptions({ priceFormat: isVolume ? {
       type: 'custom', minMove: 1,
@@ -342,10 +457,10 @@ class ChartController implements ChartControllerApi {
       : { type: 'price', precision, minMove: 10 ** -precision } });
   }
 
-  private renderData(onlyOscillator = false) {
+  private renderData(onlySlots = false) {
     if (!this.dataset) return;
     for (const pane of this.panes.values()) {
-      if (onlyOscillator && pane.name !== 'oscillator') continue;
+      if (onlySlots && this.slotIndex(pane) < 0) continue;
       const keys = this.keysFor(pane);
       for (const [key, series] of pane.series) {
         if (!keys.includes(key)) {
@@ -382,10 +497,14 @@ class ChartController implements ChartControllerApi {
     if (this.destroyed) return;
     const viewport = this.viewport;
     const previous = this.settings;
-    const onlyOscillator = previous.main === settings.main
+    // 只有副图相关字段变了才走「只重绘副图」的快路径；主图开关、图形、
+    // 坐标任何一项变化都要全量重绘。
+    const onlySlots = previous.main === settings.main
       && previous.volume === settings.volume && previous.style === settings.style
-      && previous.scale === settings.scale && previous.oscillator !== settings.oscillator;
-    this.settings = settings; this.reconcilePanes(); this.renderData(onlyOscillator);
+      && previous.scale === settings.scale
+      && previous.oscillator === settings.oscillator
+      && slotsEqual(previous.panels, settings.panels);
+    this.settings = settings; this.reconcilePanes(); this.renderData(onlySlots);
     if (viewport) this.setViewport(viewport);
     this.syncAllCrosshairs();
   }
@@ -637,21 +756,32 @@ class ChartController implements ChartControllerApi {
 
   capturePanes() {
     if (this.destroyed) throw new Error('图表已关闭，请重新导出');
-    const oscillator = this.settings.oscillator;
-    const label = this.signalCaptureLabel(oscillator);
-    const order: PaneName[] = ['main', 'volume', 'oscillator'];
-    return order.flatMap(name => {
+    const order: PaneName[] = ['main', 'volume', ...SLOT_PANES];
+    return order.flatMap((name) => {
       const pane = this.panes.get(name);
       if (!pane) return [];
+      const slot = this.slotIndex(pane);
       return [{
         canvas: pane.chart.takeScreenshot(),
         guideX: pane.guide.hidden ? null : parseFloat(pane.guide.style.left),
         width: pane.container.clientWidth, height: pane.container.clientHeight,
+        // 副图标题带中文短名与单位，导出的 PNG 才能自解释（spec §5.3）。
         label: name === 'main' ? '价格'
           : name === 'volume' ? 'VOL · MAVOL5 · MAVOL10'
-            : label ?? this.keysFor(pane).join(' · ').toUpperCase(),
+            : this.slotCaptureLabel(slot),
       }];
     });
+  }
+
+  /** 副图标题：量价代理沿用旧格式（带当期读数），统计线用目录短名与单位。 */
+  private slotCaptureLabel(slot: number): string {
+    const panel = this.panelAt(slot);
+    if (panel === null) return this.slotKeys(slot).join(' · ').toUpperCase();
+    if (isStudioKey(panel) && !isReusedKey(this.dataset?.chart, panel)) {
+      return this.dataset ? paneCaption(this.dataset, panel) : panel;
+    }
+    return this.signalCaptureLabel(panel)
+      ?? (this.dataset ? paneCaption(this.dataset, panel) : panel);
   }
 
   private signalCaptureLabel(key: string) {
@@ -667,10 +797,16 @@ class ChartController implements ChartControllerApi {
     if (this.destroyed) return;
     for (const pane of this.panes.values()) pane.chart.applyOptions({
       width: Math.max(1, pane.container.clientWidth),
-      height: Math.max(pane.name === 'main' ? 220 : 110,
-        pane.container.clientHeight),
+      height: Math.max(this.paneMinHeight(pane.name), pane.container.clientHeight),
     });
     this.scheduleLayout();
+  }
+
+  /** 副图高度比 3:2:2（首个为主副图）；`main` 另有下限。 */
+  private paneMinHeight(name: PaneName): number {
+    if (name === 'main') return 220;
+    if (name === 'volume') return 96;
+    return name === 'oscillator' ? 96 : 72;
   }
 
   private scheduleLayout() {

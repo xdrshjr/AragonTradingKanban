@@ -2,8 +2,14 @@
 
 import {
   DEFAULT_CHART_PREFERENCES,
+  activePanels,
+  setPanel,
+  type ChartPanel,
   type ChartPreferences,
 } from '@/lib/chartPreferences';
+import {
+  STUDIO_GROUPS, panelLabel, studioDefinitions, studioMeaning,
+} from '@/lib/indicatorStudio';
 
 import { Button } from '../ui/Button';
 import { MARKET_SIGNALS, MARKET_SIGNAL_KEYS } from '@/lib/marketSignals';
@@ -16,6 +22,8 @@ export interface ChartSettingsProps {
   onChange: (next: ChartPreferences) => void;
   canUseLog?: boolean;
   hasMarketSignals?: boolean;
+  /** 响应是否带 `indicatorStudio`；缺省时新槽位禁用而不是清空。 */
+  hasIndicatorStudio?: boolean;
   effectiveOscillator?: ChartPreferences['oscillator'];
   onInvalidLog?: () => void;
 }
@@ -37,6 +45,12 @@ const OSCILLATORS = [
   ['none', '关闭振荡副图', '保留主图与成交量设置'],
 ] as const;
 
+const CLASSIC_PANELS = [
+  ['macd', 'MACD(12,26,9)', 'DIF、DEA 与柱值'],
+  ['rsi14', 'RSI14', 'Wilder 平滑；参考线 50'],
+  ['kdjK', 'KDJ·K', 'K 线与参考线 50'],
+] as const;
+
 function MainSettings({ preferences, onChange }: ChartSettingsProps) {
   return (
     <fieldset className="chart-settings-group">
@@ -54,6 +68,82 @@ function MainSettings({ preferences, onChange }: ChartSettingsProps) {
           <span><strong>{title}</strong><small>{description}</small></span>
         </label>
       ))}
+    </fieldset>
+  );
+}
+
+/** 槽位选择用按钮而不是单选组：保持 `radio` 名字唯一，旧用例才不会被多匹配打挂。 */
+function SlotPicker({
+  position, value, onPick, hasIndicatorStudio,
+}: {
+  position: 0 | 1 | 2;
+  value: ChartPanel;
+  onPick: (panel: ChartPanel) => void;
+  hasIndicatorStudio: boolean;
+}) {
+  return (
+    <div className="chart-slot" data-slot={position}>
+      <h3 className="chart-slot-title">
+        副图位 {position + 1}
+        <small>{value ? panelLabel(null, value as never) : '未启用'}</small>
+      </h3>
+      <div className="chart-slot-options" role="group"
+        aria-label={`副图位 ${position + 1} 选择`}>
+        <button type="button" aria-pressed={value === null}
+          className="chart-slot-chip" onClick={() => onPick(null)}>
+          空
+        </button>
+        {CLASSIC_PANELS.map(([key, title]) => (
+          <button key={key} type="button" aria-pressed={value === key}
+            className="chart-slot-chip" onClick={() => onPick(key)}>
+            {title}
+          </button>
+        ))}
+        {hasIndicatorStudio ? STUDIO_GROUPS.map(group => (
+          <span key={group} className="chart-slot-group">
+            <em>{group}</em>
+            {studioDefinitions(null)
+              .filter(item => item.group === group)
+              .map(item => (
+                <button key={item.key} type="button"
+                  aria-pressed={value === item.key}
+                  title={studioMeaning(item.key)}
+                  className="chart-slot-chip"
+                  onClick={() => onPick(item.key)}>
+                  {item.short}
+                  {item.key === 'atrPercent20' ? ' %' : ''}
+                </button>
+              ))}
+          </span>
+        )) : (
+          <small className="chart-slot-disabled">
+            当前行情服务未提供多视角指标，副图位只能选择经典振荡
+          </small>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function PanelsSettings(props: ChartSettingsProps) {
+  const { preferences, onChange, hasIndicatorStudio = false } = props;
+  const panels = activePanels(preferences);
+  return (
+    <fieldset className="chart-settings-group">
+      <legend>并排副图（最多三个）</legend>
+      {([0, 1, 2] as const).map(position => (
+        <SlotPicker
+          key={position}
+          position={position}
+          value={panels[position]}
+          hasIndicatorStudio={hasIndicatorStudio}
+          onPick={(panel) => onChange(setPanel(preferences, position, panel))}
+        />
+      ))}
+      <p className="chart-settings-hint">
+        固定轴域：0–100 与 −100–100 类不随数据缩放，线的高低才能横向比较。
+        空槽位不占高度。
+      </p>
     </fieldset>
   );
 }
@@ -156,12 +246,14 @@ export function ChartSettings(props: ChartSettingsProps) {
         <h2 className="mb-3 text-sm font-semibold">指标与图表</h2>
         <div className="chart-settings-grid">
           <MainSettings {...props} />
+          <PanelsSettings {...props} />
           <OscillatorSettings {...props} />
           <DisplaySettings {...props} />
         </div>
         <p className="my-3 text-xs text-[var(--text-tertiary)]">
           aragon-chart-v1：EMA 使用 SMA 初值。历史不足的指标保留空值，
           不补零。周线按周、月线按月计算。参考线不代表买卖信号。
+          多视角指数为标的量价代理，权重固定，不是 VIX 等隐含波动率指标。
         </p>
         <div className="flex justify-end gap-2">
           <Button onClick={() => props.onChange(DEFAULT_CHART_PREFERENCES)}>

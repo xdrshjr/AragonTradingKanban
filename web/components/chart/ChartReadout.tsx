@@ -4,7 +4,12 @@ import { useEffect, useMemo, useState } from 'react';
 
 import type { ChartDataset, ChartSelection } from '@/lib/chartDataset';
 import type { ChartPreferences } from '@/lib/chartPreferences';
-import type { MarketSignalKey } from '@/lib/types';
+import type { MarketSignalKey, StudioKey } from '@/lib/types';
+import { activePanels, type ChartPanel } from '@/lib/chartPreferences';
+import {
+  formatStudio, isStudioKey, panelSeries, studioDefinition, studioMeaning,
+  studioMissingReason, studioPercentile,
+} from '@/lib/indicatorStudio';
 import {
   formatMarketSignal, indicatorValue, isMarketSignal, MARKET_SIGNALS,
   signalMissingReason,
@@ -22,7 +27,14 @@ export interface ChartReadoutProps {
 }
 
 type LegacyKey = keyof ChartDataset['indicators'];
-export type ReadoutIndicatorKey = LegacyKey | MarketSignalKey;
+export type ReadoutIndicatorKey = LegacyKey | MarketSignalKey | StudioKey;
+
+/** 经典振荡槽位 → 读数区要展示的列（与旧 `OSCILLATOR_KEYS` 一一对应）。 */
+const CLASSIC_SLOT_KEYS: Record<string, ReadoutIndicatorKey[]> = {
+  macd: ['macd', 'macdSignal', 'macdHistogram'],
+  rsi14: ['rsi14'],
+  kdjK: ['kdjK', 'kdjD', 'kdjJ'],
+};
 
 const INDICATOR_DETAILS: Record<LegacyKey, [string, number]> = {
   ma5: ['MA5', 5], ma10: ['MA10', 10],
@@ -66,13 +78,35 @@ export function getVisibleIndicatorKeys(preferences: ChartPreferences) {
     keys.push('bollUpper', 'bollMiddle', 'bollLower');
   }
   if (preferences.volume) keys.push('volumeMa5', 'volumeMa10');
-  const oscillator = preferences.oscillator;
-  return keys.concat(isMarketSignal(oscillator) ? [oscillator] : OSCILLATOR_KEYS[oscillator]);
+  const slotKeys: ReadoutIndicatorKey[] = [];
+  for (const panel of activePanels(preferences)) {
+    slotKeys.push(...getSlotReadoutKeys(panel));
+  }
+  // 旧服务降级路径：一个副图位都没挂，但 `oscillator` 仍指向某个振荡项时照旧显示。
+  // 判据必须是「槽位没产出任何列」而不是「keys 为空」——主图与成交量的列本来
+  // 就在 keys 里，用 keys.length 判空等于永不进入，旧偏好会静默丢掉副图。
+  if (slotKeys.length === 0) {
+    const oscillator = preferences.oscillator;
+    slotKeys.push(...(isMarketSignal(oscillator)
+      ? [oscillator] : OSCILLATOR_KEYS[oscillator]));
+  }
+  return keys.concat(slotKeys);
+}
+
+/** 一个槽位要展示的读数列：统计线一条，经典振荡展开成它自己那组列。 */
+export function getSlotReadoutKeys(
+  panel: ChartPanel | null | undefined,
+): ReadoutIndicatorKey[] {
+  if (!panel) return [];
+  if (isStudioKey(panel)) return [panel];
+  return CLASSIC_SLOT_KEYS[panel] ?? [];
 }
 
 /** Provides consistent labels for the readout, table and export legends. */
 export function getIndicatorLabel(key: ReadoutIndicatorKey): string {
-  return isMarketSignal(key) ? MARKET_SIGNALS[key].label : INDICATOR_DETAILS[key][0];
+  if (isMarketSignal(key)) return MARKET_SIGNALS[key].label;
+  if (isStudioKey(key)) return studioDefinition(null, key)?.short ?? key;
+  return INDICATOR_DETAILS[key][0];
 }
 
 /** Matches DOM price precision to all price series in the current package. */
@@ -113,6 +147,17 @@ function getIndicatorPrecision(
 export function formatIndicatorValue(
   dataset: ChartDataset, key: ReadoutIndicatorKey, index: number,
 ): string {
+  if (isStudioKey(key)) {
+    const definition = studioDefinition(dataset.chart, key);
+    const series = panelSeries(dataset.chart, dataset.studio, key);
+    const value = series[index] ?? null;
+    if (definition === undefined) return '— 当前行情服务未提供多视角指标';
+    if (value === null) {
+      return `— ${studioMissingReason(
+        dataset.chart, key, index, dataset.chart.warmupBarsCount)}`;
+    }
+    return formatStudio(definition, value) ?? '—';
+  }
   const value = indicatorValue(dataset, key, index);
   if (isMarketSignal(key)) return value === null
     ? `— ${signalMissingReason(dataset, key, index)}` : formatMarketSignal(key, value);
@@ -197,22 +242,52 @@ function PriceMetrics({
   );
 }
 
+function StudioPercentile({
+  dataset, panel, index,
+}: { dataset: ChartDataset; panel: ChartPanel; index: number }) {
+  if (panel === null || !isStudioKey(panel)) return null;
+  const series = dataset.studio?.series?.[panel] ?? [];
+  const value = series[index] ?? null;
+  const percentile = studioPercentile(series, value);
+  if (percentile === null) return null;
+  const position = Math.min(100, Math.max(0, percentile));
+  return (
+    <div className="chart-readout-percentile"
+      role="img"
+      aria-label={`${getIndicatorLabel(panel)} 分位 ${Math.round(percentile)}`}>
+      <span className="chart-readout-percentile-track">
+        <span className="chart-readout-percentile-fill"
+          style={{ width: `${position}%` }} />
+        <span className="chart-readout-percentile-mark"
+          style={{ left: `${position}%` }} />
+      </span>
+      <small className="num">{Math.round(percentile)} 分位</small>
+    </div>
+  );
+}
+
 function IndicatorReadout({
   dataset, preferences, index,
 }: Omit<ChartReadoutProps, 'selection'> & { index: number }) {
   const stat = dataset.stats[index]!;
   const available = dataset.chart.warmupBarsCount + index + 1
     - (dataset.stats[0]?.leadingPartial ? 1 : 0);
+  const panels = activePanels(preferences);
   return (
-    <dl className="chart-readout-indicators">
-      {getVisibleIndicatorKeys(preferences).map((key) => {
-        const value = indicatorValue(dataset, key, index);
-        if (isMarketSignal(key)) return <Metric key={key} label={getIndicatorLabel(key)}
-          value={formatIndicatorValue(dataset, key, index)} title={MARKET_SIGNALS[key].description} />;
-        const [label, needed] = INDICATOR_DETAILS[key];
-        const missing = stat.leadingPartial ? '计算边界周期不完整'
-          : `历史不足（需要 ${needed} 根，已有 ${available} 根）`;
-        return (
+    <>
+      <dl className="chart-readout-indicators">
+        {getVisibleIndicatorKeys(preferences).map((key) => {
+          if (isMarketSignal(key)) return <Metric key={key} label={getIndicatorLabel(key)}
+            value={formatIndicatorValue(dataset, key, index)} title={MARKET_SIGNALS[key].description} />;
+          if (isStudioKey(key)) return <Metric key={key}
+            label={getIndicatorLabel(key)}
+            value={formatIndicatorValue(dataset, key, index)}
+            title={studioMeaning(key)} />;
+          const value = indicatorValue(dataset, key, index);
+          const [label, needed] = INDICATOR_DETAILS[key];
+          const missing = stat.leadingPartial ? '计算边界周期不完整'
+            : `历史不足（需要 ${needed} 根，已有 ${available} 根）`;
+          return (
           <Metric key={key} label={label}
             value={value == null ? `— ${missing}`
               : formatIndicatorValue(dataset, key, index)}
@@ -220,7 +295,12 @@ function IndicatorReadout({
           />
         );
       })}
-    </dl>
+      </dl>
+      {panels.map((panel, position) => (
+        <StudioPercentile key={position} dataset={dataset}
+          panel={panel} index={index} />
+      ))}
+    </>
   );
 }
 

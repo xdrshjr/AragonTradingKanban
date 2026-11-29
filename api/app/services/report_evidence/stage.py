@@ -11,6 +11,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ...schemas.report import DEPTH_SECTION_IDS
+from ..report_indicator_studio import assemble_indicator_studio, bind_studio_source
 from ..report_market_signals import assemble_market_signals, bind_market_source, model_evidence_document
 from . import EvidenceOutcome, assemble_evidence
 from .professional import ProfessionalOutcome, assemble_professional
@@ -39,13 +40,16 @@ def bind_and_clamp_sources(
     *,
     has_signals: bool,
     has_depth: bool,
+    has_studio: bool = False,
 ) -> None:
-    """绑定顺序 S2（量价）→ S4 → 资讯；满额时先摘未引用来源，再按 schema 上限裁切。"""
+    """绑定顺序 S2（量价）→ S15（多视角）→ S4 → 资讯；满额时先摘未引用来源，再按 schema 上限裁切。"""
     count = len(doc["sources"])
     source_schema = schema["properties"]["sources"]
     limit = source_schema["maxItems"]
     if has_signals:
         bind_market_source(doc, snapshot, repairs, limit)
+    if has_studio:
+        bind_studio_source(doc, snapshot, repairs, limit)
     if has_depth:
         bind_depth_sources(doc, snapshot, repairs, limit)
     if count > limit:
@@ -80,12 +84,24 @@ def _assemble(
     repairs: list[str],
     has_signals: bool,
     has_depth: bool,
+    has_studio: bool = False,
 ) -> None:
     try:
         if has_signals:
             result.degraded = assemble_market_signals(doc, snapshot, repairs)
     except (KeyError, ValueError, TypeError) as exc:
         result.errors.append(f"量价证据组装失败：{exc}")
+    try:
+        if has_studio:
+            result.degraded = (
+                assemble_indicator_studio(doc, snapshot, repairs) or result.degraded
+            )
+    except (KeyError, ValueError, TypeError) as exc:
+        result.errors.append(f"多视角指标组装失败：{exc}")
+    except Exception as exc:  # noqa: BLE001 - 三块缺失可以，整份报告失败不可以
+        # 通过条件 7：studio 拼装器只允许抛三类结构性异常；这里再兜一层，
+        # 让任何一个意外形状都退化为「少三块」而不是「没有报告」。
+        result.errors.append(f"多视角指标组装失败：{type(exc).__name__}: {exc}")
     try:
         if has_depth:
             result.evidence = assemble_evidence(doc, snapshot, repairs)
@@ -116,18 +132,22 @@ def run_evidence_stage(
     mock: bool,
     has_signals: bool,
     has_depth: bool,
+    has_studio: bool = False,
 ) -> StageResult:
-    """量价与深度证据的拼装入口；两者各自独立，互不因对方缺数据而失效（RV-3 / RV-4）。"""
+    """量价、多视角与深度证据的拼装入口；三者各自独立，互不因对方缺数据而失效（RV-3 / RV-4）。"""
     result = StageResult()
-    if not (has_signals or has_depth):
+    if not (has_signals or has_depth or has_studio):
         return result
     result.scoring_doc = None if mock else model_evidence_document(doc)
-    _assemble(result, doc, snapshot, repairs, has_signals, has_depth)
+    _assemble(result, doc, snapshot, repairs, has_signals, has_depth, has_studio)
     if result.errors:
         return result
     try:
-        bind_and_clamp_sources(doc, snapshot, repairs, schema, clamp_node, has_signals=has_signals, has_depth=has_depth)
-        indexes = ([0] if has_signals else []) + [
+        bind_and_clamp_sources(
+            doc, snapshot, repairs, schema, clamp_node,
+            has_signals=has_signals, has_depth=has_depth, has_studio=has_studio,
+        )
+        indexes = ([0] if has_signals or has_studio else []) + [
             i for i, s in enumerate(doc["sections"]) if has_depth and s.get("id") in DEPTH_SECTION_IDS
         ]
         _clamp_sections(doc, schema, repairs, clamp_node, indexes)

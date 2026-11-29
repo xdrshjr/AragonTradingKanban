@@ -1,5 +1,6 @@
 import { INDICATOR_KEYS, type ChartDataset } from './chartDataset';
 import { MARKET_SIGNAL_KEYS } from './marketSignals';
+import { STUDIO_KEYS, studioDefinitions } from './indicatorStudio';
 import { chartCopy } from './copy.chart';
 import { triggerDownload } from './download';
 import type { BarsMeta } from './types';
@@ -54,8 +55,14 @@ function exportMetadata(dataset: ChartDataset): Record<string, unknown> {
 /** Freeze the complete loaded window as RFC4180 CSV, independent of zoom. */
 export function encodeChartCsv(dataset: ChartDataset): string {
   const signals = dataset.chart.marketSignals;
+  const studio = dataset.chart.indicatorStudio ?? null;
+  const studioKeys = studio
+    ? STUDIO_KEYS.filter(key => studioDefinitions(dataset.chart)
+      .find(item => item.key === key)?.origin !== 'market-signals/v1')
+    : [];
   const columns = [...STAT_COLUMNS, ...INDICATOR_KEYS, ...METADATA_COLUMNS,
-    ...(signals ? [...MARKET_SIGNAL_KEYS, 'marketSignalsVersion'] : [])];
+    ...(signals ? [...MARKET_SIGNAL_KEYS, 'marketSignalsVersion'] : []),
+    ...studioKeys, ...(studio ? ['studioVersion'] : [])];
   const metadata = exportMetadata(dataset);
   const rows = dataset.bars.map((bar, index) => {
     const values: Record<string, unknown> = {
@@ -67,6 +74,13 @@ export function encodeChartCsv(dataset: ChartDataset): string {
     if (signals) {
       for (const key of MARKET_SIGNAL_KEYS) values[key] = signals.series[key][index];
       values.marketSignalsVersion = signals.version;
+    }
+    if (studio) {
+      for (const key of studioKeys) {
+        // `null` 留空：空值是「该周期无法计算」，不是 0。
+        values[key] = studio.series[key as keyof typeof studio.series]?.[index];
+      }
+      values.studioVersion = studio.version;
     }
     return columns.map(key => encodeCell(values[key])).join(',');
   });
@@ -125,6 +139,19 @@ export interface ChartPngOptions {
   pixelRatio?: number;
   background?: string;
   textColor?: string;
+}
+
+/** 副图标题：中文短名 + 单位，继承来源与合成水印（spec §5.3）。 */
+export function paneCaption(
+  dataset: ChartDataset, panel: string,
+): string {
+  const definition = studioDefinitions(dataset.chart)
+    .find(item => item.key === panel);
+  if (!definition) return panel;
+  const unit = definition.unit === 'percent' ? '%'
+    : definition.unit === 'multiple' ? '倍' : '无量纲';
+  return `${definition.short}（${unit}）· ${
+    definition.origin === 'market-signals/v1' ? '量价代理' : '多视角指标'}`;
 }
 
 /** Compose same-task snapshots using CSS dimensions and one bounded DPR. */

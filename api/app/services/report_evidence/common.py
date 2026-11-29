@@ -15,6 +15,7 @@ from typing import Any
 
 CONTRACT_PATH = Path(__file__).resolve().parents[4] / "contracts" / "report_evidence.json"
 QUANT_VERSION = "quant/v1"
+STUDIO_VERSION = "indicator-studio/v1"
 DASH = "—"
 #: caption 的 schema 上界；系统块**构造即合规**，不指望被 clamp 收敛（RV-4）。
 CAPTION_LIMIT = 200
@@ -51,6 +52,16 @@ def has_depth(snapshot: dict[str, Any] | None) -> bool:
     """八章的**唯一**闸门：`snapshot.quant.version` 是否存在（任何 status，RV-3）。"""
     quant = (snapshot or {}).get("quant")
     return isinstance(quant, dict) and quant.get("version") == QUANT_VERSION
+
+def has_studio(snapshot: dict[str, Any] | None) -> bool:
+    """多视角指标的**唯一**闸门：`snapshot.indicatorStudio.version` 是否为当版。
+
+    与 `has_depth` 并列，供 `report_validator` 的两处调用点与 `stage.py` 的入口闸门
+    共用——三处各写一份版本比较，就会出现「装配器执行了但来源没绑定」这类只有线上
+    才看得见的错位（spec §4.4 / P0-5）。
+    """
+    packet = (snapshot or {}).get("indicatorStudio")
+    return isinstance(packet, dict) and packet.get("version") == STUDIO_VERSION
 
 
 def effective_depth_level(quality: dict[str, Any] | None) -> int:

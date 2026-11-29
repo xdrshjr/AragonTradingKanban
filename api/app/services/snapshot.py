@@ -25,6 +25,8 @@ from ..logging import get_logger
 from ..models import Instrument
 from ..schemas.bars import range_to_epoch
 from . import depth_runtime, indicators
+from .indicator_studio import STUDIO_SOURCE_ID, studio_observations
+from .indicator_studio import VERSION as STUDIO_VERSION
 from .market_data import cache, series_validation
 from .market_data.base import BarRow, FundamentalPeriod, ProviderError, QuoteRow, SourceRef, _session_date
 from .market_data.registry import get_registry
@@ -273,6 +275,8 @@ async def _build_core_snapshot(
         ],
         "technicals": technicals,
         "marketSignals": build_market_snapshot(bars, source, instrument.market),
+        # indicator-studio §4.3：只把末 200 根用于内存计算，`bars.csv` 仍是全量近 3 年。
+        "indicatorStudio": studio_observations(bars, source, instrument.market),
         # §8.4 does not define a series, but a chart block needs plottable data
         # and `bars.csv` (3 years, ~750 rows) is not something a model can chart
         # reliably. The last 60 closes are a fact like any other, so they belong
@@ -513,6 +517,9 @@ def render_prompt(
         as_of_local=as_of,
         timeframe_label=timeframe_label,
         has_market_signals=_has_market_signals(snapshot),
+        has_indicator_studio=_has_indicator_studio(snapshot),
+        # 模板用变量渲染来源 id，禁止硬编码 S3 / S15 字面量（通过条件 1）。
+        studio_source_id=STUDIO_SOURCE_ID,
         # research-report-depth §9.3：为假时整段不渲染，prompt.md 与未启用量化时逐字节相同。
         **depth_flags(snapshot),
         data_warnings=(snapshot.get("dataQuality") or {}).get("warnings") or [],
@@ -558,6 +565,10 @@ def _has_market_signals(snapshot: dict[str, Any]) -> bool:
     return (snapshot.get("marketSignals") or {}).get("version") == MARKET_SIGNALS_VERSION
 
 
+def _has_indicator_studio(snapshot: dict[str, Any]) -> bool:
+    return (snapshot.get("indicatorStudio") or {}).get("version") == STUDIO_VERSION
+
+
 def write_snapshot_files(
     bundle: SnapshotBundle,
     workspace: Path,
@@ -581,7 +592,12 @@ def write_snapshot_files(
     )
     depth_runtime.write_depth_files(workspace, bundle.depth)
     instrument = bundle.snapshot["instrument"]
-    market = instrument["market"] if _has_market_signals(bundle.snapshot) else None
+    market = (
+        instrument["market"]
+        if _has_market_signals(bundle.snapshot)
+        or _has_indicator_studio(bundle.snapshot)
+        else None
+    )
     write_bars_csv(workspace / "bars.csv", bundle.bars, market=market)
     write_fundamentals_md(
         workspace / "fundamentals.md",

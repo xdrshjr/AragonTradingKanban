@@ -16,12 +16,20 @@ from ..schemas.bars import (
     BarStatsOut,
     ChartDetailsOut,
     IndicatorsOut,
+    IndicatorStudioOut,
+    IndicatorStudioSeriesOut,
     MarketSignalSeriesOut,
     MarketSignalsOut,
+    StudioDefinitionOut,
     range_to_epoch,
 )
 from ..schemas.instrument import InstrumentOut
 from .chart_indicators import compute_chart_indicator_bundle
+from .indicator_studio import (
+    STUDIO_WEIGHTS_VERSION,
+    compute_indicator_studio,
+    studio_definitions,
+)
 from .market_data import cache
 from .market_data.base import (
     RESAMPLED_TIMEFRAMES,
@@ -155,7 +163,9 @@ def _statistics(
 
 
 SignalSeries = dict[str, list[float | None]]
-PeriodData = tuple[list[BarRow], list[BarStatsOut], SignalSeries, SignalSeries]
+PeriodData = tuple[
+    list[BarRow], list[BarStatsOut], SignalSeries, SignalSeries, SignalSeries,
+]
 
 
 def _compute_period_data(
@@ -172,12 +182,13 @@ def _compute_period_data(
         completed = rows[excluded:]
         bundle = compute_chart_indicator_bundle(completed)
         signals = compute_market_signals(completed)
+        studio = compute_indicator_studio(completed)
         if excluded:
-            for series in (bundle, signals):
+            for series in (bundle, signals, studio):
                 for values in series.values():
                     values.insert(0, None)
         stats = _statistics(rows, dates, partial)
-        for values in bundle.values():
+        for values in (*bundle.values(), *studio.values()):
             if any(v is not None and not is_finite(v) for v in values):
                 raise invalid_series()
         for stat in stats:
@@ -189,7 +200,7 @@ def _compute_period_data(
                 raise invalid_series()
     except (OverflowError, ZeroDivisionError) as exc:
         raise invalid_series() from exc
-    return rows, stats, bundle, signals
+    return rows, stats, bundle, signals, studio
 
 
 def _units(source: str, market: str) -> tuple[str, int | None]:
@@ -233,14 +244,22 @@ def _bars_meta(
 
 def _chart_details(
     instrument: Instrument, request: ChartBarsRequest, history: DailyHistory,
-    visible: tuple[list[BarStatsOut], int, SignalSeries], start: int,
+    visible: tuple[list[BarStatsOut], int, SignalSeries, SignalSeries],
+    start: int,
 ) -> ChartDetailsOut:
-    selected_stats, count, signals = visible
+    selected_stats, count, signals, studio = visible
     displayed_count = sum(not stat.leadingPartial for stat in selected_stats)
     unit, unit_size = _units(history.source, instrument.market)
     return ChartDetailsOut(
         stats=selected_stats, calculationBarsCount=count,
         marketSignals=MarketSignalsOut(series=MarketSignalSeriesOut(**signals)),
+        indicatorStudio=IndicatorStudioOut(
+            weightsVersion=STUDIO_WEIGHTS_VERSION,
+            definitions=[
+                StudioDefinitionOut(**item) for item in studio_definitions()
+            ],
+            series=IndicatorStudioSeriesOut(**studio),
+        ),
         warmupBarsCount=count - displayed_count,
         historyLimited=not cache.bars_cover(history.rows, start),
         volumeUnit=unit, volumeUnitSize=unit_size,
@@ -254,7 +273,7 @@ def _response(
     calculated: PeriodData,
     bounds: tuple[int, datetime],
 ) -> BarsResponse:
-    rows, stats, bundle, signals = calculated
+    rows, stats, bundle, signals, studio = calculated
     start, now = bounds
     display_start = _session_date(
         range_to_epoch(request.range, now=now), instrument.market,
@@ -266,6 +285,9 @@ def _response(
     count = sum(not stat.leadingPartial for stat in stats)
     selected_signals = {
         key: [values[i] for i in indices] for key, values in signals.items()
+    }
+    selected_studio = {
+        key: [values[i] for i in indices] for key, values in studio.items()
     }
     metadata = InstrumentOut.model_validate(instrument, from_attributes=True)
     metadata.createdAt = instrument.created_at
@@ -281,7 +303,8 @@ def _response(
         }),
         meta=_bars_meta(visible, instrument, request, history, now),
         chart=_chart_details(
-            instrument, request, history, (selected_stats, count, selected_signals), start,
+            instrument, request, history,
+            (selected_stats, count, selected_signals, selected_studio), start,
         ),
     )
 

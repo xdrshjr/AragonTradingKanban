@@ -7,6 +7,8 @@ import {
 } from '@/lib/chartDataset';
 import type { ChartPreferences } from '@/lib/chartPreferences';
 import { indicatorValue } from '@/lib/marketSignals';
+import { isStudioKey, STUDIO_KEYS, studioDefinitions } from '@/lib/indicatorStudio';
+import type { StudioKey } from '@/lib/types';
 import {
   formatAmount, formatPercent, formatPrice, formatSigned,
   formatVolume,
@@ -68,11 +70,11 @@ function getRowValues(dataset: ChartDataset, index: number, precision: number) {
 }
 
 function TableRow({
-  dataset, index, precision, indicatorKeys, selected, onSelect,
+  dataset, index, precision, indicatorKeys, studioKeys, selected, onSelect,
 }: {
   dataset: ChartDataset; index: number; precision: number;
-  indicatorKeys: ReadoutIndicatorKey[]; selected: boolean;
-  onSelect: (index: number) => void;
+  indicatorKeys: ReadoutIndicatorKey[]; studioKeys: StudioKey[];
+  selected: boolean; onSelect: (index: number) => void;
 }) {
   const stat = dataset.stats[index]!;
   const period = stat.periodStart === stat.periodEnd ? stat.periodEnd
@@ -89,8 +91,16 @@ function TableRow({
       ))}
       {indicatorKeys.map((key) => (
         <td key={key} className="num"
-          title={indicatorValue(dataset, key, index)?.toString()}>
+          title={isStudioKey(key) ? undefined
+            : indicatorValue(dataset, key, index)?.toString()}>
           {formatIndicatorValue(dataset, key, index)}
+        </td>
+      ))}
+      {studioKeys.map((key) => (
+        <td key={`studio-${key}`} className="num chart-table-studio">
+          {dataset.studio?.series?.[key]?.[index] == null
+            ? '—'
+            : dataset.studio.series[key]![index]!.toFixed(3)}
         </td>
       ))}
     </tr>
@@ -105,6 +115,15 @@ export function ChartDataTable({
   const [end, setEnd] = useState(count);
   const start = Math.max(0, end - PAGE_SIZE);
   const keys = getVisibleIndicatorKeys(preferences);
+  // 追加 9 列原值：报告与图表之外的第三条核对路径（spec §5.3）。
+  const studioKeys = useMemo(
+    () => STUDIO_KEYS.filter(key => studioDefinitions(dataset.chart)
+      .find(item => item.key === key)?.origin !== 'market-signals/v1') as StudioKey[],
+    [dataset.chart],
+  );
+  const studioLabels = useMemo(() => studioKeys.map(key =>
+    studioDefinitions(dataset.chart).find(item => item.key === key)?.short ?? key),
+  [dataset.chart, studioKeys]);
   const precision = useMemo(() => getDatasetPricePrecision(dataset), [dataset]);
   useEffect(() => setEnd(count), [dataset, count]);
   useEffect(() => {
@@ -128,13 +147,14 @@ export function ChartDataTable({
         <table>
           <caption className="sr-only">行情与当前启用的指标，每页 20 根</caption>
           <thead><tr>
-            {[...BASE_COLUMNS, ...keys.map(getIndicatorLabel)].map((label) => (
+            {[...BASE_COLUMNS, ...keys.map(getIndicatorLabel),
+              ...studioLabels].map((label) => (
               <th key={label} scope="col">{label}</th>
             ))}
           </tr></thead>
           <tbody>{dataset.bars.slice(start, end).map((bar, offset) => (
             <TableRow key={bar.ts} dataset={dataset} index={start + offset}
-              precision={precision} indicatorKeys={keys}
+              precision={precision} indicatorKeys={keys} studioKeys={studioKeys}
               selected={selection.index === start + offset}
               onSelect={onSelect} />
           ))}</tbody>

@@ -12,8 +12,10 @@ import type {
   ChartDataset, ChartSelection, ChartTool, Measurement,
 } from '@/lib/chartDataset';
 import type { ChartPreferences } from '@/lib/chartPreferences';
+import { activePanels } from '@/lib/chartPreferences';
 import { getSeriesToken, readChartPalette } from '@/lib/chartPalette';
-import { isMarketSignal, MARKET_SIGNALS } from '@/lib/marketSignals';
+import { isMarketSignal } from '@/lib/marketSignals';
+import { isStudioKey, panelLabel } from '@/lib/indicatorStudio';
 import { formatVolume } from '@/lib/chartFormat';
 import { useUiStore } from '@/lib/store';
 import type { Bar, Indicators } from '@/lib/types';
@@ -23,7 +25,8 @@ import {
 import { ChartInteraction } from './ChartInteraction';
 import { ChartPane } from './ChartPane';
 import {
-  formatIndicatorValue, getIndicatorLabel, getVisibleIndicatorKeys, type ReadoutIndicatorKey,
+  formatIndicatorValue, getIndicatorLabel, getSlotReadoutKeys,
+  getVisibleIndicatorKeys, type ReadoutIndicatorKey,
 } from './ChartReadout';
 
 export interface CandleChartHandle {
@@ -63,7 +66,9 @@ interface GroupProps extends CandleChartProps { dataset: ChartDataset }
 function useNativeController(props: GroupProps) {
   const main = useRef<HTMLDivElement>(null);
   const volume = useRef<HTMLDivElement>(null);
-  const oscillator = useRef<HTMLDivElement>(null);
+  const slot1 = useRef<HTMLDivElement>(null);
+  const slot2 = useRef<HTMLDivElement>(null);
+  const slot3 = useRef<HTMLDivElement>(null);
   const native = useRef<ChartControllerApi | null>(null);
   const callbacks = useRef(props);
   callbacks.current = props;
@@ -73,8 +78,12 @@ function useNativeController(props: GroupProps) {
 
   useLayoutEffect(() => {
     const instance = createController({
-      containers: { main: main.current!, volume: volume.current!,
-        oscillator: oscillator.current! },
+      containers: {
+        main: main.current ?? undefined, volume: volume.current ?? undefined,
+        oscillator: slot1.current ?? undefined,
+        oscillator2: slot2.current ?? undefined,
+        oscillator3: slot3.current ?? undefined,
+      },
       initialSettings: callbacks.current.preferences,
       onSelection: selection => callbacks.current.onSelection(selection),
       onMessage: message => callbacks.current.onMessage(message),
@@ -100,7 +109,7 @@ function useNativeController(props: GroupProps) {
   useEffect(() => {
     if (controller) callbacks.current.onReady?.();
   }, [controller]);
-  return { main, volume, oscillator, native, escape, controller };
+  return { main, volume, slot1, slot2, slot3, native, escape, controller };
 }
 type NativeState = ReturnType<typeof useNativeController>;
 
@@ -132,8 +141,12 @@ function ChartPanes({ props, native }: {
 }) {
   const index = props.selection.index ?? props.dataset.bars.length - 1;
   const keys = getVisibleIndicatorKeys(props.preferences);
-  const oscillator = props.preferences.oscillator;
-  const label = isMarketSignal(oscillator) ? MARKET_SIGNALS[oscillator].label : '技术指标';
+  const panels = activePanels(props.preferences);
+  const slots = [
+    { pane: 'oscillator' as const, ref: native.slot1, panel: panels[0], size: 3 },
+    { pane: 'oscillator2' as const, ref: native.slot2, panel: panels[1], size: 2 },
+    { pane: 'oscillator3' as const, ref: native.slot3, panel: panels[2], size: 2 },
+  ];
   const legend = (names: ReadoutIndicatorKey[]) => names.map((key) => {
     return <span key={key} title={getIndicatorLabel(key)}>
       {key !== 'macdHistogram' && <i aria-hidden="true"
@@ -141,7 +154,8 @@ function ChartPanes({ props, native }: {
         style={{ background: `var(${getSeriesToken(key)})` }} />}
       {getIndicatorLabel(key)} <span className="whitespace-nowrap">
         {formatIndicatorValue(props.dataset, key, index)}</span>
-      {!isMarketSignal(key) && props.dataset.indicators[key]?.[index] == null
+      {!isMarketSignal(key) && !isStudioKey(key)
+        && props.dataset.indicators[key as keyof Indicators]?.[index] == null
         ? props.dataset.stats[index]?.leadingPartial
           ? '（计算边界周期不完整）' : '（历史不足）' : ''}
     </span>;
@@ -159,24 +173,34 @@ function ChartPanes({ props, native }: {
             {legend(['volumeMa5', 'volumeMa10'])}
           </ChartPane>
         </div>
-        <div hidden={props.preferences.oscillator === 'none'}>
-          <ChartPane name="oscillator" label={label} ref={native.oscillator}>
-            <span tabIndex={isMarketSignal(oscillator) ? 0 : undefined}
-              aria-label={`${label}副图`} onKeyDown={event => {
-                const last = props.dataset.bars.length - 1;
-                const positions: Record<string, number> = {
-                  ArrowLeft: Math.max(0, index - 1), ArrowRight: Math.min(last, index + 1),
-                  Home: 0, End: last,
-                };
-                const next = positions[event.key];
-                if (next === undefined || event.altKey || event.ctrlKey || event.metaKey) return;
-                event.preventDefault();
-                native.controller?.setSelection(next, 'keyboard');
-              }}>
-              {legend(keys.filter(key => isMarketSignal(key) || /^(macd|rsi|kdj|atr)/.test(key)))}
-            </span>
-          </ChartPane>
-        </div>
+        {/* 三个并列副图位（spec §4.5）。宿主容器始终挂载，控制器才有 DOM 可画；
+            空槽位只隐藏，不卸载，避免切换槽位时重建整张图。 */}
+        {slots.map(({ pane, ref, panel, size }) => {
+          const label = panel ? panelLabel(props.dataset.chart, panel) : '副图';
+          const visible = panel !== null;
+          return (
+            <div key={pane} hidden={!visible} data-slot-height={size}>
+              <ChartPane name={pane} label={label} ref={ref}>
+                <span tabIndex={visible ? 0 : undefined}
+                  aria-label={`${label}副图`} onKeyDown={event => {
+                    const last = props.dataset.bars.length - 1;
+                    const positions: Record<string, number> = {
+                      ArrowLeft: Math.max(0, index - 1),
+                      ArrowRight: Math.min(last, index + 1),
+                      Home: 0, End: last,
+                    };
+                    const next = positions[event.key];
+                    if (next === undefined || event.altKey
+                      || event.ctrlKey || event.metaKey) return;
+                    event.preventDefault();
+                    native.controller?.setSelection(next, 'keyboard');
+                  }}>
+                  {legend(getSlotReadoutKeys(panel))}
+                </span>
+              </ChartPane>
+            </div>
+          );
+        })}
       </div>
   );
 }

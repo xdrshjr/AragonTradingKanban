@@ -76,6 +76,9 @@ def _free_source_slots(doc: dict, overflow: int, repairs: list[str]) -> None:
     sources = doc["sources"]
     refs = set(_referenced_ids({k: v for k, v in doc.items() if k != "sources"}))
     refs.add("S2")  # 抢救时解读与事实表可能尚未插入。
+    # indicator-studio §4.4 第 7 点：S15 与 S2 平级，不能被当成「未引用来源」摘掉。
+    # 二者绑定时序相邻（S2 先、S15 后），这里漏判就会在多来源报告里静默丢 S15。
+    refs.add("S15")
     removable = [
         i for i, s in enumerate(sources)
         if isinstance(s, dict) and isinstance(s.get("id"), str) and s["id"] not in refs

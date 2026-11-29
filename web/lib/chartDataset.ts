@@ -1,7 +1,8 @@
 import { MARKET_SIGNALS, MARKET_SIGNAL_KEYS } from './marketSignals';
+import { STUDIO_KEYS } from './indicatorStudio';
 import type {
   Bar, BarStats, BarsMeta, BarsResponse, ChartDetails,
-  ChartView, Indicators, Instrument,
+  ChartView, Indicators, Instrument, IndicatorStudio, StudioKey,
 } from './types';
 
 export const INDICATOR_KEYS = [
@@ -12,6 +13,23 @@ export const INDICATOR_KEYS = [
 ] as const;
 
 export type IndicatorKey = typeof INDICATOR_KEYS[number];
+
+/** 经典振荡三件；与统计线同处一个槽位类型，但数据来自 `indicators`。 */
+export const CLASSIC_PANEL_KEYS = ['macd', 'rsi14', 'kdjK'] as const;
+export type ClassicPanelKey = typeof CLASSIC_PANEL_KEYS[number];
+
+/** 一个副图槽位可挂的东西：经典振荡或 15 条统计线之一。 */
+export type PanelKey = ClassicPanelKey | StudioKey;
+
+/** 槽位写入白名单：不在表里的一律置 `null`，不整份回落（spec §4.5）。 */
+export const PANEL_KEYS: readonly PanelKey[] = [
+  ...CLASSIC_PANEL_KEYS, ...STUDIO_KEYS,
+];
+
+export function isPanelKey(value: unknown): value is PanelKey {
+  return typeof value === 'string'
+    && (PANEL_KEYS as readonly string[]).includes(value);
+}
 export type ChartTool = 'pan' | 'report-range' | 'measure';
 
 export interface ChartSelection {
@@ -20,6 +38,8 @@ export interface ChartSelection {
 }
 
 export interface ChartDataset {
+  /** 缺省表示旧服务没有该扩展；面板据此禁用新槽位。 */
+  studio: IndicatorStudio | null;
   datasetVersion: number;
   instrument: Instrument;
   bars: Bar[];
@@ -186,6 +206,37 @@ function validateMarketSignals(chart: ChartDetails, count: number): void {
   }
 }
 
+/**
+ * 15 条序列必须与行情等长、与 `stats` 同锚点，且首残桶全空。
+ * 与 `validateMarketSignals` 同构：破损抛 `ChartContractError` 走重试 UI。
+ */
+export function validateIndicatorStudio(
+  chart: ChartDetails, count: number,
+): void {
+  const studio = chart.indicatorStudio;
+  if (studio == null) return;
+  requireCondition(studio.version === 'indicator-studio/v1',
+    '多视角指标版本无效');
+  requireCondition(typeof studio.weightsVersion === 'string',
+    '多视角指标权重版本无效');
+  requireCondition(Array.isArray(studio.definitions)
+    && studio.definitions.length === STUDIO_KEYS.length, '多视角指标目录长度不一致');
+  const keys = studio.definitions.map(item => item.key);
+  requireCondition(STUDIO_KEYS.every((key, index) => keys[index] === key),
+    '多视角指标目录顺序与契约不一致');
+  requireCondition(studio.series && typeof studio.series === 'object',
+    '多视角指标序列缺失');
+  for (const key of STUDIO_KEYS) {
+    const values = studio.series[key];
+    requireCondition(Array.isArray(values) && values.length === count,
+      `多视角指标 ${key} 长度不一致`);
+    requireCondition(values.every(isNullableNumber),
+      `多视角指标 ${key} 含非有限值`);
+    requireCondition(!chart.stats[0]?.leadingPartial || values[0] === null,
+      '首个不完整周期不能参与多视角指标计算');
+  }
+}
+
 function validateStats(response: BarsResponse, chart: ChartDetails): void {
   const { stats } = chart;
   requireCondition(Array.isArray(stats)
@@ -239,6 +290,7 @@ export function validateChartResponse(
   validateIndicators(response);
   validateStats(response, response.chart);
   validateMarketSignals(response.chart, response.bars.length);
+  validateIndicatorStudio(response.chart, response.bars.length);
   return response;
 }
 
@@ -255,6 +307,7 @@ export function buildChartDataset(
     indicators: response.indicators as Required<Indicators>,
     stats: response.chart.stats,
     chart: response.chart,
+    studio: response.chart.indicatorStudio ?? null,
     meta: response.meta,
     indexByTimestamp: new Map(response.bars.map((bar, index) => [
       bar.ts, index,
