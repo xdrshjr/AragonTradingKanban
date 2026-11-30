@@ -21,10 +21,11 @@ from app.db.base import iso
 from app.models import Plan, Subscription
 from app.security import clock
 from app.security.principal import user_principal
-from app.services import billing_entitlements, report_service
+from app.services import billing_entitlements, billing_plans, report_service
 
 ORDERS = "/api/v1/billing/orders"
 BALANCE = "/api/v1/billing/balance"
+ADMIN = "/api/v1/admin/billing"
 
 
 @pytest.fixture()
@@ -319,3 +320,98 @@ def test_guest_cannot_read_a_balance(auth_client) -> None:
     """`billing.subscribe` 只授予 user：游客 → 401。"""
     guest = auth_client.__class__(auth_client.app)
     assert guest.get(BALANCE).status_code == 401
+
+
+# ── 展示出口：`cap:` 记号不得上 wire（R5-1 的护栏，方案 A′）────────────────────
+
+
+def _all_features(payload: dict) -> list[str]:  # noqa: ANN001
+    """把套餐列表里所有 `features` 摊平成一个列表（便于逐项判定）。"""
+    return [item for plan in payload["items"] for item in plan.get("features") or []]
+
+
+def test_plans_endpoint_hides_the_capability_tokens(auth_client) -> None:  # noqa: ANN001
+    """R5-1：`GET /billing/plans` 的每一项 features 都不得以 `cap:` 开头。
+
+    这是定价页（含 SSR 与 RSC 飞行数据）的**唯一**数据来源，过滤必须发生在服务端；
+    `web/components/billing/PlanCards.tsx` 的 `isDisplayFeature` 只是第二道护栏。
+    """
+    body = auth_client.get("/api/v1/billing/plans").json()
+    tokens = [item for item in _all_features(body) if item.strip().startswith("cap:")]
+    assert tokens == [], f"定价页仍在渲染授权记号：{tokens}"
+
+    # 防过滤误伤：免费档的 features 仍是「人读文案」，且它本来就**没有** export 能力。
+    # 若有人把过滤写成了"整段清空"或"顺手把 cap: 也当文案留下"，这条会先响。
+    by_id = {item["id"]: item for item in body["items"]}
+    assert by_id["free"]["features"], "免费档的展示文案被过滤空了"
+    assert all("导出" not in item for item in by_id["free"]["features"])
+
+
+def test_hiding_the_tokens_does_not_revoke_the_entitlement(session) -> None:  # noqa: ANN001
+    """授权不变性：`parse_features(features_of(pro))` 仍须认出 export 与并发 2。
+
+    这条钉住「过滤只发生在展示出口」—— 若有人图省事改 `features_of()`，上面那条
+    用例照样通过，而这里立刻失败：那等于把付费用户的导出能力一起过滤掉。
+    """
+    pro = session.get(Plan, "pro")
+    assert pro is not None
+    parsed = billing_entitlements.parse_features(
+        billing_plans.features_of(pro)
+    )
+    assert parsed.has("export") is True
+    assert dict(parsed.limits)["concurrency"] == 2
+
+
+def test_the_admin_plan_editor_keeps_the_capability_tokens(
+    auth_client, make_user, login_as, session
+) -> None:  # noqa: ANN001
+    """P0 护栏：后台读‑写往返之后 `cap:` 记号必须仍在库里。
+
+    `BillingPlansPanel` 把 `GET /admin/billing/plans` 的 features 灌进可编辑框，
+    保存时原样 PATCH 回来，而 `patch_plan()` 用 `dumps_features` **整体覆盖**
+    `features_json`。所以一旦有谁"为了统一"在 `admin_billing.py::_plan_row` 里也套上
+    展示过滤，管理员下次保存任何套餐都会永久抹掉 `cap:export` ⇒ 全站付费用户导出
+    403 `feature_not_in_plan`，且无报错、无审计痕迹。这条用例就是拦住那次改动。
+    """
+    admin = auth_client.__class__(auth_client.app)
+    login_as(admin, make_user("plan_editor_guard", role="admin"))
+
+    rows = admin.get(f"{ADMIN}/plans").json()["items"]
+    pro_row = next(row for row in rows if row["id"] == "pro")
+    assert "cap:export" in pro_row["features"], "后台必须能看见并编辑授权记号"
+    assert "cap:concurrency:2" in pro_row["features"]
+
+    # 复刻 `BillingPlansPanel` 的真实保存：编辑器把 GET 回来的 features 原样
+    # 灌进文本框，`mutationFn` 再把整串 split('\n') 后**整体**放进 PATCH body
+    # （BillingPlansPanel.tsx:113-129）。这里价格沿用原值（不制造额外变更），
+    # 只把 features 照发 —— 只有当后台出口被过滤过时，这次"普通保存"才会把
+    # 记号抹掉。
+    patched = admin.patch(
+        f"{ADMIN}/plans/pro",
+        json={"priceCents": 20, "features": pro_row["features"]},
+    )
+    assert patched.status_code == 200, patched.text
+
+    session.expire_all()
+    stored = billing_plans.features_of(session.get(Plan, "pro"))
+    assert "cap:export" in stored, "保存套餐把授权记号抹掉了（P0 授权撤销）"
+    assert "cap:concurrency:2" in stored
+    assert billing_entitlements.parse_features(stored).has("export") is True
+
+
+def test_my_entitlement_hides_the_capability_tokens(auth_client, make_user, login_as, session) -> None:  # noqa: ANN001
+    """同批收口：付费用户 `GET /billing/me` 的 features 也不得含 `cap:`。
+
+    泄漏出口不止定价页 —— `_entitlement_out` 原本把 `entitlement.features` 原样上抛，
+    而它的值正是 `features_of(plan)`。契约脏字段迟早会被下一个消费方渲染出来。
+    """
+    record = make_user("me_feature_buyer")
+    client = auth_client.__class__(auth_client.app)
+    login_as(client, record)
+    _subscribe(session, record.id, "pro")
+
+    body = client.get("/api/v1/billing/me").json()
+    assert body["planId"] == "pro", body
+    assert [item for item in body["features"] if item.strip().startswith("cap:")] == []
+    # 人读文案仍然在：过滤不能把整段 features 清空。
+    assert any("导出" in item for item in body["features"])

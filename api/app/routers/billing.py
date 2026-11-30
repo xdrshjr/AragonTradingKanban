@@ -85,7 +85,13 @@ def _plan_out(plan: Any) -> PlanOut:
         dailyDeepAskLimit=int(plan.daily_deep_ask_limit),
         periodGrantReport=int(plan.period_grant_report),
         periodGrantDeepAsk=int(plan.period_grant_deep_ask),
-        features=list(billing_plans.features_of(plan)),
+        # 只把「人读文案」送上 wire。`cap:` 前缀是授权词表，由 `parse_features`
+        # 消费，不属于对外展示面（方案 A′ 的落点 2）。
+        features=list(
+            billing_entitlements.display_features(
+                billing_plans.features_of(plan)
+            )
+        ),
         purchasable=price > 0 and plan.id != billing_plans.FREE_PLAN_ID,
     )
 
@@ -105,7 +111,11 @@ def _entitlement_out(db: Session, user_id: str) -> EntitlementOut:
         daysLeft=entitlement.days_left,
         dailyReportLimit=entitlement.daily_report_limit,
         dailyDeepAskLimit=entitlement.daily_deep_ask_limit,
-        features=list(entitlement.features),
+        # 展示出口 2：登录用户的 `/billing/me` 同样不得上抛机读记号
+        # （方案 A′ 的落点 3）。
+        features=list(
+            billing_entitlements.display_features(entitlement.features)
+        ),
         expiryWarnDays=billing_entitlements.EXPIRY_WARN_DAYS,
         ordersEnabled=settings_service.billing_orders_enabled(db),
         provider=payment_provider.current_provider_name(db),

@@ -40,6 +40,15 @@ function planBullets(plan: BillingPlan): string[] {
 }
 
 /**
+ * `cap:` 前缀是后端 `features_json` 里的**授权词表**（`parse_features` 的唯一判据），
+ * 不是卖点文案。主修已在后端展示出口过滤（`billing_entitlements.display_features`），
+ * 这里是第二道护栏：任何旧缓存、旧构建的响应都不会把机器记号画到定价页上。
+ */
+function isDisplayFeature(item: string): boolean {
+  return !item.trim().startsWith('cap:');
+}
+
+/**
  * 四张套餐卡（`/pricing` 的主体）。
  *
  * 层次靠**排版**而不是装饰：名称 → 价格（`tabular-nums` 对齐）→ 权益要点 → CTA。
@@ -113,7 +122,7 @@ export function PlanCards({
                   <span>{item}</span>
                 </li>
               ))}
-              {plan.features.map((item) => (
+              {plan.features.filter(isDisplayFeature).map((item) => (
                 <li key={item} className="flex items-start gap-1.5">
                   <Check className="mt-[3px] size-3 shrink-0 text-[var(--accent)]" aria-hidden="true" />
                   <span>{item}</span>

@@ -47,6 +47,34 @@ EXPIRY_WARN_DAYS = 3
 #: **只有**带这个前缀的项参与授权判定；其余任意字符串都是展示文案。
 CAP_PREFIX = "cap:"
 
+
+def display_features(features: Sequence[str]) -> tuple[str, ...]:
+    """只保留人读文案：`cap:` 前缀项是授权词表，不属于对外展示面。
+
+    同一个 `features_json` 同时承担「授权判定词表」与「营销展示文案」两种职责，
+    靠 `CAP_PREFIX` 前缀区分（见 `parse_features`）。授权侧会跳过非 `cap:` 项，
+    展示侧必须有对称的跳过，否则 `cap:export` 会当成一等公民卖点上屏（R5-1）。
+
+    为什么不改 `features_of()`：它同时供 `parse_features`（授权）与本函数（展示）
+    使用，在共享读取口过滤会顺手拆掉授权。过滤只能落在展示专用出口。
+
+    为什么管理台不能调用本函数：`admin_billing.py::_plan_row` 的 features 会被
+    `BillingPlansPanel` 灌进可编辑框并整体 PATCH 回写（`dumps_features` 是覆盖
+    而非合并），过滤后保存一次就会永久抹掉 `cap:` 记号 ⇒ 全站付费用户失去导出。
+
+    Args:
+        features: `billing_plans.features_of()` 的结果，可能混装机读记号。
+
+    Returns:
+        仅含展示文案的元组，顺序与入参一致。
+    """
+    return tuple(
+        item
+        for item in features or ()
+        if not str(item).strip().startswith(CAP_PREFIX)
+    )
+
+
 #: 已知能力集合 —— 判定层的**第 0 层**入口校验（P1-5）。
 #: 不在这里的能力名一律 `False`（**含** `admin`/`root`）并写 warning。
 #: 没有这一层的话「员工恒 True」与「未知恒 False」会互相矛盾，而员工优先级更高，

@@ -91,6 +91,13 @@ def _plan_row(plan: Any) -> AdminPlanRow:
         dailyDeepAskLimit=int(plan.daily_deep_ask_limit),
         periodGrantReport=int(plan.period_grant_report),
         periodGrantDeepAsk=int(plan.period_grant_deep_ask),
+        # ⚠️ **禁止**在这里过滤 `cap:` 前缀（不要改成 display_features()）。
+        # 这串 features 会被 `BillingPlansPanel` 灌进可编辑文本框，保存时原样 PATCH
+        # 回来，而 `patch_plan()` 用 `dumps_features` **整体覆盖** features_json。
+        # 一旦过滤，管理员下次保存任何套餐都会永久抹掉 `cap:export` /
+        # `cap:concurrency:2` ⇒ `parse_features` 解析不出 export ⇒ 全站付费用户
+        # 导出 403 `feature_not_in_plan`，且无报错、无审计痕迹。
+        # 后台的 `cap:` 是合法术语（`copy.billing.ts` 的 `featuresHint` 明说）。
         features=list(billing_plans.features_of(plan)),
         isActive=bool(plan.is_active),
         sortOrder=int(plan.sort_order),

@@ -213,6 +213,21 @@ describe('PlanCards：四档套餐卡', () => {
     expect(screen.getAllByText(new RegExp(copyBilling.common.unlimited)).length).toBeGreaterThan(0);
     expect(screen.queryByText(/-1/)).toBeNull();
   });
+
+  it('授权记号 cap: 永不上屏，但同一张卡的人读卖点照常渲染（R5-1 护栏）', () => {
+    // 主修在后端展示出口过滤（`billing_entitlements.display_features`），这里是第二道
+    // 护栏：即便拿到旧缓存/旧构建的脏响应，也不能把 `cap:export` 画成带对勾的卖点。
+    const dirty: BillingPlan = {
+      ...basicPlan,
+      features: ['导出 HTML / Markdown', 'cap:export', 'cap:concurrency:2'],
+    };
+    const { container } = render(
+      <PlanCards plans={[dirty]} currentPlanId={null} onSelect={() => {}} />,
+    );
+    expect(container.textContent).not.toContain('cap:');
+    // 过滤不能把整段卖点一起吃掉。
+    expect(screen.getByText('导出 HTML / Markdown')).toBeInTheDocument();
+  });
 });
 
 describe('PlanCompare：对照表', () => {
