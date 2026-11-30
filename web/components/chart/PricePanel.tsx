@@ -69,6 +69,18 @@ export interface PricePanelProps {
 
 const LATEST: ChartSelection = { index: null, origin: 'latest' };
 
+/**
+ * ★BUG chart-bars-profile-invalid-series / 问题 2：后端文案曾以「请重试」结尾，
+ * 而这一行右侧恒有一个「重试」按钮，界面于是拼成「请重试重试」。
+ *
+ * 后端文案已经改掉了，但错误还来自 API 契约之外（网络层、`ChartContractError`、
+ * 其他服务的文案），这里做最后一道去重：保留消息本身的诊断信息，只裁掉那句
+ * 与按钮重复的祈使句。重试按钮必须留下——它是数据源恢复后唯一有效的动作。
+ */
+function withoutRetryTail(message: string): string {
+  return message.replace(/[，,]?\s*请重试[。.!！]?$/u, '');
+}
+
 function usePanelState(props: PricePanelProps) {
   const [localView, setLocalView] = useState<ChartView>({
     timeframe: '1d', range: '1y', adjust: 'qfq',
@@ -374,7 +386,8 @@ function PanelNotices({ state: s }: { state: Workbench }) {
   return <>
     {s.barsQuery.isError ? <div role="status" className="chart-notice">
       {s.response ? '刷新失败，保留旧数据' : copy.chart.error}：
-      {s.barsQuery.error instanceof Error ? s.barsQuery.error.message : ''}
+      {s.barsQuery.error instanceof Error
+        ? withoutRetryTail(s.barsQuery.error.message) : ''}
       <button type="button" onClick={() => void s.barsQuery.refetch()}>
         {copy.chart.retry}</button>
     </div> : null}
@@ -457,9 +470,16 @@ function PanelFooter({ state: s }: { state: Workbench }) {
   const displayedSource = s.latest
     ? response?.meta.source : s.props.lastPrice != null
       ? s.props.quoteSource : null;
+  // ★BUG chart-bars-profile-invalid-series / 问题 3：请求失败且**没有任何**已加载
+  // 响应时，页脚过去仍会打印「数据来源：yfinance」与「0 根」——前者是报价源（不是
+  // 图表源），后者是 `?? 0` 的伪造值，两者都在编造「这里只是没数据」的印象。
+  // 真正的失败已经在 `PanelNotices` 里说清楚了，页脚在这种情况下应当什么都不说。
+  const isFailed = s.barsQuery.isError && !response;
   return <footer className="chart-footer">
-    <span>{copy.chart.dataSource}：{displayedSource ?? '—'}</span>
-    <span>{response?.meta.barsCount ?? 0} 根</span>
+    {isFailed ? null : <>
+      <span>{copy.chart.dataSource}：{displayedSource ?? '—'}</span>
+      <span>{response?.meta.barsCount ?? 0} 根</span>
+    </>}
     {response?.meta.cached ? <Badge>{copy.chart.cached}</Badge> : null}
     {displayedSource === 'synthetic' ? <Badge tone="warn">
       {copy.chart.synthetic}</Badge> : null}

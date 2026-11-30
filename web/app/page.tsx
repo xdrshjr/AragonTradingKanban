@@ -113,8 +113,14 @@ export default async function LandingPage() {
           </p>
 
           <div className="mx-auto mt-6 max-w-[560px]">
+            {/*
+              ★评审修正：这里原本还有一行提示（原「回车直达 · ⌘K 打开命令面板」）。
+              摘掉硬编码的 ⌘K 之后它只剩「回车直达」，而紧邻的 `LandingSearch` 框内
+              已经用 `modifierLabel()` 渲染了同一件事（`↵ 进入工作台` 与平台自适应的
+              `⌘K`/`Ctrl+K` 命令面板）。两行说同一件事，且这一行不随平台变化，
+              留着只是首屏噪音，所以连同它的文案键一起删掉了。
+            */}
             <LandingSearch />
-            <p className="mt-2 text-[11px] text-[var(--text-tertiary)]">{copy.landing.hint}</p>
           </div>
         </section>
 

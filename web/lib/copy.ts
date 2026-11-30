@@ -19,7 +19,6 @@ export const copy = {
     title: '输入一个投资标的',
     subtitle: 'A 股 / 港股 / 美股的代码、名称或拼音首字母都可以',
     placeholder: '试试「茅台」或 600519',
-    hint: '回车直达 · ⌘K 打开命令面板',
     recent: '最近标的',
     // ★v14（U1）：首页主区块。报告的可发现性不该由「我的自选股」回答（U-0a / E-120）。
     recentReports: '最近生成的研报',

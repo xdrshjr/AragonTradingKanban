@@ -127,7 +127,12 @@ async def _load_daily_history(
         candidate.warnings.append(f"行情获取失败，沿用 {candidate.source} 缓存：{exc}")
         return candidate
     except (TypeError, ValueError, OverflowError) as exc:
-        raise series_validation.invalid_series() from exc
+        # ★评审修正：图表入口对同一段异常已给出可定位的 `provider_sort`
+        # （`chart_history.py` 的同名分支），快照入口却仍用默认的
+        # `invalid_chart_series`。两个入口喂的是同一个 registry 排序期异常，
+        # reason 必须同名，否则「每个闸门 reason 互不相同」这条修复目标
+        # 在报告链路上是假的，生产日志仍分不清是排序期还是校验期。
+        raise series_validation.invalid_series("provider_sort") from exc
     rows = series_validation.normalize_daily(result.value.bars, start, now, instrument.market)
     return series_validation.DailyHistory(
         rows, result.value.source, list(result.warnings), cache.REASON_OK, False,

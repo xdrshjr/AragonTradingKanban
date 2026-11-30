@@ -1,6 +1,6 @@
 {
-  "version": 3,
-  "_comment": "★v14（§23.5.5 / AC-104）：`version` 2 → 3，`httpCodes` 追加三条（invalid_cursor / report_not_deleted / base_report_mismatch），**每条都带 `action`**（既有 7 条都有，`web/tests/runErrors.test.ts` 会逐行比对）。三个 `action` 都是 `retry`：语义与既有 `schema_drift` 同类（换个参数或刷新一下就能继续）。`codes`（run 级）**一条都没动**，仍是 21 条——3 条新码说的是「这次请求参数不对」，不是「这次 run 怎么了」。",
+  "version": 4,
+  "_comment": "★v14（§23.5.5 / AC-104）：`version` 2 → 3，`httpCodes` 追加三条（invalid_cursor / report_not_deleted / base_report_mismatch），**每条都带 `action`**（既有 7 条都有，`web/tests/runErrors.test.ts` 会逐行比对）。三个 `action` 都是 `retry`：语义与既有 `schema_drift` 同类（换个参数或刷新一下就能继续）。`codes`（run 级）**一条都没动**，仍是 21 条——3 条新码说的是「这次请求参数不对」，不是「这次 run 怎么了」。 ★v15（BUG chart-bars-profile-invalid-series）：`version` 3 → 4，`httpCodes` 再追加一条 `chart_contract_error`（409，`action=retry`）——行情数据自相矛盾不是「服务暂不可用」，用 503 会让 CDN 与客户端无限重试；动作仍取 `retry`，因为数据源补齐或修正后这一次确实能过。",
   "codes": [
     { "code": "provider_auth", "severity": "config", "retryable": false, "action": "checkKey" },
     { "code": "provider_unavailable", "severity": "transient", "retryable": true, "action": "wait" },
@@ -34,7 +34,8 @@
     { "code": "run_conflict", "status": 409, "action": "none" },
     { "code": "invalid_cursor", "status": 422, "action": "retry" },
     { "code": "report_not_deleted", "status": 409, "action": "retry" },
-    { "code": "base_report_mismatch", "status": 422, "action": "retry" }
+    { "code": "base_report_mismatch", "status": 422, "action": "retry" },
+    { "code": "chart_contract_error", "status": 409, "action": "retry" }
   ],
   "sseEvents": [
     "run.stage",

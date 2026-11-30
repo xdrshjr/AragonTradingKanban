@@ -86,6 +86,10 @@ export const HTTP_ERROR_ACTIONS: Record<string, RunErrorActionSpec> = {
   invalid_cursor: { action: 'retry', primary: true }, // 422：游标不合法 → 从第一页重载
   report_not_deleted: { action: 'retry', primary: true }, // 409：状态被别的标签页改过了
   base_report_mismatch: { action: 'retry', primary: true }, // 422：改成独立生成重发
+  // ★BUG chart-bars-profile-invalid-series / 问题 4：行情契约错误从 503 改成 409。
+  // 它过去落在 `data_provider_unavailable`（wait），会让 CDN 与客户端按 5xx 无限重试，
+  // 而数据自相矛盾时重试永远不会好。动作仍是 retry：数据源补齐/修正后这一次确实能过。
+  chart_contract_error: { action: 'retry', primary: true }, // 409：某根 K 线不合契约
 };
 
 /** 未知码的兜底：**不猜动作**，只给"看日志"这一条真正有用的路。 */

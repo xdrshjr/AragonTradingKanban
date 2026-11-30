@@ -109,6 +109,22 @@ class LatestConflict(Conflict):
     message = "最新版本指针冲突，请重试"
 
 
+class ChartContractError(Conflict):
+    """行情数据本身不成立（包络越界、同一交易日两个时间戳、指标非有限）。
+
+    ★BUG chart-bars-profile-invalid-series / 问题 4：这里过去复用
+    `Unavailable`（503 `data_provider_unavailable`）。那是在说「数据源宕机了，等会儿再来」，
+    而真实原因是「这批数据自相矛盾」——重试永远不会好，CDN 与客户端却会按 5xx 无限重试。
+    409 表达的是「请求本身在当前数据状态下无法完成」，与 `conflict` 家族一致。
+
+    文案刻意以句号结尾且**不含**「请重试」：前端在它右侧固定渲染一个「重试」按钮，
+    旧文案的「请重试」结尾把界面拼成了「请重试重试」（analysis.md 问题 2）。
+    """
+
+    code = "chart_contract_error"
+    message = "该标的的行情数据存在口径冲突。"
+
+
 class RunNotActive(Conflict):
     code = "run_not_active"
     message = "该运行已结束，无法取消"

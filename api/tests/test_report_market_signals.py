@@ -12,7 +12,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from app.agent.mock_runner import MOCK_CALLOUT, build_mock_document
-from app.errors import Unavailable
+from app.errors import ChartContractError
 from app.services import depth_runtime
 from app.services import snapshot as snapshot_service
 from app.services.market_data import cache
@@ -343,7 +343,10 @@ def test_unsuccessful_refresh_preserves_cache_and_stamp(
         with pytest.raises(RuntimeError, match="提交失败"):
             refresh()
     else:
-        with pytest.raises(Unavailable):
+        # ★B′：脏行现在是 `ChartContractError`（409 语义）而不是 `Unavailable`（503）。
+        # 快照路径**仍然严格**——报告正文要冻结数字，不能基于剔除了行的序列去算。
+        # 护栏不变：失败时旧行与刷新时间戳都不许动（下面两行断言）。
+        with pytest.raises(ChartContractError):
             refresh()
     assert cache._FETCHED_AT[key] == 1
     stored, source = cache.read_bars(session, instrument.id, timeframe="1d", adjust="qfq", start_ts=0)

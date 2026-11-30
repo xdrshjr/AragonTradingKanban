@@ -45,8 +45,8 @@ from .market_data.series_validation import (
     effective_adjust,
     invalid_series,
     is_finite,
-    normalize_daily,
     read_cache_candidate,
+    sanitize_daily,
     validate_values,
     write_history,
 )
@@ -97,7 +97,7 @@ async def _fetch_history(
     except (TypeError, ValueError, OverflowError) as exc:
         # The existing registry sorts ts before returning its DTO. A malformed
         # timestamp can fail there before our own validation sees the response.
-        raise invalid_series() from exc
+        raise invalid_series("provider_sort") from exc
     except ProviderError as exc:
         if not candidate.rows:
             if candidate.invalid_reason:
@@ -108,11 +108,35 @@ async def _fetch_history(
         candidate.reason = cache.REASON_PROVIDER_FALLBACK
         candidate.warnings = [str(exc)[:200]]
         return candidate
-    rows = normalize_daily(result.value.bars, start, now, instrument.market)
+    normalized = sanitize_daily(
+        result.value.bars, start, now, instrument.market,
+    )
+    if not normalized.rows and normalized.dropped:
+        # 整包都不合契约：这不是「十年里有一根脏行」，而是 provider 给了坏数据。
+        # 此时既不能返回一张空图（伪造「无数据」），也不能写库覆盖旧的好行。
+        raise invalid_series(normalized.dropped[0])
     warnings = list(result.value.warnings)
     if warnings and reason == cache.REASON_UNCOVERED:
         reason = cache.REASON_PROVIDER_FALLBACK
-    return DailyHistory(rows, result.value.source, warnings, reason, False)
+    if normalized.dropped:
+        warnings.append(_purged_warning(normalized.dropped, len(normalized.rows)))
+    return DailyHistory(
+        normalized.rows, result.value.source, warnings, reason, False,
+    )
+
+
+def _purged_warning(dropped: list[str], kept_count: int) -> str:
+    """把被剔除的行说清楚：几根、为什么、还剩多少根在算。
+
+    ★analysis.md §7.4：`reason` 必须能定位到闸门与具体行。这里列出前 3 条，
+    其余折叠成计数——warning 是要给人看的，不是日志原文转贴。
+    """
+    head = "、".join(dropped[:3])
+    more = f" 等 {len(dropped)} 条" if len(dropped) > 3 else ""
+    return (
+        f"已剔除 {len(dropped)} 根不符合契约的日线（{head}{more}），"
+        f"图表与指标基于剩余 {kept_count} 根计算。"
+    )
 
 
 def _periods(
@@ -188,18 +212,19 @@ def _compute_period_data(
                 for values in series.values():
                     values.insert(0, None)
         stats = _statistics(rows, dates, partial)
-        for values in (*bundle.values(), *studio.values()):
-            if any(v is not None and not is_finite(v) for v in values):
-                raise invalid_series()
+        for name, values in (*bundle.items(), *studio.items()):
+            for index, value in enumerate(values):
+                if value is not None and not is_finite(value):
+                    raise invalid_series(f"nonfinite:{name}:{index}")
         for stat in stats:
             values = (
                 stat.previousClose, stat.change,
                 stat.changePct, stat.amplitudePct,
             )
             if any(v is not None and not is_finite(v) for v in values):
-                raise invalid_series()
+                raise invalid_series(f"nonfinite:stats:{stat.periodEnd}")
     except (OverflowError, ZeroDivisionError) as exc:
-        raise invalid_series() from exc
+        raise invalid_series("aggregate_error") from exc
     return rows, stats, bundle, signals, studio
 
 

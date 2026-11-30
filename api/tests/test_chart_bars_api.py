@@ -10,7 +10,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 from sqlalchemy import select
 
-from app.errors import Unavailable
+from app.errors import ChartContractError, Unavailable
 from app.models import Bar
 from app.services.market_data import cache, registry
 from app.services.market_data.base import (
@@ -227,42 +227,173 @@ def test_empty_display_slice_has_complete_contract(
     {"volume": -1}, {"amount": -1}, {"ts": 1.5}, {"ts": True},
     {"ts": 10**30},
 ])
-def test_invalid_provider_never_replaces_cache_or_refill_time(
+def test_wholly_invalid_provider_never_replaces_cache_or_refill_time(
     session, instrument, monkeypatch, stub, change,
 ) -> None:
+    """★B′ 反转（analysis.md §评审结论）：这条用例原本断言「一根坏行 → 整体失败」。
+
+    B′ 之后坏行是**逐行剔除**的，所以预期必须跟着变——但这条用例守的
+    「不许用坏数据覆盖好缓存」不变量一点没松：它现在分两半断言。
+
+    * 整个包唯一一行就是坏的 ⇒ 没有可用的行，仍然必须失败（否则会写空/写脏），
+      失败时旧行与刷新时间戳都不许动；
+    * 包里有好行有坏行 ⇒ 200 + 一条 warning，**只写入净化后的行**。
+    """
     good = candle("2026-11-19")
     seed(session, instrument, [good])
     key = (instrument.id, "1d", "qfq")
     old_stamp = cache._FETCHED_AT[key]
     stub.rows = [replace(good, **change)]
-    with pytest.raises(Unavailable) as caught:
+    with pytest.raises(ChartContractError) as caught:
         load(session, instrument, monkeypatch, force=True)
-    assert caught.value.detail["reason"] == "invalid_chart_series"
+    assert caught.value.detail["reason"].split(":")[0] in {
+        "envelope", "nonfinite_price", "volume", "amount", "timestamp",
+    }
     assert [(r.ts, r.close) for r in stored(session, instrument)] == [(good.ts, good.close)]
     assert cache._FETCHED_AT[key] == old_stamp
 
+    stub.rows = [replace(good, **change), candle("2026-11-20")]
+    result = load(session, instrument, monkeypatch, force=True)
+    assert len(result.meta.warnings) == 1
+    assert result.meta.warnings[0].startswith("已剔除 1 根")
+    assert [row.close for row in stored(session, instrument)] == [100.0]
 
-def test_identical_duplicate_is_deduped_but_conflicts_and_two_day_stamps_fail(
+
+def test_identical_duplicate_is_deduped_silently_and_conflicts_are_purged(
     session, instrument, monkeypatch, stub,
 ) -> None:
+    """★B′：同日/同 ts 冲突从「一行即全灭」改为「剔除冲突行 + 一条 warning」。
+
+    完全相同的重复行仍然静默去重（它不是脏数据，只是上游重复投递）；
+    冲突行（同 ts 不同值、同交易日两个时间戳）保留最早的那一行，其余剔除。
+    """
     good = candle("2026-11-20")
     stub.rows = [good, good]
-    assert len(load(session, instrument, monkeypatch).bars) == 1
-    for duplicate in [replace(good, volume=2), replace(good, ts=good.ts + 3600)]:
+    deduped = load(session, instrument, monkeypatch)
+    assert len(deduped.bars) == 1
+    assert deduped.meta.warnings == []
+
+    for duplicate, prefix in [
+        (replace(good, volume=2), "duplicate_ts:"),
+        (replace(good, ts=good.ts + 3600), "duplicate_day:"),
+    ]:
         stub.rows = [good, duplicate]
-        with pytest.raises(Unavailable):
-            load(session, instrument, monkeypatch, force=True)
+        result = load(session, instrument, monkeypatch, force=True)
+        assert len(result.meta.warnings) == 1
+        assert prefix in result.meta.warnings[0]
 
 
 def test_aggregation_overflow_is_rejected_before_cache_write(
     session, instrument, monkeypatch, stub,
 ) -> None:
+    """两根 1e308 在周桶里求和溢出成 inf。
+
+    ★B′：这一行现在由 `_compute_period_data` 的**二次断言**抓住，所以 reason 是
+    可定位的 `volume:<ts>`（说明是哪一根聚合后的 K 线），而不是笼统的
+    `aggregate_error`。聚合本身没有除零/溢出异常，`aggregate_error` 只剩真正的
+    算术失败路径。护栏不变：一行都不许写库。
+    """
     stub.rows = [candle("2026-11-02", volume=1e308),
                  candle("2026-11-03", volume=1e308)]
-    with pytest.raises(Unavailable) as caught:
+    with pytest.raises(ChartContractError) as caught:
         load(session, instrument, monkeypatch, timeframe="1w")
-    assert caught.value.detail["reason"] == "invalid_chart_series"
+    assert caught.value.detail["reason"].startswith("volume:")
     assert stored(session, instrument) == []
+
+
+def test_ten_year_window_with_one_bad_bar_still_serves_the_rest(
+    session, instrument, monkeypatch, stub,
+) -> None:
+    """★P0 回归（analysis.md 根因）：十年窗口里**一根**越界行不许杀掉整条链路。
+
+    这是生产 `/600519.SH?report=…` 左栏整块空白的那个故障的最小化形态：
+    脏行在十年窗口最早期，`range=1y` 的请求本来看不到它，但旧代码在裁切之前
+    就整包抛错。B′ 之后：200 + 一条 warning + 根数只少那一根。
+    """
+    days = [
+        (NOW - timedelta(days=offset)).date().isoformat()
+        for offset in range(240, 0, -1)
+    ]
+    rows = [candle(day, 100.0 + index) for index, day in enumerate(days)]
+    # 最早那根越界；它仍在 range=1y 的展示窗口内，正是生产上被误伤的那类数据。
+    stub.rows = [replace(rows[0], low=1e9), *rows[1:]]
+    result = load(session, instrument, monkeypatch, range="1y")
+    assert len(result.bars) == 239
+    assert len(result.meta.warnings) == 1
+    assert result.meta.warnings[0].startswith("已剔除 1 根")
+    assert "envelope:" in result.meta.warnings[0]
+    assert result.meta.barsCount == len(result.bars)
+
+
+def test_purged_rows_are_written_so_the_next_request_hits_cache(
+    session, instrument, monkeypatch, stub,
+) -> None:
+    """★analysis.md §7.6 的第二条验收标准：解掉「每次开工作台都全量取数」的自锁。
+
+    旧行为是一个闭环：脏行 → 净化后仍整体失败 → `write_history` 永不落库 →
+    `read_cache_candidate` 每次都把候选判为 `invalid_reason` → 每次请求都打
+    provider（1.9~2.9s）→ 又因脏行失败。
+
+    B′ 之后第一次请求写进的是**净化后的行**，所以第二次请求应当直接命中缓存，
+    provider 调用次数不再增长。
+    """
+    first_day = datetime.fromtimestamp(CALCULATION_START, UTC).date().isoformat()
+    days = [
+        (NOW - timedelta(days=offset)).date().isoformat()
+        for offset in range(60, 0, -1)
+    ]
+    rows = [candle(first_day, 90.0)] + [
+        candle(day, 100.0 + index) for index, day in enumerate(days)
+    ]
+    # 脏行在中段：它不影响窗口覆盖判定（首根在十年边界上）。
+    stub.rows = [*rows[:10], replace(rows[10], low=1e9), *rows[11:]]
+
+    first = load(session, instrument, monkeypatch, range="1y")
+    assert len(first.meta.warnings) == 1
+    assert len(stub.calls) == 1
+
+    second = load(session, instrument, monkeypatch, range="1y")
+    assert second.meta.cached is True
+    assert len(stub.calls) == 1, "净化后的行没有落库，缓存自锁仍在"
+    # 十年边界上的首根只做预热（`warmupBarsCount`），不在 1y 的展示窗口内。
+    assert second.meta.barsCount == first.meta.barsCount == 59
+    # 库里不许留下脏行，也不许用空包覆盖旧的好行。
+    assert all(bar.l <= min(bar.o, bar.c) <= max(bar.o, bar.c) <= bar.h
+               for bar in second.bars)
+
+
+def test_purged_rows_keep_stats_aligned_with_bars(
+    session, instrument, monkeypatch, stub,
+) -> None:
+    """★analysis.md §7.5-B 的错位风险：剔除必须在 `_periods()` 之前。
+
+    `dates` 与 `rows` 同源等长，`stats[i]` 的 `periodStart/periodEnd` 必须与
+    `bars[i]` 的交易日严格一致。若在下标已固定之后再缩短 `rows`，这条会红，
+    而生产上只会表现为「日期整体错一位」，不报错。
+    """
+    days = [
+        (NOW - timedelta(days=offset)).date().isoformat()
+        for offset in range(120, 0, -1)
+    ]
+    rows = [candle(day, 100.0 + index) for index, day in enumerate(days)]
+    stub.rows = rows
+    clean = load(session, instrument, monkeypatch, range="1y")
+    # 脏行与合法行共用同一个 ts：包络闸门先于去重闸门处理，所以它是被剔除而非冲突。
+    stub.rows = [*rows[:40], replace(rows[40], low=1e9), *rows[41:]]
+    purged = load(session, instrument, monkeypatch, force=True, range="1y")
+
+    assert len(clean.bars) == 120
+    assert len(purged.bars) == 119
+    for bar, stat in zip(purged.bars, purged.chart.stats, strict=True):
+        assert stat.ts == bar.ts
+        assert stat.periodStart == stat.periodEnd
+    # 剔除后日期仍与收盘价逐根对齐：若在下标固定之后才缩短 rows，这里会整体错位。
+    closes = {bar.ts: bar.c for bar in clean.bars}
+    for bar, stat in zip(purged.bars, purged.chart.stats, strict=True):
+        assert bar.c == closes[bar.ts]
+        assert stat.periodEnd == datetime.fromtimestamp(
+            bar.ts + 8 * 3600, UTC,
+        ).date().isoformat()
 
 
 def test_history_limit_rejects_instead_of_silently_truncating(
@@ -275,7 +406,7 @@ def test_history_limit_rejects_instead_of_silently_truncating(
     first = NOW - timedelta(days=4500)
     stub.rows = [BarRow(int((first + timedelta(days=i)).timestamp()),
                         100, 100, 100, 100) for i in range(4001)]
-    with pytest.raises(Unavailable) as caught:
+    with pytest.raises(ChartContractError) as caught:
         load(session, instrument, monkeypatch)
     assert caught.value.detail["reason"] == "chart_history_limit"
 
@@ -323,9 +454,9 @@ def test_provider_exception_falls_back_only_to_valid_single_source_cache(
     assert result.meta.warnings and result.meta.stale
     stored(session, instrument)[0].volume = -1
     session.commit()
-    with pytest.raises(Unavailable) as caught:
+    with pytest.raises(ChartContractError) as caught:
         load(session, instrument, monkeypatch, force=True)
-    assert caught.value.detail["reason"] == "invalid_chart_series"
+    assert caught.value.detail["reason"].startswith("volume:")
 
 
 def test_covered_fresh_cache_does_not_call_provider(
@@ -427,20 +558,29 @@ def test_huge_python_numeric_is_rejected_as_invalid_chart_series(
     session, instrument, monkeypatch, stub,
 ) -> None:
     stub.rows = [candle("2026-11-20", volume=10**1000)]
-    with pytest.raises(Unavailable) as caught:
+    with pytest.raises(ChartContractError) as caught:
         load(session, instrument, monkeypatch)
-    assert caught.value.detail["reason"] == "invalid_chart_series"
+    assert caught.value.detail["reason"].startswith("volume:")
 
 
-def test_chart_error_has_existing_stable_http_envelope(client, stub, instrument):
+def test_chart_contract_error_uses_409_not_a_retryable_503(
+    client, stub, instrument,
+):
+    """★analysis.md 问题 4：契约错误不是「服务暂不可用」。
+
+    整个包都坏掉时仍然报错，但 409 `chart_contract_error` 才诚实：5xx 会让 CDN
+    与客户端无限重试，而重试永远不会好。文案也不再以「请重试」结尾，否则前端
+    那个恒在的「重试」按钮会把它拼成「请重试重试」。
+    """
     stub.rows = [candle("2026-11-20", volume=-1)]
     response = client.get(
         "/api/v1/instruments/CN:600519.SH/bars?profile=chart"
     )
-    assert response.status_code == 503
+    assert response.status_code == 409
     error = response.json()["error"]
-    assert error["code"] == "data_provider_unavailable"
-    assert error["detail"]["reason"] == "invalid_chart_series"
+    assert error["code"] == "chart_contract_error"
+    assert error["detail"]["reason"].startswith("volume:")
+    assert "请重试" not in error["message"]
 
 
 def test_source_divergence_keeps_original_chain_warnings(
@@ -479,7 +619,7 @@ def test_legacy_synthetic_cache_is_not_mutated_on_invalid_refill(
     ))
     session.commit()
     stub.rows = [candle("2026-11-20", volume=-1)]
-    with pytest.raises(Unavailable):
+    with pytest.raises(ChartContractError):
         load(session, instrument, monkeypatch)
     assert [row.source for row in stored(session, instrument)] == ["synthetic"]
 
@@ -500,9 +640,9 @@ def test_registry_presort_failure_is_an_invalid_response_not_cache_fallback(
     real_registry = registry.ProviderRegistry()
     real_registry._instances = {"bad": CorruptProvider()}
     monkeypatch.setattr(registry, "_registry", real_registry)
-    with pytest.raises(Unavailable) as caught:
+    with pytest.raises(ChartContractError) as caught:
         load(session, instrument, monkeypatch, force=True)
-    assert caught.value.detail["reason"] == "invalid_chart_series"
+    assert caught.value.detail["reason"] == "provider_sort"
     assert [r.ts for r in stored(session, instrument)] == [old.ts]
 
 

@@ -352,6 +352,33 @@ describe('PricePanel 请求失败及兼容边界', () => {
     expect(screen.getByTestId('candle-chart')).toBeInTheDocument();
   });
 
+  it('失败态不再伪造来源与根数（问题 3）', async () => {
+    // 生产现场：图表请求 503、response 为 undefined，页脚仍打印
+    // 「数据来源：yfinance」与「0 根」——前者是报价源不是图表源，后者是 `?? 0`。
+    // 两者都在编造「这里只是暂时没数据」的印象，而真相是整条链路失败了。
+    mocks.bars.mockRejectedValue(new Error('图表历史数据不符合契约'));
+    renderPanel(<PricePanel {...baseProps} lastPrice={QUOTE_LAST}
+      changePct={QUOTE_CHANGE} quoteSource="yfinance" />);
+    expect(await screen.findByText(/图表历史数据不符合契约/)).toBeInTheDocument();
+    expect(screen.queryByText(new RegExp(`^${copy.chart.dataSource}：`)))
+      .toBeNull();
+    expect(screen.queryByText(/^0 根$/)).toBeNull();
+    expect(screen.queryByText(/yfinance/)).toBeNull();
+  });
+
+  it('错误文案与重试按钮的「请重试」只出现一次（问题 2）', async () => {
+    // 后端文案曾以「请重试」结尾，而这一行右侧恒有「重试」按钮，
+    // 界面于是拼成「请重试重试」。按钮必须留下（它是数据源恢复后唯一有效的动作），
+    // 被裁掉的是消息里那句与按钮重复的祈使句。
+    mocks.bars.mockRejectedValue(new Error('行情配置有误，请重试'));
+    renderPanel(<PricePanel {...baseProps} />);
+    expect(await screen.findByText(/行情配置有误/)).toBeInTheDocument();
+    expect(screen.queryAllByText(/请重试/)).toHaveLength(0);
+    expect(screen.getByRole('button', { name: copy.chart.retry }))
+      .toBeInTheDocument();
+    expect(screen.queryByText(/请重试重试/)).toBeNull();
+  });
+
   it('旧服务 chart=null 明确简化模式且关闭完整包工具', async () => {
     const response = latestResponse();
     response.chart = null;
