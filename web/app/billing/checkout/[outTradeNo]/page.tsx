@@ -6,7 +6,6 @@ import { UserMenu } from '@/components/auth/UserMenu';
 import { CheckoutClient } from '@/components/billing/CheckoutClient';
 import { RequireAuth } from '@/components/auth/RequireAuth';
 import { ThemeSelect } from '@/components/ui/ThemeSelect';
-import { copy } from '@/lib/copy';
 import { copyBilling } from '@/lib/copy.billing';
 import { billingServerApi } from '@/lib/billingServer';
 import type { BillingOrder } from '@/lib/types';
@@ -25,7 +24,7 @@ import type { BillingOrder } from '@/lib/types';
  * 因为 `GET /billing/orders` 已经按归属过滤，非本人订单一律不可见（AC-310）。
  */
 export const metadata: Metadata = {
-  title: `${copyBilling.checkout.title} · ${copy.brand} ${copy.brandSuffix}`,
+  title: copyBilling.checkout.title,
 };
 
 export const dynamic = 'force-dynamic';

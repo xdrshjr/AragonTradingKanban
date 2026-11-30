@@ -21,7 +21,7 @@ import type { Capabilities, LibraryResponse } from '@/lib/types';
  */
 
 export const metadata: Metadata = {
-  title: `${copy.library.title} · ${copy.brand} ${copy.brandSuffix}`,
+  title: copy.library.title,
   description: copy.library.subtitle,
 };
 

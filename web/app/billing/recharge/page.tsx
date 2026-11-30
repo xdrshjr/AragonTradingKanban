@@ -6,7 +6,6 @@ import { UserMenu } from '@/components/auth/UserMenu';
 import { RechargeClient } from '@/components/billing/RechargeClient';
 import { ThemeSelect } from '@/components/ui/ThemeSelect';
 import { billingServerApi } from '@/lib/billingServer';
-import { copy } from '@/lib/copy';
 import { copyBilling } from '@/lib/copy.billing';
 import type { BillingPlan, BillingPlanList } from '@/lib/types';
 
@@ -20,7 +19,7 @@ import type { BillingPlan, BillingPlanList } from '@/lib/types';
  * "暂无可购买的额度包"加一个重试按钮，比整页 500 好。
  */
 export const metadata: Metadata = {
-  title: `${copyBilling.recharge.title} · ${copy.brand} ${copy.brandSuffix}`,
+  title: copyBilling.recharge.title,
   description: copyBilling.recharge.subtitle,
 };
 

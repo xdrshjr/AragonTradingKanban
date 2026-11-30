@@ -1,20 +1,30 @@
 import type { Metadata, Viewport } from 'next';
 
 import { Providers } from '@/components/shell/Providers';
+import { copy } from '@/lib/copy';
 import { serverApi } from '@/lib/serverApi';
 import { layoutBootstrapScript, themeBootstrapScript } from '@/lib/theme';
 import type { Me } from '@/lib/types';
 
 import './globals.css';
 
+/**
+ * 品牌名在 metadata 层的唯一真源（docs/diagnoses/ssr-title-brand-duplication/analysis.md §9.5）。
+ *
+ * 此前本文件把这个字面量硬编码了两遍、`copy.ts` 又存了一份，构成品牌名的第三个真源；而各
+ * 子页面也在自己的 `metadata.title` 里拼了一份，那才是首屏标题重复的根因。现在分工是：
+ * `copy.ts` 定义品牌，根模板只负责**追加**，子页面只提供页面身份。
+ */
+const brandName = `${copy.brand} ${copy.brandSuffix}`;
+
 export const metadata: Metadata = {
   title: {
-    default: 'Aragon Research Terminal · 投研报告工作台',
-    template: '%s · Aragon Research Terminal',
+    default: `${brandName} · 投研报告工作台`,
+    template: `%s · ${brandName}`,
   },
   description:
     '一次生成、反复查看的投研报告工作台：结构化文档、K 线联动、版本化管理，AI 只在生成时消耗一次成本。',
-  applicationName: 'Aragon Research Terminal',
+  applicationName: brandName,
   icons: {
     icon: [
       { url: '/brand/aragon-icon-32.png', sizes: '32x32' },

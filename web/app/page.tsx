@@ -1,4 +1,3 @@
-import type { Metadata } from 'next';
 import Link from 'next/link';
 import { ArrowRight, FileText, LineChart, Layers } from 'lucide-react';
 
@@ -11,10 +10,6 @@ import { copy } from '@/lib/copy';
 import { copyBilling } from '@/lib/copy.billing';
 import { serverApi } from '@/lib/serverApi';
 import type { LibraryResponse, WatchlistEntry } from '@/lib/types';
-
-export const metadata: Metadata = {
-  title: 'Aragon Research Terminal',
-};
 
 export const dynamic = 'force-dynamic';
 

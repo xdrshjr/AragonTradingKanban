@@ -5,7 +5,6 @@ import { UserMenu } from '@/components/auth/UserMenu';
 import { BillingResultClient } from '@/components/billing/BillingResultClient';
 import { RequireAuth } from '@/components/auth/RequireAuth';
 import { ThemeSelect } from '@/components/ui/ThemeSelect';
-import { copy } from '@/lib/copy';
 import { copyBilling } from '@/lib/copy.billing';
 
 /**
@@ -18,7 +17,7 @@ import { copyBilling } from '@/lib/copy.billing';
  * `searchParams` 在 Next 15 里是 Promise，必须 await —— 这是既有的写法约定。
  */
 export const metadata: Metadata = {
-  title: `${copyBilling.result.title} · ${copy.brand} ${copy.brandSuffix}`,
+  title: copyBilling.result.title,
 };
 
 export const dynamic = 'force-dynamic';

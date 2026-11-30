@@ -5,7 +5,6 @@ import { UserMenu } from '@/components/auth/UserMenu';
 import { PricingClient } from '@/components/billing/PricingClient';
 import { ThemeSelect } from '@/components/ui/ThemeSelect';
 import { billingServerApi } from '@/lib/billingServer';
-import { copy } from '@/lib/copy';
 import { copyBilling } from '@/lib/copy.billing';
 import type { BillingPlan, BillingPlanList } from '@/lib/types';
 
@@ -31,7 +30,7 @@ import type { BillingPlan, BillingPlanList } from '@/lib/types';
  * 计费方法若塞进 `createApi` 会被带进首屏 chunk（P1-5 / R-9 的原始风险）。
  */
 export const metadata: Metadata = {
-  title: `${copyBilling.pricingTitle} · ${copy.brand} ${copy.brandSuffix}`,
+  title: copyBilling.pricingTitle,
   description: copyBilling.pricingSubtitle,
 };
 

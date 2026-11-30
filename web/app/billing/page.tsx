@@ -5,7 +5,6 @@ import { UserMenu } from '@/components/auth/UserMenu';
 import { BillingClient } from '@/components/billing/BillingClient';
 import { RequireAuth } from '@/components/auth/RequireAuth';
 import { ThemeSelect } from '@/components/ui/ThemeSelect';
-import { copy } from '@/lib/copy';
 import { copyBilling } from '@/lib/copy.billing';
 
 /**
@@ -20,7 +19,7 @@ import { copyBilling } from '@/lib/copy.billing';
  * 这是既有的分工方式（`/account` 也是这么做的）。
  */
 export const metadata: Metadata = {
-  title: `${copyBilling.billingTitle} · ${copy.brand} ${copy.brandSuffix}`,
+  title: copyBilling.billingTitle,
   description: copyBilling.billingSubtitle,
 };
 
