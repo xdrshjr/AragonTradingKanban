@@ -167,7 +167,7 @@ test('按报告实宽在两个断点重排，工具按钮保持完整', async ({
   expect(extremes[0]).toBeGreaterThan(450);
   expect(extremes[0]).toBeLessThan(465);
   expect(extremes[1]).toBeGreaterThan(800);
-  const cases = [264, 334, 519, 520, 899, 900];
+  const cases = [264, 334, 519, 520, 719, 720, 900];
   for (const width of cases) {
     await page.setViewportSize({ width: width + 56, height: 800 });
     await expect.poll(() => panel.evaluate(el => el.clientWidth)).toBe(width);
@@ -183,17 +183,67 @@ test('按报告实宽在两个断点重排，工具按钮保持完整', async ({
       const overlap = rects.some((a, i) => rects.slice(i + 1).some(b =>
         Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 &&
         Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1));
+      const style = getComputedStyle(toolbar);
+      const radiusOf = (node: Element) => getComputedStyle(node).borderTopLeftRadius;
+      // ★A′-3 的两类形状：信息型（不可点）与交互型（可点）各自只能有一个圆角值。
+      // 用**分类**集合而不是全局单值，因为 20/28 两层高度本就是对的（分析 §3.2）。
+      // 三个信息型容器的**标签各不相同**，所以第二条、第三条用后代组合符逐个点名：
+      // `Tag` 直接是 `<span>`、`TrustBadge` 是 `<button data-testid="trust-badge">`
+      // （TrustBadge.tsx:134,139）、`WorkflowMeta` 的胶囊壳是 `<summary>`
+      // （WorkflowMeta.tsx:80,82）。合成一个选择器时写成直接子级 `span`，
+      // 后两者就会静默漏采 —— 漏采不会让断言变红，只会让它失去意义。
+      // `report-time` 排除在外：它是无边框无底色的纯文本行（ReportHeader.tsx:140），
+      // 不是芯片，拿来比圆角是测量伪影（分析 §3.2 评审更正 3）。
+      const infoRadii = [...el.querySelectorAll(
+        '.report-meta > span:not(.report-time),'
+        + ' .report-meta [data-testid="trust-badge"],'
+        + ' .report-meta [data-testid="workflow-meta"] > summary')].map(radiusOf);
+      // 只点名"交互型外壳"：IconButton / DiffBadge（直接子 button）、
+      // 版本触发器、分段控件外壳、生成按钮、流程芯片。**不含**分段控件内部的
+      // 两个段——它们刻意比外壳小 2px（分析 §3.2 的评审更正 1），是正确形态。
+      const controlRadii = [...el.querySelectorAll(
+        '.report-actions > button,'
+        + ' .report-actions button[data-version-trigger],'
+        + ' .report-actions > [role="tablist"],'
+        + ' .report-actions > span > button,'
+        + ' .report-actions [data-testid="wf-effective-chip"]')].map(radiusOf);
       return { overflow, overlap, metaY: meta.offsetTop, actionsY: actions.offsetTop,
-        padding: getComputedStyle(toolbar).paddingLeft,
-        direction: getComputedStyle(toolbar).flexDirection,
+        padding: style.paddingLeft,
+        direction: style.flexDirection,
+        justifyContent: style.justifyContent,
+        actionsX: Math.round(actions.getBoundingClientRect().left),
+        metaX: Math.round(meta.getBoundingClientRect().left),
+        actionsRight: Math.round(actions.getBoundingClientRect().right),
+        toolbarRight: Math.round(toolbar.getBoundingClientRect().right),
+        infoRadii, controlRadii,
         excess: toolbar.scrollWidth - toolbar.clientWidth };
     });
     info.annotations.push({ type: '报告实宽 ' + width, description: JSON.stringify(result) });
     expect(result.overflow || result.overlap).toBe(false);
     expect(result.excess).toBeLessThanOrEqual(1);
     expect(result.padding).toBe(width < 520 ? '8px' : '12px');
-    expect(result.direction).toBe(width < 900 ? 'column' : 'row');
-    if (width < 900) expect(result.actionsY).toBeGreaterThan(result.metaY);
+    // ★A′-6：旧的 `direction === width < 900 ? 'column' : 'row'` 把换行形态本身
+    // 写成了期望（分析 §3.6：测试守的是"没坏"，不是"好看"）。断点已重设为
+    // 520px，断言改为量结果——谁在什么位置。
+    expect(result.direction).toBe(width < 520 ? 'column' : 'row');
+    if (width < 520) {
+      // column 分支：两段天然同轴，靠左。
+      expect(result.metaX).toBe(result.actionsX);
+      expect(result.actionsY).toBeGreaterThan(result.metaY);
+    } else {
+      // row 分支：对齐由**容器**决定（justify-content: flex-end + meta 的
+      // margin-inline-end: auto），于是换行后的末行也右收——这正是
+      // "生成块不再独自跑到左边缘"的机器化口径。
+      // 容差 13px = .report-toolbar 的 padding-inline-end(12px) + 1px 亚像素。
+      expect(result.justifyContent).toBe('flex-end');
+      expect(Math.abs(result.actionsRight - result.toolbarRight))
+        .toBeLessThanOrEqual(13);
+    }
+    // 形状按"类"唯一（A′-3）：信息型全胶囊、交互型全 6px。
+    expect(result.infoRadii.length).toBeGreaterThan(0);
+    expect(result.controlRadii.length).toBeGreaterThan(0);
+    expect(new Set(result.infoRadii).size).toBe(1);
+    expect(new Set(result.controlRadii).size).toBe(1);
   }
 });
 

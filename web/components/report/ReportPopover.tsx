@@ -100,10 +100,13 @@ export function ReportPopover({
       anchor.focus({ preventScroll: true });
       onClose();
     };
+    // ★A′-5：`.report-top` 已不再是滚动容器（globals.css 改成 flex: none + overflow: visible），
+    // 不能再当 IntersectionObserver 的 root —— 非滚动元素作 root 时锚点始终落在其框内，
+    // 正文滚动时浮层不会收起、反而错位。退回视口语义：触发器离开视口才关闭。
     const observer = !inline && typeof IntersectionObserver === 'function'
       ? new IntersectionObserver(([entry]) => {
           if (entry && !entry.isIntersecting) onClose();
-        }, { root: anchor.closest('.report-top') })
+        }, { root: null })
       : null;
     observer?.observe(anchor);
     document.addEventListener('pointerdown', outside, true);

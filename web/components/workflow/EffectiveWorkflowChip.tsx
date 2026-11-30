@@ -77,7 +77,8 @@ function ChipShell({
         title={fillText(t.chipAria, { label })}
         onClick={() => setOpen(true)}
         className={cn(
-          'inline-flex h-7 min-w-[9rem] max-w-[18rem] items-center gap-1.5 rounded-full',
+          // ★A′-3：交互型统一 6px 方块（与 IconButton / VersionSwitcher / DiffBadge 同形）。
+          'inline-flex h-7 min-w-[9rem] max-w-[18rem] items-center gap-1.5 rounded-[var(--radius-sm)]',
           'border border-[var(--border-subtle)] bg-[var(--bg-surface-2)] px-2.5',
           'text-[11.5px] text-[var(--text-secondary)] transition-colors',
           'hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]',

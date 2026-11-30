@@ -31,8 +31,11 @@ export function DiffBadge({ count, active = false, onClick, className, triggerRe
   // 可访问名是"版本比较 · 3 处"，完整包含可见文本（WCAG 2.5.3 label-in-name）
   const accessibleName = changes > 0 ? `${copy.compare.title} · ${label}` : copy.compare.open;
 
+  // ★A′-3：交互型（可点）统一 6px 方块，与 IconButton / VersionSwitcher 同形。
+  // 信息型的 Badge / Tag 则统一为胶囊，两层各自内部一致，读者不再看到"同一条里
+  // 三种语汇"。高度不动：交互型 28px > 信息型 20px（Fitts 定律）。
   const classes = cn(
-    'inline-flex h-7 select-none items-center gap-1 rounded-full border px-2 text-[11px] font-medium leading-none',
+    'inline-flex h-7 select-none items-center gap-1 rounded-[var(--radius-sm)] border px-2 text-[11px] font-medium leading-none',
     'transition-colors duration-[var(--dur-fast)]',
     active
       ? 'border-[var(--accent)]/35 bg-[var(--accent-weak)] text-[var(--accent)]'

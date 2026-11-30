@@ -678,11 +678,17 @@ button {
 
 /* 报告随分栏宽度重排，拖动时保留正文、按钮与草稿的实例。 */
 .report-panel { container: report / inline-size; }
+/* ★A′-5：页头不再自建滚动区。高度 = 内容高度，正文（ReportPanel 的
+   `overflow-y-auto`）成为唯一滚动容器，否则同一列里两个纵向滚动区会按光标位置
+   抢滚轮，且页头会自己长出一条滚动条。
+   两个退出口在下面：`.report-top` 的封顶 + 自滚只在两种情形下恢复 ——
+   ① `@media (max-height: 480px)`（:785）拦横屏平板这类"极窄高"窗口；
+   ② `@container report (max-width: 519px)`（:796）拦手机宽度：那里页头自然高度
+   可达 641px，远超面板高度的 55%，若也解除封顶会把正文压到 0 高。 */
 .report-top {
-  flex: 0 1 auto;
-  max-height: 55%;
+  flex: none;
   min-height: 0;
-  overflow: auto;
+  overflow: visible;
   overscroll-behavior: contain;
 }
 .report-toolbar {
@@ -703,6 +709,20 @@ button {
 .report-actions > *, .report-meta > * {
   flex: none;
   max-width: 100%;
+}
+/* ★A′-4b（实施期补充，见 analysis.md «实施过程发现的方案缺陷»）。
+   `GenerateButton` 把"按钮 + 流程芯片"包在一个 `<span>` 里（兄弟关系是 AC-V1
+   的硬契约，不能拆）。上一条 `.report-actions > *` 的 `flex: none` 会把它钉死，
+   而 JSX 里的 Tailwind `shrink` / `min-w-0` 属于 `@layer utilities`，优先级低于这里未分层的手写规则——
+   所以必须在 CSS 这一层写。
+   `flex-wrap: wrap` 是关键：报告栏 264px 时可用宽度 248px，而
+   按钮 132 + gap 8 + 芯片 min-w 144 = 284px，这一整块自身就装不下，
+   只能在块内再折一次；折行后 `flex-end` 保持右对齐，与 A′-2 一致。 */
+.report-actions > span {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  min-width: 0;
 }
 .report-time { flex-basis: 100%; }
 .report-actions button { min-height: 28px; white-space: nowrap; }
@@ -737,14 +757,51 @@ button {
   .report-tabs { padding-inline: 12px; }
   .report-time { flex-basis: auto; }
 }
-@container report (min-width: 900px) {
+/* ★A′-1：横排断点从 900px 降到 520px（见下）。900px 报告栏要约 1765px 视口才成立，
+   而 `lib/layout.ts` 的 40:60 分栏让 1366/1440/1533/1600/1700 的笔记本全部落在
+   column 分支 —— 横排形态几乎成了死代码。
+   ★A′-2：对齐交给容器。容器 `justify-content: flex-end` 让**换行后的每一行**都
+   右收，`meta` 的 `margin-inline-end: auto` 再把信息段顶到左端 —— 于是
+   "两段同排"是左段/右段，"actions 折到第二行"时它也仍然贴着右缘，
+   不会再出现"生成块独自掉到左边缘"。原来写死在一段上的
+   `margin-inline-start: auto` 是"中间一片空白 + 末行贴左"的来源，已删除。 */
+@container report (min-width: 520px) {
   .report-toolbar {
     flex-direction: row;
     flex-wrap: wrap;
     align-items: center;
+    justify-content: flex-end;
+    column-gap: 12px;
   }
-  .report-actions { margin-inline-start: auto; }
+  .report-meta { margin-inline-end: auto; }
+  .report-actions { margin-inline-start: 0; }
+}
+/* `.report-outline` 的断点**保持 900px 不变**：`ReadingView.tsx:210-212` 拿它的
+   `display` 当"是否窄栏"的判据，决定切入全文时把焦点给目录按钮还是大纲首项。
+   跟着 .report-toolbar 一起降到 720px 会让 844px 视口的焦点目标改变（既有 e2e 会红），
+   而那不在 A′-1 的范围内。 */
+@container report (min-width: 900px) {
   .report-outline { display: block; }
+}
+
+/* ★A′-5 退出口①：横屏平板这类"极窄高"窗口里页头 + 正文仍需要能滚。 */
+@media (max-height: 480px) {
+  .report-top {
+    flex: 0 1 auto;
+    max-height: 55%;
+    overflow: auto;
+  }
+}
+/* ★A′-5 退出口②（实施期补充）：**手机宽度**下页头自然高度可达 641px，
+   远超面板高度的 55%（约 256px）。若也解除封顶，正文会被挤到零高、完全不可达——
+   那不是"优雅"而是坏掉。所以封顶 + 自滚只在 <520px 保留；用户抱怨的"页头自己有滚动条"
+   发生在桌面宽度，那一段仍然是单一滚动区。 */
+@container report (max-width: 519px) {
+  .report-top {
+    flex: 0 1 auto;
+    max-height: 55%;
+    overflow: auto;
+  }
 }
 /* 研报深度化：系统事实表的宽表粘性首列 / 横向滚动渐隐，章节 Tab 的短标签（容器宽度驱动，非视口）。 */
 .evidence-wide-table [data-sticky='true'] {

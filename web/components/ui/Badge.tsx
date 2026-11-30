@@ -37,13 +37,20 @@ export function Badge({ tone = 'neutral', className, children, title, icon }: Ba
   );
 }
 
-/** Square-ish tag used for metadata rows (model, provider, tokens). */
+/**
+ * Square-ish tag used for metadata rows (model, provider, tokens).
+ *
+ * ★A′-3：形状按"类"统一，而不是把高度拉到一处。信息型芯片（Badge / Tag /
+ * WorkflowMeta）在页头里是**并列的评级事实**，语义对等却一个胶囊一个圆角方块，
+ * 读者第一眼就会觉得"没排过版" —— 所以统一为胶囊。高度仍保持 20px：
+ * 信息型的密度分级本身是对的（可点的交互型才该更大）。
+ */
 export function Tag({ className, children, title }: { className?: string; children: React.ReactNode; title?: string }) {
   return (
     <span
       title={title}
       className={cn(
-        'inline-flex items-center gap-1 rounded-[var(--radius-sm)] border border-[var(--border-subtle)]',
+        'inline-flex items-center gap-1 rounded-full border border-[var(--border-subtle)]',
         'px-1.5 py-px text-[10.5px] leading-[16px] text-[var(--text-tertiary)]',
         className,
       )}

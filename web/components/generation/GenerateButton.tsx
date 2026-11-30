@@ -176,7 +176,13 @@ export function GenerateButton({
   );
   if (!showQuota && !chip) return button;
   return (
-    <span className={cn('inline-flex items-center gap-2', block && 'w-full')}>
+    /*
+     * ★A′-4 / A′-4b：这层 `<span>` 是"生成按钮 + 流程芯片"的**唯一断行单元**，
+     * 刻意保留兄弟关系（AC-V1 要求芯片在按钮 40px 半径内可断言）。
+     * 它的收缩与块内折行由 globals.css 的 `.report-actions > span` 承担，
+     * 不在这里写——Tailwind 工具类属于 `@layer utilities`，会输给未分层的手写规则。
+     */
+    <span className={cn('inline-flex max-w-full items-center gap-2', block && 'w-full')}>
       {button}
       {showQuota && view && !view.unlimited ? <QuotaChip /> : null}
       {chip}
