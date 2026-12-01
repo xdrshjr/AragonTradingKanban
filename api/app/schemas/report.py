@@ -51,6 +51,12 @@ class Metric(StrictModel):
     label: str = Field(min_length=1, max_length=32)
     value: str = Field(min_length=1, max_length=32)
     deltaPct: float | None = None
+    #: ★方案 E（`polarity` 是唯一极性真源）：`tone` 已从
+    #: `report_doc.schema.json` 的 `$defs.metric` 中移除 —— schema 管**生成**，
+    #: 模型不能再写它。这里保留纯属**兼容读取**：`StrictModel` 是
+    #: `extra="forbid"`，直接删掉会让所有存量（带 `tone` 的）历史文档在
+    #: `ReportDoc.model_validate` 当场抛错，把「新报告生成失败」换成「历史报告全部
+    #: 读不出」。存量重写或过期后才可删这一行。新代码禁止写入本字段。
     tone: Literal["pos", "neg", "neutral"] | None = None
     #: ★V4-P1-1: which way is *good* for this metric. Optional and defaulted to
     #: `neutral` so historical documents stay valid — and so an unlabelled metric

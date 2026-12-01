@@ -63,6 +63,19 @@ MAX_PROVISIONAL_TEXT = 4000
 #: 这里派生——**一份记录，两处消费**，不写第二个真源。
 CLAMP_PREFIX = "收敛"
 
+#: ★方案 E ⑤：**装配期**错误的来源前缀。`run_manager` 靠它把「我们自己的拼装器
+#: 写出了非法值」与「模型提交的文档不合规」分成两个 run 码——过去两者都记成
+#: `result_schema_unsatisfied`，前端于是对用户说「模型没能提交合规报告，换更强的模型
+#: 再试」，而真凶在我们这边。本次 `polarity: 'neg'` 事故的误导成本正是这么来的。
+ASSEMBLY_PREFIX = "装配期："
+
+#: ★方案 E ④：注入后护栏的留痕前缀。与 clamp 前缀**分开**：clamp 是格式收敛
+#: （S-4：只收 schema 明说的上界），护栏是语义退让（改掉我们自己写坏的字段），
+#: 两者的成因与用户可见后果不同，混在一个前缀里会让 `quality.clamp` 把
+#: 「我截短了」和「我写错了」算成同一件事。
+GUARD_PREFIX = "护栏："
+
+
 #: ★v12（S3 / §22.3.4 / C-37）：`block.text` 的上限**按块型分派**。
 #: schema 里 `sections[].blocks[]` 是 `/$defs/block` 的 `anyOf`（12 个块型），
 #: `text` 的上限因块型而异（实测 E-105：paragraph 4000 / heading **120** /
@@ -333,11 +346,11 @@ def fill_metrics_from_snapshot(doc: dict[str, Any], snapshot: dict[str, Any]) ->
     ret_1y = performance.get("ret1y")
     ret_text = f"{ret_1y:+.1f}%" if isinstance(ret_1y, (int, float)) else "n/a"
     derived = [
-        {"label": "最新价", "value": last_text, "tone": "neutral", "sourceRefs": ["S1"]},
+        {"label": "最新价", "value": last_text, "sourceRefs": ["S1"]},
         {
             "label": "近 1 年收益",
             "value": ret_text,
-            "tone": "neutral",
+            "polarity": "bullish",  # 涨跌幅向上是好事
             "sourceRefs": ["S1"],
         },
     ]
@@ -541,6 +554,152 @@ def clamp_doc(doc: dict[str, Any], repairs: list[str]) -> list[str]:
     return [repair for repair in repairs if repair.startswith(CLAMP_PREFIX)]
 
 
+#: 装配期错误的 run 码。复用的理由：`internal` 的既有 hint 写的就是「我们自己
+#: 的代码生成过程中出了问题（不是模型的问题）」，语义逐字吻合。新增 run 码会同时
+#: 牵动 `contracts/run_error_codes.json`、`failure.RUN_ERROR_CODES` 与
+#: `web/lib/runErrors.ts` 三处契约，收益却只是换个词。
+ASSEMBLY_RUN_CODE = "internal"
+
+
+
+def attribute_errors(errors: Iterable[str]) -> tuple[str, str]:
+    """把 `outcome.errors` 折成 `(run 码, 面向用户的说明)`。
+
+    **全部**错误都带 `ASSEMBLY_PREFIX` 时才改判成装配期：只要有一条是模型文档自身的
+    问题，账就仍然是模型的（反例：装配期 1 条 + Pydantic 1 条 ⇒ 模型文档也坏了）。
+    """
+    rows = [error for error in errors if error]
+    if not rows:
+        return "result_schema_unsatisfied", ""
+    if all(row.startswith(ASSEMBLY_PREFIX) for row in rows):
+        detail = "；".join(row[len(ASSEMBLY_PREFIX):] for row in rows)
+        return ASSEMBLY_RUN_CODE, f"装配期自检未通过（问题在我们这边，不是模型）：{detail}"
+    return "result_schema_unsatisfied", "；".join(rows)
+
+
+def _iter_metrics(doc: dict[str, Any]) -> Iterable[tuple[str, dict[str, Any]]]:
+    """遍历文档里**所有** `metric` 对象，带上可定位的路径。
+
+    两处：顶层门面 `keyMetrics[i]` 与 `sections[i].blocks[j]` 中 `type == "metrics"` 的
+    `items[k]`。只走真实结构，不做递归搜索——护栏要能说清改的是哪一格。
+
+    **每一步都先判类型**：护栏跑在硬校验**之前**，此刻文档可能还是模型交来的畸形结构
+    （实测 `blocks` 是 int、`items` 是字符串）。在这里落异常会把「本该降级」变成
+    「整份崩」，与护栏存在的目的正好相反。
+    """
+    key_metrics = doc.get("keyMetrics")
+    for index, item in enumerate(key_metrics if isinstance(key_metrics, list) else []):
+        if isinstance(item, dict):
+            yield f"keyMetrics[{index}]", item
+    sections = doc.get("sections")
+    for section_index, section in enumerate(_as_list(sections)):
+        if not isinstance(section, dict):
+            continue
+        for block_index, block in enumerate(_as_list(section.get("blocks"))):
+            if not isinstance(block, dict) or block.get("type") != "metrics":
+                continue
+            for item_index, item in enumerate(_as_list(block.get("items"))):
+                if isinstance(item, dict):
+                    yield (f"sections[{section_index}].blocks[{block_index}]"
+                           f".items[{item_index}]"), item
+
+
+def _as_list(value: Any) -> list[Any]:
+    """`value` 是列表就原样返回，否则返回空列表。
+
+    护栏跑在硬校验**之前**，此刻每个容器都可能是任意类型（实测 `blocks` 是 int、
+    `items` 是字符串）。抽成一处而不是在四层里各写一遍 `isinstance(x, list)`：
+    漏一层就是一次 `TypeError`，而这类漏写在本轮已经真实发生过一次（I-3）。
+    """
+    return value if isinstance(value, list) else []
+
+
+def guard_injected_metrics(
+    doc: dict[str, Any],
+    repairs: list[str],
+    *,
+    schema: dict[str, Any] | None = None,
+) -> bool:
+    """★方案 E ④：注入后自检——只收口 `metric` 的**色彩**字段，返回是否动过文档。
+
+    为什么收在 `metric` 上而不是给 `_clamp_node` 加通用 `enum` 分支：`enum` 带语义，
+    自动改写任意枚举等于让机器替内容做判断（S-4 的禁令）。但 `metric` 的色彩字段
+    不同——它们的取值**完全由我们自己的拼装器决定**，`neutral` 是 schema 认可的
+    「不表态」默认值（AC-42：没有 polarity 就渲染灰色，绝不猜）。所以这里的改写
+    不是猜内容，而是把「我们写坏的词」退回「我们不表态」，每一处都留痕。
+
+    两件事：
+    1. 丢掉 `metric.tone`：它是 v1 的遗留字段，已从 schema 移除（方案 E 的契约收窄）。
+       模型若照旧输出它，会因 `additionalProperties: false` 整份失败——那正是本次
+       要消灭的「响亮但归错因」的失败，所以在这里**显式忽略并留痕**。
+    2. 把非法 `polarity` 退回 `neutral`：本次 bug 的形态（`'neg'` / `'pos'`）。
+
+    不做的事：删除整块。评审 §7.5 边界 6/7 已证「丢块 ⇒ degraded」不成立，且丢块会
+    把拼装器的编程错误变成一张「这张卡不见了」的静默缺口。改值 + 留痕 + 降级，
+    三件都写进可读的地方。
+    """
+    polarities = metric_polarities(schema)
+    changed = False
+    for path, item in _iter_metrics(doc):
+        if "tone" in item:
+            item.pop("tone")
+            repairs.append(
+                f"{GUARD_PREFIX} {path}.tone 已忽略"
+                "（v1 遗留字段，极性真源是 polarity）"
+            )
+            changed = True
+        polarity = item.get("polarity")
+        if _is_metric_polarity(polarity, polarities):
+            continue
+        # 用 `str(polarity)[:40]` 而不是 `!r`：模型可能交来 dict/list，`!r` 会把
+        # 整个畸形对象糊进 repairs，把 400 字的失败说明预算撞满。
+        item["polarity"] = "neutral"
+        repairs.append(
+            f"{GUARD_PREFIX} {path}.polarity {str(polarity)[:40]!r} 非法，"
+            "已退回 'neutral'"
+        )
+        changed = True
+    return changed
+
+
+FALLBACK_METRIC_POLARITIES = frozenset({"bullish", "bearish", "neutral"})
+
+
+def metric_polarities(schema: dict[str, Any] | None) -> frozenset[str]:
+    """从**当次** schema 读出 `metric.polarity` 的合法值，不手抄第二份枚举。
+
+    为什么坚持派生：本 bug 的土壤就是「同一个语义有两份词表」（`tone` 与 `polarity`），
+    评审 §7.6 的结论是消掉重复而不是再补一份。若这里写死 `{"bullish", "bearish",
+    "neutral"}`，schema 哪天加了第四个合法值，护栏会把**合法值**当成非法值改回
+    `neutral`——颜色悄悄变灰、报告无故降级，而且没有任何测试会红（改的是合法数据）。
+    那正是本次事故的同型复发，只是换了个方向。
+
+    `schema` 为 `None`（旧调用方）时回落到 `FALLBACK_METRIC_POLARITIES`：它只服务
+    「没有 schema 可比」的场景，`validate_doc` 永远传当次交付的那份（`schema_path`）。
+    """
+    if schema is None:
+        return FALLBACK_METRIC_POLARITIES
+    node = ((schema.get("$defs") or {}).get("metric") or {})
+    enum = ((node.get("properties") or {}).get("polarity") or {}).get("enum")
+    if not isinstance(enum, list):
+        return FALLBACK_METRIC_POLARITIES
+    return frozenset(value for value in enum if isinstance(value, str))
+
+
+def _is_metric_polarity(value: Any, polarities: frozenset[str]) -> bool:
+    """判定 `value` 是否为合法 `metric.polarity`（`None` 也算合法：它代表「不表态」）。
+
+    先判 `isinstance(value, str)` 不只是类型洁癖：`polarities` 是 `frozenset`，拿 dict/list
+    去 `in` 会抛 `TypeError: unhashable type`。护栏跑在硬校验**之前**，此刻 `polarity`
+    完全可以是一个对象（实测 `{'a': 1}` 把整份校验炸掉，异常信息还是
+    `unhashable type: 'dict'`，与真实成因毫无关系）。I-3 立的纪律是「每一层遍历都先判
+    类型」，取值比较同样适用——判据是「它会不会崩」，不是「它看起来像不像列表」。
+    """
+    if value is None:
+        return True
+    return isinstance(value, str) and value in polarities
+
+
 def clamp_payload(repairs: Iterable[str]) -> dict[str, Any]:
     """从 `repairs` 派生 `quality.clamp = {count, fields}`（**唯一**派生点）。
 
@@ -719,7 +878,12 @@ def validate_doc(
     # 永不把「某项不可得」升级成整份失败（上一轮 D-23 的教训）。
     if not provisional:
         soft_checks.apply_to_doc(repaired, snapshot, repairs)
-    errors.extend(stage.errors)
+    # ★方案 E ⑤：装配期错误带来源前缀，`attribute_errors()` 据此改判 run 码。
+    errors.extend(f"{ASSEMBLY_PREFIX}{error}" for error in stage.errors)
+    # ★方案 E ④：护栏必须在硬校验**之前**，且覆盖全部注入源——`run_evidence_stage`、
+    # `soft_checks.apply_to_doc`、`pro_rules.professional_problems` 三处都会往文档里
+    # 追加内容。只裹第一处会让后两处继续裸奔（评审 §7.5 边界 5 的实测结论）。
+    guard_degraded = guard_injected_metrics(repaired, repairs, schema=schema)
     try:
         jsonschema.validate(repaired, schema)
     except jsonschema.ValidationError as exc:
@@ -769,7 +933,9 @@ def validate_doc(
         # A provisional document is a failure transcript, not an analysis:
         # grounding and the five-section rule do not apply to it.
         status = "provisional" if not errors else "degraded"
-    elif errors or signal_quality_degraded:
+    elif errors or signal_quality_degraded or guard_degraded:
+        # ★方案 E ④：护栏动过文档就必须降级——读者有权知道这份文档被退让过。
+        # 悄悄改值等于让「我们写坏了」伪装成「本来如此」（§22.3.4 纪律 3 同源）。
         status = "degraded"
     elif clamp["count"]:
         # ★v12（S3 / AC-117）：比 salvage 更高优先级的降级理由——它就是"这份被截过"。

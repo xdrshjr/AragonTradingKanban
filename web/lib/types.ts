@@ -265,6 +265,12 @@ export interface Metric {
   label: string;
   value: string;
   deltaPct?: number | null;
+  /**
+   * ★方案 E：`tone` 已从 `report_doc.schema.json` 的 `$defs.metric` 移除，后端
+   * `Metric` 里保留它只为**兼容读取**存量文档（`StrictModel` 是 `extra="forbid"`，
+   * 直接删会让历史报告反序列化当场失败）。新文档不再写它，界面也不再读它——
+   * 指标卡的语义色改由 `polarity` 决定，见 `MetricsBlock.tsx::polarityClass`。
+   */
   tone?: MetricTone | null;
   /**
    * ★V4-P1-1: which direction is *good* for this metric. Optional — an unlabelled

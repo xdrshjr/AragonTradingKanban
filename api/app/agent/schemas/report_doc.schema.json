@@ -192,14 +192,6 @@
       "null"
      ]
     },
-    "tone": {
-     "enum": [
-      "pos",
-      "neg",
-      "neutral",
-      null
-     ]
-    },
     "polarity": {
      "enum": [
       "bullish",

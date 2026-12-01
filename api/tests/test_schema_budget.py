@@ -108,7 +108,13 @@ def request_factory(tmp_path: Path):
 
 
 def test_current_schema_budget() -> None:
-    """AC-70 / AC-PR-45 / AC-PR-47：`bytes=18162, depth=11, nodes=789, ok=True, headroom=1`。
+    """AC-70 / AC-PR-45 / AC-PR-47：`bytes=18057, depth=11, nodes=783, ok=True, headroom=1`。
+
+    ★v16（BUG report-schema-polarity-enum / 方案 E）：从 `$defs.metric` 移除 `tone`
+    之后，bytes 18162 → **18057**、nodes 789 → **783**。这是**预期的契约收窄**，
+    不是漂移：同一张指标卡上并存 `tone`（pos/neg）与 `polarity`（bullish/bearish）
+    两套语义相同的词表，正是本次「服务端自注入 `polarity='neg'` 判死整份报告」的
+    结构性土壤。schema 变小时深度仍为 11、`ok=True`，所以预算约束只会更宽松。
 
     ★本轮同步（spec §16.6）：`sections.maxItems 8→12`、`chart.kind += equity`、
     两个新块型（`matrix` / `execSummary`）与 `$defs.matrixCell`。
@@ -121,9 +127,9 @@ def test_current_schema_budget() -> None:
     合计 36419 B 直接越过 32768 的硬上限，**每一次生成都会以 prompt_over_budget 失败**。
     """
     budget = schema_budget.measure(REAL_SCHEMA, LIMITS)
-    assert budget.bytes == 18162
+    assert budget.bytes == 18057
     assert budget.depth == 11
-    assert budget.nodes == 789
+    assert budget.nodes == 783
     assert budget.ok is True
     assert budget.headroom == 1, "深度余量只有一层——这是本轮最该被看见的数字"
     assert budget.reason() is None

@@ -757,11 +757,17 @@ class RunManager:
                 touch_run=False,
             )
         if outcome.errors:
+            # ★方案 E ⑤：不再一律记成 `result_schema_unsatisfied`。装配期自检失败
+            # 是**我们这边**的问题，归到 `internal`——否则前端会对用户说「模型没能
+            # 提交合规报告，换更强的模型再试」，用户照着做只会再白付一次成本。
+            failure_code, failure_message = report_validator.attribute_errors(
+                outcome.errors
+            )
             self._finalize_failure(
                 session,
                 run,
-                "result_schema_unsatisfied",
-                "；".join(outcome.errors)[:400],
+                failure_code,
+                failure_message[:400],
                 bundle.snapshot,
                 result=result,
             )

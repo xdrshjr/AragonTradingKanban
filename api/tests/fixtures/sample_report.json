@@ -7,10 +7,10 @@
   "rating": { "stance": "buy", "conviction": 4, "horizon": "6-12m", "targetPrice": 1980, "upsidePct": 18.4 },
   "summary": "批价企稳叠加直营占比提升，2026 年利润弹性来自结构而非量增；当前 24 倍 PE 位于三年 31% 分位，风险收益比偏正。",
   "keyMetrics": [
-    { "label": "PE(TTM)", "value": "24.1×", "deltaPct": -6.2, "tone": "pos", "sourceRefs": ["S1"] },
-    { "label": "PB", "value": "7.2×", "deltaPct": 1.1, "tone": "neutral", "sourceRefs": ["S1"] },
-    { "label": "股息率", "value": "2.1%", "tone": "pos", "sourceRefs": ["S2"] },
-    { "label": "营收同比", "value": "+15.2%", "deltaPct": 2.4, "tone": "pos", "sourceRefs": ["S3"] }
+    { "label": "PE(TTM)", "value": "24.1×", "deltaPct": -6.2, "polarity": "bearish", "sourceRefs": ["S1"] },
+    { "label": "PB", "value": "7.2×", "deltaPct": 1.1, "sourceRefs": ["S1"] },
+    { "label": "股息率", "value": "2.1%", "polarity": "bullish", "sourceRefs": ["S2"] },
+    { "label": "营收同比", "value": "+15.2%", "deltaPct": 2.4, "polarity": "bullish", "sourceRefs": ["S3"] }
   ],
   "sections": [
     {
@@ -42,10 +42,10 @@
         {
           "type": "metrics",
           "items": [
-            { "label": "营业收入", "value": "1,234.6 亿", "deltaPct": 15.2, "tone": "pos", "sourceRefs": ["S3"] },
-            { "label": "归母净利", "value": "608.0 亿", "deltaPct": 16.1, "tone": "pos", "sourceRefs": ["S3"] },
-            { "label": "经营现金流", "value": "582.0 亿", "deltaPct": 9.8, "tone": "pos", "sourceRefs": ["S3"] },
-            { "label": "毛利率", "value": "91.3%", "deltaPct": 0.4, "tone": "pos", "sourceRefs": ["S3"] }
+            { "label": "营业收入", "value": "1,234.6 亿", "deltaPct": 15.2, "polarity": "bullish", "sourceRefs": ["S3"] },
+            { "label": "归母净利", "value": "608.0 亿", "deltaPct": 16.1, "polarity": "bullish", "sourceRefs": ["S3"] },
+            { "label": "经营现金流", "value": "582.0 亿", "deltaPct": 9.8, "polarity": "bullish", "sourceRefs": ["S3"] },
+            { "label": "毛利率", "value": "91.3%", "deltaPct": 0.4, "polarity": "bullish", "sourceRefs": ["S3"] }
           ]
         },
         { "type": "heading", "level": 3, "text": "收入拆解" },

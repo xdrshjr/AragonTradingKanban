@@ -404,30 +404,36 @@ def build_mock_document(
     )
 
     key_metrics = [
-        {"label": "最新价", "value": _num(last), "tone": "neutral", "sourceRefs": _source_refs(1)},
+        {"label": "最新价", "value": _num(last), "sourceRefs": _source_refs(1)},
         {
             "label": "PE(TTM)",
             "value": f"{_num(pe)}×",
-            "tone": "pos" if (pe_pct or 50) < 50 else "neg",
+            "polarity": "bearish",  # 估值倍数越高越贵：上升不是好事
             "sourceRefs": _source_refs(1),
         },
-        {"label": "PB", "value": f"{_num(pb)}×", "tone": "neutral", "sourceRefs": _source_refs(1)},
+        {"label": "PB", "value": f"{_num(pb)}×", "sourceRefs": _source_refs(1)},
         {
             "label": "近 1 年收益",
             "value": _pct(ret_1y),
-            "tone": "pos" if (ret_1y or 0) >= 0 else "neg",
+            "polarity": "bullish",
             "sourceRefs": _source_refs(1),
         },
         {
             "label": "最大回撤",
             "value": _pct(drawdown),
-            "tone": "neg" if (drawdown or 0) < -15 else "neutral",
+            # `polarity` 说的是「往哪个方向走才是好」，不是「当前这个值好不好」：
+            # 回撤是**负数**（`indicators.max_drawdown` 返回 -25.0 表示回撤 25%），
+            # 从 -25% 收窄到 -10% 属于数值上升，所以只能是 bullish——`report_diff`
+            # 的 `tone_for("up", "bullish") = "up"`（转好），写成 bearish 会让回撤
+            # **加深**被染成好转的绿色。旧 `tone: "neg" if drawdown < -15` 是"值难看"
+            # 的层次语义，`polarity` 无法表达，机械替换必然写反（分析 §I-1）。
+            "polarity": "bullish",
             "sourceRefs": _source_refs(1),
         },
         {
             "label": "营收同比",
             "value": _pct(rev_yoy),
-            "tone": "pos" if (rev_yoy or 0) >= 0 else "neg",
+            "polarity": "bullish",
             "sourceRefs": _source_refs(3),
         },
     ]
@@ -487,26 +493,25 @@ def build_mock_document(
                     "label": "营业收入",
                     "value": _yi(latest_period.get("revenue")),
                     "deltaPct": rev_yoy,
-                    "tone": "pos" if (rev_yoy or 0) >= 0 else "neg",
+                    "polarity": "bullish",
                     "sourceRefs": _source_refs(3),
                 },
                 {
                     "label": "归母净利",
                     "value": _yi(latest_period.get("netProfit")),
                     "deltaPct": profit_yoy,
-                    "tone": "pos" if (profit_yoy or 0) >= 0 else "neg",
+                    "polarity": "bullish",
                     "sourceRefs": _source_refs(3),
                 },
                 {
                     "label": "经营现金流",
                     "value": _yi(latest_period.get("ocf")),
-                    "tone": "neutral",
                     "sourceRefs": _source_refs(3),
                 },
                 {
                     "label": "毛利率",
                     "value": f"{_num(gross_margin, 1)}%",
-                    "tone": "pos" if (gross_margin or 0) > 30 else "neutral",
+                    "polarity": "bullish",
                     "sourceRefs": _source_refs(3),
                 },
             ],

@@ -388,9 +388,12 @@ def _augment_strength(doc: dict[str, Any], snapshot: dict[str, Any]) -> bool:
     facts = strength_mod.grade_evidence_strength(snapshot)
     if not facts.get("available"):
         return False
+    # ★方案 E（polarity 为唯一极性真源）：这里**不再**传 polarity。可信度分级不是
+    # 涨跌，没有「哪个方向更好」可言；过去的 `pos`/`neg` 本是颜色词表（`tone`），
+    # 而 `metric.tone` 已从 `report_doc.schema.json` 移除。`anecdotal`（样本不足）
+    # 的语义由下面那条 `callout("info", ...)` 承担，不靠染色暗示。
     items = [
-        metric("结论可信度", str(facts.get("gradeText") or DASH),
-               _strength_polarity(facts.get("grade"))),
+        metric("结论可信度", str(facts.get("gradeText") or DASH)),
         metric("可信度得分", str(facts.get("score"))),
     ]
     blocks = [b for b in (section.get("blocks") or []) if isinstance(b, dict)
@@ -404,12 +407,6 @@ def _augment_strength(doc: dict[str, Any], snapshot: dict[str, Any]) -> bool:
         ))
     section["blocks"] = blocks
     return True
-
-
-def _strength_polarity(grade: Any) -> str:
-    """分级 → 指标色：只有 `strong` 是正向后验，`anecdotal` 明确不作为结论。"""
-    return {"strong": "pos", "moderate": "neutral",
-            "weak": "neutral", "anecdotal": "neg"}.get(str(grade), "neutral")
 
 
 #: 本轮 6 个增强模块在 `facts` 里的键与展示名（spec §3.3 第 2 段）。

@@ -17,6 +17,22 @@ const TONE_CLASS: Record<string, string> = {
 };
 
 /**
+ * ★方案 E（polarity 为唯一极性真源）：指标卡的语义色改看 `polarity`。
+ *
+ * 颜色表与后端 `api/app/services/report_diff.py::POLARITY_TONE` **同一套映射**
+ * （bullish=涨/好，bearish=跌/坏）。过去这里读 `tone`，而对比视图读 `polarity`，
+ * 同一张卡在两处可以给出不同颜色 —— 那是本次修复要消除的语义裂缝。
+ *
+ * `polarity` 缺省（历史上没打的标签）一律中性灰：AC-42 的纪律是"没标注就不猜"，
+ * 错色比无色更伤可信度。
+ */
+function polarityClass(polarity: Metric['polarity']): string {
+  if (polarity === 'bullish') return TONE_CLASS.pos!;
+  if (polarity === 'bearish') return TONE_CLASS.neg!;
+  return TONE_CLASS.neutral!;
+}
+
+/**
  * 指标卡。
  *
  * ★v6（D2 / AC-49）：每个值单元格带 `data-grounded`，未接地的值旁边挂一个
@@ -67,7 +83,7 @@ export function MetricGrid({
                 className={cn(
                   'num truncate font-semibold tracking-tight',
                   compact ? 'text-[13.5px]' : 'text-[16px]',
-                  TONE_CLASS[item.tone ?? 'neutral'],
+                  polarityClass(item.polarity),
                 )}
               >
                 {item.value}
@@ -108,7 +124,11 @@ export function MetricRow({ metric }: { metric: Metric }) {
     <div className="flex items-baseline justify-between gap-3 border-b border-[var(--border-subtle)] py-1.5 last:border-b-0">
       <span className="truncate text-[12px] text-[var(--text-secondary)]">{metric.label}</span>
       <span className="flex items-baseline gap-2">
-        <span className={cn('num text-[13px] font-medium', TONE_CLASS[metric.tone ?? 'neutral'])}>{metric.value}</span>
+        <span
+          className={cn('num text-[13px] font-medium', polarityClass(metric.polarity))}
+        >
+          {metric.value}
+        </span>
         {metric.deltaPct !== null && metric.deltaPct !== undefined ? (
           <span className="num text-[10.5px] text-[var(--text-tertiary)]">{num(metric.deltaPct, 1)}%</span>
         ) : null}
