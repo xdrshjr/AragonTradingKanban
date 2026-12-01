@@ -513,8 +513,9 @@ export function AppShell({
           />
         </div>
 
+        {/* ★A′-1：抽屉是 K 线面板的另一个宿主，底色同面板（否则窄屏「抽屉里又是另一个世界」）。 */}
         {klineCollapsed && klineDrawerOpen && activeInstrument ? (
-          <div data-print="hide" ref={setDrawerTarget} className="absolute inset-y-0 right-0 z-30 w-[min(560px,92vw)] border-l border-[var(--border-strong)] bg-[var(--bg-canvas)] shadow-[var(--shadow-pop)]" />
+          <div data-print="hide" ref={setDrawerTarget} className="absolute inset-y-0 right-0 z-30 w-[min(560px,92vw)] border-l border-[var(--border-strong)] bg-[var(--bg-surface-1)] shadow-[var(--shadow-pop)]" />
         ) : null}
       </main>
 

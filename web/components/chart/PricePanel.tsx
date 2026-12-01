@@ -262,7 +262,8 @@ function pngCapture(state: PanelState, dataset: ChartDataset,
     watermark: [dataset.meta.source === 'synthetic' ? '合成行情 · 仅供演示' : '',
       dataset.meta.cached ? '缓存' : '', dataset.meta.stale ? '数据陈旧' : '',
       ...dataset.meta.warnings].filter(Boolean).join(' · '),
-    background: css.getPropertyValue('--bg-canvas').trim(),
+    /* ★A′-1：导出图底色跟**面板**走，否则修完样式后「导出的图和屏幕上不是一个底」。 */
+    background: css.getPropertyValue('--bg-surface-1').trim(),
     textColor: css.getPropertyValue('--text-primary').trim(),
   };
 }

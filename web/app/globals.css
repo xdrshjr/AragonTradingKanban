@@ -482,20 +482,39 @@ button {
 }
 
 /* Professional chart workbench: each pane has its own readable price axis. */
+/* ★A′-1/★A′-4：左栏是**面板**不是页面底板，底色与研报面板同源取 --bg-surface-1；
+   接缝只由 AppShell 的 Splitter 画一条线，两栏自绘的 border-right 会让接缝变成 2px
+   （analysis.md §3.4 / §9.3）。 */
 .chart-workbench {
   container-type: inline-size;
   display: flex; flex-direction: column; height: 100%; min-width: 0;
-  overflow: hidden; background: var(--bg-canvas);
+  overflow: hidden; background: var(--bg-surface-1);
   color: var(--text-secondary); font-size: 11px;
-  border-right: 1px solid var(--border-subtle);
 }
 .chart-header {
   position: relative; padding: 10px 12px 8px;
   border-bottom: 1px solid var(--border-subtle); flex-shrink: 0;
 }
 .chart-header strong { color: var(--text-primary); }
-.chart-workbench button, .chart-toolbar summary, .chart-settings button {
-  min-height: 40px; min-width: 40px;
+/* ★A′-3：`docs/plans/professional-kline-workbench/spec.md:150` 要的是「所有触控按钮
+   热区至少 40px」，不是「鼠标端几何尺寸 40px」。原规则把热区写成几何，于是本栏里
+   任何按钮都不可能小于 40px：分段控件源码写 `h-6`（24px）也被压成 40px，副图清除
+   `×` 从 13px 涨成 40×40（analysis.md §3.3 / §9.1.2-①：压 height 的是 CSS 基本规则
+   `min-height > height`，与级联层无关，所以只能撤掉这条 blanket）。
+   改为按指针能力分档：粗指针保留 40（触控合规），细指针复位到右栏令牌。 */
+@media (pointer: coarse) {
+  .chart-workbench button, .chart-toolbar summary, .chart-settings button {
+    min-height: 40px; min-width: 40px;
+  }
+  .chart-workbench .chart-tool-button { min-height: 40px; min-width: 40px; }
+}
+@media (pointer: fine) {
+  .chart-workbench button, .chart-toolbar summary, .chart-settings button {
+    min-height: 0; min-width: 0;
+  }
+  /* 选择器特异性 (0,2,0) 高于上面两条 (0,1,1)，也高于 `.chart-tool-button` 的 (0,1,0)；
+     用 `:where()` 写法会被反压，实测按钮会缩成内容高 21.2px（§9.1.2-③）。 */
+  .chart-workbench .chart-tool-button { min-height: 28px; }
 }
 .chart-header .mono { color: var(--text-tertiary); font-size: 10px; }
 .chart-latest-price { display: flex; align-items: baseline; gap: 8px; }
@@ -503,9 +522,12 @@ button {
 .chart-positive { color: var(--chart-up); }
 .chart-negative { color: var(--chart-down); }
 .chart-close-drawer { position: absolute; right: 12px; top: 10px; font-size: 20px; }
+/* ★C-3′：「更多」浮层化。原来 `<details>` 在流内展开，窄栏下工具栏 57px → 307px，
+   把主图整体推下 250px（底边跑到视口外）—— 这就是用户说的「直接被遮挡」。
+   `max-height: 45dvh` 那条在这个场景里从不触发（307 < 353.7），留着只会二选一：
+   要么自滚、要么顶掉主图（analysis.md §3.7 / §9.3 C-3′ / O7）。 */
 .chart-toolbar { flex-shrink: 0; padding: 6px 8px; position: relative;
-  border-bottom: 1px solid var(--border-subtle);
-  max-height: 45dvh; overflow-y: auto; }
+  border-bottom: 1px solid var(--border-subtle); }
 .chart-toolbar-primary, .chart-toolbar-actions, .chart-toolbar-group {
   display: flex; align-items: center; flex-wrap: wrap; gap: 5px;
 }
@@ -513,12 +535,17 @@ button {
 .chart-toolbar-actions { gap: 8px; padding-top: 7px; }
 .chart-toolbar-group { padding-right: 6px;
   border-right: 1px solid var(--border-subtle); }
+/* ★A′-2：与右栏 `.report-actions button`（28px 高 / 6px 圆角 / 12px 字号）同一套令牌，
+   边框显式取 `--border-control`。不能写 `--border-strong`：`globals.css:168` 的
+   「强边框重定向到 control」只作用于带 `.border-[var(--border-strong)]` 类名的元素，
+   写在原生 CSS 里拿到的是弱色 `rgba(255,255,255,.12)`（analysis.md §9.1.3 E-3）。 */
 .chart-tool-button {
   display: inline-flex; align-items: center; justify-content: center;
-  min-height: 40px; padding: 3px 7px; border-radius: 4px;
-  border: 1px solid var(--border-subtle); cursor: pointer;
+  min-height: 28px; padding: 0 10px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-control); cursor: pointer;
   background: var(--bg-surface-1); color: var(--text-secondary);
-  white-space: nowrap; font-size: 11px;
+  white-space: nowrap; font-size: 12px;
 }
 .chart-tool-button:hover { background: var(--bg-hover); }
 .chart-tool-button[aria-pressed="true"] {
@@ -530,7 +557,17 @@ button {
   outline: 2px solid var(--accent); outline-offset: -2px;
 }
 .chart-toolbar-more > summary { position: absolute; right: 8px; top: 6px; }
-.chart-toolbar-more[open] { padding-bottom: 3px; }
+/* ★C-3′：展开后**不再占流**（`padding-bottom: 3px` 会继续推主图 3px，实测 Δ=3），
+   面板在 `.chart-toolbar`（position: relative）里绝对定位浮出。左栏是
+   `overflow: hidden` + `container-type: inline-size`，所以这里**不能**用 portal，
+   用面板内 absolute 即可，越界部分由面板裁掉（analysis.md §9.2-C）。 */
+.chart-toolbar-more > .chart-toolbar-actions {
+  position: absolute; top: calc(100% - 2px); right: 6px;
+  width: min(360px, calc(100% - 12px)); max-height: 62dvh; overflow: auto;
+  padding: 8px; border: 1px solid var(--border-control);
+  border-radius: var(--radius-sm); background: var(--bg-surface-2);
+  box-shadow: var(--shadow-pop); z-index: 20;
+}
 .chart-date-label, .chart-measure-form label { display: flex;
   align-items: center; flex-wrap: wrap; gap: 4px; }
 .chart-workbench input[type="date"] { min-width: 0; max-width: 138px;
@@ -541,8 +578,10 @@ button {
 .chart-notice { padding: 5px 10px; margin: 0; font-size: 10px;
   background: var(--bg-surface-1); overflow-wrap: anywhere; flex-shrink: 0; }
 .chart-notice button { margin-left: 8px; text-decoration: underline; }
+/* ★A′-1：读数区是 `position: sticky; top: 0`，滚动时会盖在主图上，所以它必须**不透明**，
+   只是把画布色换成面板色（透明底会让蜡烛图穿透读数文字，见 analysis.md §9.1.2-②）。 */
 .chart-readout { padding: 7px 10px; position: sticky; top: 0; z-index: 4;
-  background: var(--bg-canvas); height: clamp(180px, 24dvh, 240px);
+  background: var(--bg-surface-1); height: clamp(180px, 24dvh, 240px);
   flex-shrink: 0; overflow: auto;
   border-bottom: 1px solid var(--border-subtle); }
 .chart-readout-heading { display: flex; align-items: center; flex-wrap: wrap;
@@ -666,11 +705,18 @@ button {
   .chart-readout-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .chart-readout-indicators { gap: 4px 9px; }
 }
+/* ★C-1′：块高按**列数**取常量，仍只随视口与列数变，绝不随 hover 变（守 I-03，
+   analysis.md §3.6）。3 列内容 232px ⇒ `max(236px, 30dvh)`；2 列 10 项要 5 行 ⇒ 312px。
+   5 列（>560px）内容 179px，沿用 `clamp(180px, 24dvh, 240px)` 不动。
+   残余：全指标打开时 3 列内容 255px 仍会裁 20px —— 要归零得压缩「历史不足」文案，
+   属产品取舍，见 §9.5。 */
 @container (max-width: 560px) {
   .chart-readout-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .chart-readout { height: max(236px, 30dvh); }
 }
 @container (max-width: 340px) {
   .chart-readout-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .chart-readout { height: max(312px, 40dvh); }
 }
 @media (max-height: 600px) {
   .chart-readout { position: static; }

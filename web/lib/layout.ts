@@ -17,7 +17,9 @@ export const STORAGE_KEY = 'aragon.layout.v1';
 
 export const RAIL_MIN = 200;
 export const RAIL_MAX = 400;
-export const KLINE_MIN = 320;
+/** §10.1: the K-line column never drops below 380px — the single source of truth
+ *  for that floor (a second `KLINE_MIN = 320` used to sit here and was never read,
+ *  which is exactly how a 320/380 divergence gets reintroduced). */
 export const KLINE_MIN_PX = 380;
 /** §10.1: the report column never drops below 460px. */
 export const REPORT_MIN_PX = 460;

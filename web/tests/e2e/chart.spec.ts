@@ -616,6 +616,45 @@ test('380px容器、yfinance后复权说明及短历史月线', async ({ page })
   await page.screenshot({ path: resolve(SHOTS, 'chart-landscape-568x320.png') });
 });
 
+test('窄栏「更多」浮层化不推动主图，走到最早一根时读数块高不变', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('aragon.layout.v1', JSON.stringify({
+      railPx: 200, klineFraction: 380 / 1240,
+    }));
+  });
+  await page.setViewportSize({ width: 1484, height: 786 });
+  await openChart(page);
+  const viewport = page.viewportSize()!;
+  const details = panel(page).locator('details.chart-toolbar-more');
+  await expect(details).toHaveCount(1);
+  const canvas = page.locator('.chart-pane-main .chart-pane-canvas');
+  const readout = panel(page).locator('.chart-readout');
+  const closed = (await canvas.boundingBox())!;
+  const blockHeight = await readout.evaluate(node => node.clientHeight);
+  await details.locator('summary').click();
+  await expect.poll(async () => (await canvas.boundingBox())!.y).toBe(closed.y);
+  // 浮层完整可见：既在栏内，也在视口内（不靠"顶掉主图"腾位置）。
+  const menu = (await details.locator('.chart-toolbar-actions').boundingBox())!;
+  const rail = (await panel(page).boundingBox())!;
+  expect(menu.x).toBeGreaterThanOrEqual(rail.x - 1);
+  expect(menu.x + menu.width).toBeLessThanOrEqual(rail.x + rail.width + 1);
+  expect(menu.y + menu.height).toBeLessThanOrEqual(viewport.height);
+  // I-03：走到最早一根时读数内容会变长（历史不足提示），但块高与主图位置不动。
+  // 键盘走路会滚动 `.chart-scroll-body`，所以用「视口 y + scrollTop」量**布局**位置。
+  const layoutY = async () => {
+    const scroll = await page.locator('.chart-scroll-body')
+      .evaluate(node => node.scrollTop);
+    return (await canvas.boundingBox())!.y + scroll;
+  };
+  const startY = await layoutY();
+  await graph(page).focus();
+  await page.keyboard.press('Home');
+  await expect.poll(() => readout.evaluate(node => node.scrollHeight))
+    .toBeGreaterThan(blockHeight);
+  expect(await readout.evaluate(node => node.clientHeight)).toBe(blockHeight);
+  expect(Math.abs(await layoutY() - startY)).toBeLessThanOrEqual(1);
+});
+
 interface PerformanceProbe {
   renderStart: number;
   hoverStart: number;

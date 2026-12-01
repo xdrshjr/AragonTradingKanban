@@ -310,9 +310,12 @@ export function ReportPanel(props: ReportPanelProps) {
    * The filter now lives in `sectionsWithBlocks`, where the block ids are derived —
    * so the ids stay aligned with the **document**, not with the filtered list.
    */
+  /** ★A′-1：空态也是**面板**，用与有报告时同一个一级面底色；否则首屏/生成中
+   *  同屏会出现「左栏面板色 + 右栏画布色」两种底色（analysis.md §9.1.3 E-1）。
+   */
   if (!doc || !detail) {
     return (
-      <section aria-label="投研报告" className="flex h-full min-w-0 flex-col bg-[var(--bg-canvas)]">
+      <section aria-label="投研报告" className="flex h-full min-w-0 flex-col bg-[var(--bg-surface-1)]">
         <EmptyReportState
           instrumentName={instrumentName}
           instrumentSymbol={instrumentSymbol}

@@ -266,6 +266,110 @@ test('临时版、降级版与早期质量数据可读，导出绑定所选版�
   }
 });
 
+/**
+ * ★A′/C′ 的两栏同源口径（`docs/diagnoses/kline-panel-style-parity/analysis.md`
+ * §9.3 AC-1…AC-6）。一次取回全部值，避免风格测试里堆十几个 `evaluate`。
+ */
+async function measureParity(page: Page) {
+  return page.evaluate(() => {
+    const workbench = document.querySelector<HTMLElement>('.chart-workbench')!;
+    const report = document.querySelector<HTMLElement>('.report-panel')!;
+    const button = document.querySelector<HTMLElement>('.chart-tool-button')!;
+    // 工具条 DOM 顺序里第一个 `[role="group"]` 就是「K 线周期」Segmented
+    // （`ChartToolbar.tsx:192`），它源码写 `h-6`（24px），所以这里量到的
+    // 是分段控件而不是工具按钮——后者由 AC-2 单独断言。
+    const segment = document.querySelector<HTMLElement>(
+      '.chart-toolbar [role="group"] > button')!;
+    const clear = document.querySelector<HTMLElement>('.chart-studio-clear');
+    const readout = document.querySelector<HTMLElement>('.chart-readout')!;
+    // `--border-control` 是十六进制令牌，`borderTopColor` 已解析成 rgb()，用探针换算。
+    const probe = document.createElement('i');
+    probe.style.borderTop = '1px solid var(--border-control)';
+    document.documentElement.append(probe);
+    const control = getComputedStyle(probe).borderTopColor;
+    probe.remove();
+    const buttonStyle = getComputedStyle(button);
+    return {
+      chartBackground: getComputedStyle(workbench).backgroundColor,
+      reportBackground: getComputedStyle(report).backgroundColor,
+      buttonHeight: button.getBoundingClientRect().height,
+      buttonRadius: buttonStyle.borderTopLeftRadius,
+      buttonFont: buttonStyle.fontSize,
+      buttonBorder: buttonStyle.borderTopColor,
+      controlBorder: control,
+      segmentHeight: segment.getBoundingClientRect().height,
+      clearHeight: clear ? clear.getBoundingClientRect().height : null,
+      borderRight: getComputedStyle(workbench).borderRightWidth,
+      seam: Math.round(report.getBoundingClientRect().left
+        - workbench.getBoundingClientRect().right),
+      clipped: readout.scrollHeight - readout.clientHeight,
+    };
+  });
+}
+
+test('K 线与研报两栏同源：底色、按钮令牌、分段热区与接缝', async ({ page }) => {
+  await page.setViewportSize({ width: 1484, height: 786 });
+  await page.goto(symbol);
+  const chart = page.getByRole('region', { name: 'K 线面板', exact: true });
+  await expect(chart.locator('.chart-readout')).toBeVisible();
+  for (const mode of ['light', 'dark'] as const) {
+    await appearance(page).selectOption(mode);
+    await expect(page.locator('html')).toHaveAttribute('data-theme', mode);
+    const measured = await measureParity(page);
+    // AC-1：左栏是面板，不再自认为是页面底板。
+    expect(measured.chartBackground).toBe(measured.reportBackground);
+    // AC-2：28px / 6px / 12px / --border-control，与右栏 `.report-actions button` 同套。
+    expect(measured.buttonHeight).toBe(28);
+    expect(measured.buttonRadius).toBe('6px');
+    expect(measured.buttonFont).toBe('12px');
+    expect(measured.buttonBorder).toBe(measured.controlBorder);
+    // AC-3：40px 不再压榨几何尺寸，分段控件回到自己声明的 `h-6`（24px）。
+    expect(measured.segmentHeight).toBe(24);
+    // AC-4：副图清除 `×` 回到 13px 级的紧凑热区。先确认它真的在页面上：
+    // 直接写 `null < 20` 会因为 null 被转成 0 而恒真，断言就退化成空断言。
+    expect(measured.clearHeight).not.toBeNull();
+    expect(measured.clearHeight!).toBeLessThan(20);
+    // AC-5：接缝只剩分隔条一条线。
+    expect(measured.borderRight).toBe('0px');
+    expect(measured.seam).toBe(1);
+    // AC-6：3 列读数（栏宽 504px）不再被静默裁切。
+    expect(measured.clipped).toBe(0);
+  }
+});
+
+test('拖到最窄栏宽时读数仍完整可见', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('aragon.layout.v1', JSON.stringify({
+      railPx: 200, klineFraction: 380 / 1240,
+    }));
+  });
+  await page.setViewportSize({ width: 1484, height: 786 });
+  await page.goto(symbol);
+  const chart = page.getByRole('region', { name: 'K 线面板', exact: true });
+  expect((await chart.boundingBox())!.width).toBeCloseTo(380, 0);
+  const measured = await measureParity(page);
+  expect(measured.clipped).toBe(0);
+});
+
+test('粗指针下 K 线按钮保留 40px 触控热区', async ({ browser }) => {
+  const context = await browser.newContext({
+    viewport: { width: 1280, height: 860 }, isMobile: true, hasTouch: true,
+  });
+  const page = await context.newPage();
+  await page.goto(symbol);
+  const chart = page.getByRole('region', { name: 'K 线面板', exact: true });
+  await expect(chart.locator('.chart-toolbar')).toBeVisible();
+  const sizes = await page.evaluate(() => ({
+    button: document.querySelector<HTMLElement>(
+      '.chart-workbench .chart-tool-button')!.getBoundingClientRect().height,
+    segment: document.querySelector<HTMLElement>(
+      '.chart-toolbar [role="group"] > button')!.getBoundingClientRect().height,
+  }));
+  expect(sizes.button).toBeGreaterThanOrEqual(40);
+  expect(sizes.segment).toBeGreaterThanOrEqual(40);
+  await context.close();
+});
+
 test('手机报告的评级与操作均留在报告栏内', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 568 });
   await page.goto(symbol);
@@ -413,8 +517,9 @@ test('图表切换外观后保留画布、选中读数，PNG 使用当前文字�
     expect(await original!.evaluate(node => node.isConnected)).toBe(true);
     await expect(chart.locator('canvas')).toHaveCount(count);
     expect(await readout.allInnerTexts()).toEqual(before);
+    /* ★A′-1：左栏底色随面板改到 `--bg-surface-1`（#ffffff / #121316），导出 PNG 同步。 */
     expect(await sampleChartDownload(page)).toEqual({
-      background: mode === 'light' ? 0xfbfaf7 : 0x0b0c0e,
+      background: mode === 'light' ? 0xffffff : 0x121316,
       text: true, up: true, down: true,
     });
   }
