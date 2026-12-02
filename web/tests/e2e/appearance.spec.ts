@@ -150,6 +150,171 @@ for (const mode of ['dark', 'light'] as const) {
   });
 }
 
+/**
+ * header 右侧三个控件的**几何同源**（`docs/diagnoses/header-action-buttons-style-inconsistent/
+ * analysis.md` §6③ 更正块 + 验收判据 1-7）。
+ *
+ * 这条正是长期缺失的守卫：本 bug 能在 11 个渲染点上存活，就是因为没人量过这三个控件。
+ *
+ * 三个必须照做的细节：
+ * 1. **跑 `/[symbol]`，不是 `/pricing`** —— 后者只渲染 `ThemeSelect` + `UserMenu`
+ *    （`app/pricing/page.tsx:75-76`），`[data-testid="quota-chip"]` 会直接超时。
+ * 2. **显式切深色** —— `--border-strong` 与 `--border-control` 在浅色主题里同为
+ *    `#78857b`（`globals.css:84-85`），描边那条断言在浅色下会假绿。
+ * 3. **聚焦必须走真实键盘 Tab** —— 程序化 `element.focus()` 在 Chromium 里不命中
+ *    `:focus-visible`，那样测出来的"胶囊没塌陷"是假绿，什么也守不住。
+ *
+ * ★hover / 聚焦读数前必须等满 `--dur-fast`：`transition-colors` 进行中读到的还是
+ * 起始色，会把"不一致"误判成"一致"。
+ */
+const CHIPS = {
+  theme: '.theme-select',
+  quota: '[data-testid="quota-chip"]',
+  user: '[data-testid="user-menu-trigger"]',
+} as const;
+
+/** `<label class="theme-select">` 本身不接收焦点，焦点落在它内部的 `<select>` 上。 */
+const CHIP_FOCUS_TARGETS = {
+  theme: '.theme-select select',
+  quota: CHIPS.quota,
+  user: CHIPS.user,
+} as const;
+
+/** 等满一个 `transition-colors`；阈值读自 `--dur-fast`，不写死 120ms。 */
+async function settleTransition(page: Page) {
+  const fast = await page.evaluate(() => getComputedStyle(document.documentElement)
+    .getPropertyValue('--dur-fast').trim());
+  const millis = Number.parseFloat(fast);
+  await page.waitForTimeout((Number.isFinite(millis) ? millis : 120) * 2 + 60);
+}
+
+/**
+ * 把焦点放到某个控件上，并确认它真的处于键盘聚焦态。
+ *
+ * 为什么不用「按 Tab 直到到达」：实测本页按 14 次 Tab 都还在报告正文里打转
+ * （正文的引用角标是按钮），40 次也到不了页头，那样的守卫会自己先超时。
+ * 但也不能只 `focus()`：Chromium 里 `:focus-visible` 是否命中取决于此前的输入模态。
+ * 所以先按一次 Tab 建立键盘模态，再 `focus()`，最后**断言它命中了 `:focus-visible`**
+ * ——没命中就说明测的不是聚焦态，那样的绿是假绿。
+ */
+async function focusByKeyboard(page: Page, selector: string) {
+  await page.keyboard.press('Tab');
+  const target = page.locator(selector);
+  await target.focus();
+  const matched = await target.evaluate(el => el.matches(':focus-visible'));
+  expect(matched, `${selector} 应当处于 :focus-visible 态`).toBe(true);
+}
+
+async function measureChips(page: Page) {
+  return page.evaluate((selectors) => {
+    const read = (selector: string) => {
+      const element = document.querySelector<HTMLElement>(selector);
+      if (!element) return null;
+      const style = getComputedStyle(element);
+      const box = element.getBoundingClientRect();
+      return {
+        height: Math.round(box.height * 100) / 100,
+        width: Math.round(box.width * 100) / 100,
+        radius: style.borderTopLeftRadius,
+        background: style.backgroundColor,
+        border: style.borderTopColor,
+        fontSize: style.fontSize,
+        fontWeight: style.fontWeight,
+      };
+    };
+    return {
+      theme: read(selectors.theme),
+      quota: read(selectors.quota),
+      user: read(selectors.user),
+    };
+  }, CHIPS);
+}
+
+test('header 右侧控件同源：高度、圆角、底色、描边与聚焦/hover 态一致', async ({
+  page, context,
+}) => {
+  await context.addCookies([{
+    name: 'aragon_sid', value: 'appearance-user',
+    url: 'http://127.0.0.1:3010/',
+  }]);
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto(symbol);
+  // 深色是描边那条断言的前提（浅色主题两个令牌同值）。
+  await appearance(page).selectOption('dark');
+  await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark');
+  await settleTransition(page);
+
+  const resting = await measureChips(page);
+  for (const key of ['theme', 'quota', 'user'] as const) {
+    expect(resting[key], key + ' 应当渲染在 header 上').not.toBeNull();
+  }
+  const [theme, quota, user] = [resting.theme!, resting.quota!, resting.user!];
+
+  // 判据 1：28px（= h-7），三者相同。32px 的旧值是本 bug 的核心证据。
+  expect(theme.height).toBe(28);
+  expect(quota.height).toBe(28);
+  expect(user.height).toBe(28);
+  // 判据 2：圆角用**唯一值**断言；">=14px" 的容差会把 14px 中间态放过。
+  expect(new Set([theme.radius, quota.radius, user.radius]).size).toBe(1);
+  // 且三者都不再是 `--radius-sm` 的 6px 圆角矩形——那正是修复前的样子。
+  expect(theme.radius).not.toBe('6px');
+  // 判据 3：底色同为 --bg-surface-2。
+  expect(theme.background).toBe(quota.background);
+  expect(theme.background).toBe(user.background);
+  // 判据 5′：深色主题下描边相等。这条修复前是红的——「今日剩余」是 <a>，
+  // 拿不到 `--border-strong → --border-control` 的重定向，而隔壁「用户」是 <button>。
+  expect(theme.border).toBe(user.border);
+  expect(quota.border).toBe(user.border);
+  // 判据 5 的衍生：三处字号/字重同一档，不再有「一个控件两个字号」。
+  expect(new Set([theme.fontSize, quota.fontSize]).size).toBe(1);
+  expect(theme.fontWeight).toBe(quota.fontWeight);
+
+  // 判据 6：键盘聚焦后圆角仍相等（守 `:focus-visible` 把胶囊压成 6px 的那条无层规则）。
+  for (const selector of Object.values(CHIP_FOCUS_TARGETS)) {
+    await focusByKeyboard(page, selector);
+    await settleTransition(page);
+    const focused = await measureChips(page);
+    const radii = [focused.theme, focused.quota, focused.user].map(row => row?.radius);
+    expect(new Set(radii).size).toBe(1);
+    // 断「没有塌陷」：这条规则要守的回归就是 `:focus-visible` 把胶囊压回 6px。
+    expect(radii).not.toContain('6px');
+    expect(radii.every(radius => radius === radii[0])).toBe(true);
+  }
+
+  // 判据 7：hover 后底色仍相等（守 `.theme-select:hover` 从 --bg-hover 改成
+  // --bg-surface-3；不改这条，鼠标一放上去这一排就又不一样了）。
+  const hovered: string[] = [];
+  for (const selector of Object.values(CHIPS)) {
+    await page.locator(selector).hover();
+    await settleTransition(page);
+    hovered.push(await page.locator(selector)
+      .evaluate(el => getComputedStyle(el).backgroundColor));
+  }
+  expect(new Set(hovered).size).toBe(1);
+});
+
+test('窄屏图标态：.theme-select 为 28×28 且图标不被内距压扁', async ({ page }) => {
+  await page.setViewportSize({ width: 480, height: 800 });
+  await page.goto('/');
+  const measured = await page.locator(CHIPS.theme).evaluate(el => {
+    const box = el.getBoundingClientRect();
+    const icon = el.querySelector('svg')!.getBoundingClientRect();
+    return {
+      width: Math.round(box.width),
+      height: Math.round(box.height),
+      iconWidth: Math.round(icon.width),
+      iconHeight: Math.round(icon.height),
+      padding: getComputedStyle(el).paddingLeft,
+    };
+  });
+  // 判据 4：28×28，且图标仍是 15×15（加了 padding-inline:10px 却不复位 → 图标被压成 6px 宽）。
+  expect(measured.width).toBe(28);
+  expect(measured.height).toBe(28);
+  expect(measured.iconWidth).toBe(15);
+  expect(measured.iconHeight).toBe(15);
+  expect(measured.padding).toBe('0px');
+});
+
 test('按报告实宽在两个断点重排，工具按钮保持完整', async ({ page }, info) => {
   await page.goto('/CN:000001.SZ');
   const panel = page.getByRole('region', { name: '投研报告' });

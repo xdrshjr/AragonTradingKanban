@@ -496,6 +496,12 @@ _api("POST", "/admin/arena/seasons/{season_id}/agents", _AM, public_note="审计
 _api("PATCH", "/admin/arena/agents/{agent_id}", _AM, public_note="进行中放宽风险上限 409")
 _api("DELETE", "/admin/arena/agents/{agent_id}", _AM, public_note="进行中改为停赛，保留历史")
 _api("POST", "/admin/arena/seasons/{season_id}/actions", _AM, public_note="审计 arena.season.transition")
+_api(
+    "POST",
+    "/admin/arena/seasons/{season_id}/reset-clock",
+    _AM,
+    public_note="卡住赛季的唯一出口（不放宽 running->archived），审计 arena.season.transition",
+)
 _api("POST", "/admin/arena/seasons/{season_id}/tick", _AM, public_note="审计 arena.tick.manual")
 _api(
     "POST",

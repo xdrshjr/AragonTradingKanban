@@ -7,6 +7,7 @@ the chain without special cases: ``search`` / ``bars`` / ``quote`` /
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from enum import StrEnum
@@ -65,6 +66,23 @@ class BarRow:
     close: float
     volume: float = 0.0
     amount: float | None = None
+
+
+def is_usable_bar(bar: BarRow) -> bool:
+    """A bar whose four prices and volume can be used to compute money.
+
+    This is the **single** usability predicate for every consumer that turns a
+    provider row into a number: `quant.series.build_series()` drops bad candles
+    with it, and the arena refuses to trade or revalue on a row that fails it.
+
+    Deliberately narrower than `series_validation.row_violation()`: that one also
+    checks the OHLC *envelope*, which is a chart contract. A qfq-adjusted row can
+    legitimately close a hair above its own high (measured: one row out of the
+    10,314 production `1d/qfq` rows), and treating that as corrupt would throw
+    away real prices.
+    """
+    prices = (bar.open, bar.high, bar.low, bar.close)
+    return all(math.isfinite(p) and p > 0 for p in prices) and math.isfinite(bar.volume)
 
 
 @dataclass(slots=True)

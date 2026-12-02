@@ -160,6 +160,13 @@ body {
   border-radius: var(--radius-sm);
 }
 
+/* 胶囊控件聚焦时保持胶囊：上面的 `:focus-visible` 会把圆角压成 `--radius-sm`。
+   必须写成无层规则——Tailwind 的 `focus-visible:rounded-full` 落在 `@layer utilities` 里，
+   而无层作者样式永远赢它（与书写顺序无关），加在组件上会静默失效。
+   值必须与 `rounded-full` 的编译结果逐字相同（`2147483647px`，计算值 `3.35544e+07px`），
+   否则聚焦瞬间会与静止态"同形而不同值"，几何断言读得出来。 */
+:where(a, button).rounded-full:focus-visible { border-radius: 2147483647px; }
+
 [data-input-field]:focus-visible,
 .theme-select select:focus-visible {
   outline: none;
@@ -182,24 +189,32 @@ body {
   flex: none;
   align-items: center;
   justify-content: center;
-  min-height: 32px;
+  min-height: 28px;
+  padding-inline: 10px;
   border: 1px solid var(--border-control);
-  border-radius: var(--radius-sm);
-  background: var(--bg-surface-1);
+  /* 与 Tailwind 的 `rounded-full` **同一个值**（v4 编译成 2147483647px）。
+     写 999px 视觉上同样是胶囊，但 `getComputedStyle` 会算成 `999px`，
+     与相邻 pill 的 `3.35544e+07px` 不同源——几何断言会红，也会掩盖将来
+     "以为改了其实没改"的漂移。 */
+  border-radius: 2147483647px;
+  background: var(--bg-surface-2);
   color: var(--text-secondary);
+  font-size: 11.5px;
+  font-weight: 500;
 }
-.theme-select:hover { background: var(--bg-hover); }
-.theme-select svg { pointer-events: none; margin-inline: 7px 0; }
+.theme-select:hover { background: var(--bg-surface-3); }
+.theme-select svg { pointer-events: none; margin-inline: 0 6px; }
 .theme-select select {
   align-self: stretch;
   cursor: pointer;
   background: transparent;
-  padding: 0 4px;
-  font-size: 12px;
+  padding: 0;
+  font-size: inherit;
+  font-weight: inherit;
 }
 .theme-select option { background: var(--bg-surface-1); }
 @media (max-width: 639px) {
-  .theme-select { width: 32px; height: 32px; }
+  .theme-select { width: 28px; height: 28px; min-height: 28px; padding-inline: 0; }
   .theme-select svg { margin: 0; }
   .theme-select select { position: absolute; inset: 0; width: 100%; opacity: 0; }
 }

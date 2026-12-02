@@ -7,15 +7,31 @@ import logging
 import re
 import sys
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any
 
 request_id_var: contextvars.ContextVar[str] = contextvars.ContextVar("request_id", default="-")
+
+#: 请求 id 的形状：允许客户端沿用（端到端串联需要），但只接受安全字符与有界长度。
+#: 它会原样进日志行、响应体 `requestId` 与 `X-Request-Id` 头 —— 超长（PG 报错）、
+#: 含换行（日志注入 / 响应头注入）都是真实的坏输入，所以形状不合规就丢弃重生成，
+#: 而不是"引用客户端给的字符串"。定义放在本模块，是因为 id 的**消费方**是这里的
+#: 格式化器：形状与它放在一起，`main.py`（生产）与 `errors.py`（兜底）才不会各写一份。
+REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
 
 _CONFIGURED = False
 
 
 class KeyValueFormatter(logging.Formatter):
-    """`ts=… level=info logger=… request_id=… msg="…" key=value …`"""
+    """`ts=… level=info logger=… request_id=… msg="…" key=value …`
+
+    ★本轮修正：`format()` 过去**从不**输出 `exc_info` —— `logger.exception(...)`
+    与未捕获异常（`errors._unhandled_handler`）的栈帧全部被静默丢弃，生产上
+    一次 500 只能看到 `unhandled error path=…` 一行，排障等于闭着眼睛
+    （本轮就是这么被卡住的：`POST /actions {settle, force}` 500 而日志无栈）。
+    栈帧是运维唯一可检索的第一现场，必须落下来。
+    """
 
     def format(self, record: logging.LogRecord) -> str:
         base = (
@@ -25,10 +41,20 @@ class KeyValueFormatter(logging.Formatter):
         )
         message = record.getMessage()
         extras = getattr(record, "kv", None)
-        if extras:
-            rendered = " ".join(f"{key}={value}" for key, value in extras.items())
-            return f'{base} msg="{message}" {rendered}'
-        return f'{base} msg="{message}"'
+        rendered = (
+            f'{base} msg="{message}" ' + " ".join(f"{key}={value}" for key, value in extras.items())
+            if extras
+            else f'{base} msg="{message}"'
+        )
+        return rendered + self._exception(record)
+
+    def _exception(self, record: logging.LogRecord) -> str:
+        """把栈帧附在结构化行之后（多行，缩进 4 格，便于 grep `Traceback`）。"""
+        if not record.exc_info:
+            return ""
+        text = self.formatException(record.exc_info)
+        indented = "\n".join(f"    {line}" for line in text.splitlines())
+        return f"\n{indented}"
 
     def formatException(self, ei: Any) -> str:  # noqa: N802 - stdlib signature
         return "\n" + super().formatException(ei)
@@ -112,6 +138,27 @@ def configure_logging(level: str = "INFO") -> None:
 
 def get_logger(name: str) -> logging.Logger:
     return logging.getLogger(f"aragon.{name}")
+
+
+@contextmanager
+def keep_root_logging() -> Iterator[None]:
+    """包住"会改写 root 日志配置"的调用（进程内 Alembic 迁移）。
+
+    `logging.config.fileConfig()` 会把 root 的 **handler 整组换掉**、级别降到它自己
+    ini 里写的值（这里是 WARNING）。`disable_existing_loggers=False` 只保住 logger
+    本体，救不了 handler 与级别 —— 于是迁移之后整条日志通道静音（生产实测：9.5 小时
+    460 行日志全停在迁移中途，`startup complete` 一条都没有）。
+
+    这里选择**快照/恢复**而不是"迁移后再 configure 一次"：恢复不会误伤宿主注入的
+    handler（journald、测试的 `caplog`、APM），而重新配置会把它们一起清掉。
+    """
+    root = logging.getLogger()
+    handlers, level = list(root.handlers), root.level
+    try:
+        yield
+    finally:
+        root.handlers = handlers
+        root.setLevel(level)
 
 
 def log_kv(logger: logging.Logger, level: int, message: str, **kv: Any) -> None:

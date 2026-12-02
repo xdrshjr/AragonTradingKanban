@@ -28,6 +28,92 @@ def _normalize_symbol(symbol: str) -> str:
     return symbol.strip().upper()
 
 
+#: 东财 A 股日线抓取函数的名字，**新名在前**。akshare 1.20 把 `stock_zh_a_hist`
+#: 改成了 `stock_zh_a_hist_em` 并删掉了旧名：生产宿主机上 `getattr(ak,
+#: "stock_zh_a_hist")` 直接是 `None`，于是整条 A 股行情链在主数据源上 100% 失效
+#: （D3）。按名字逐个 `getattr` 而不是写死一个，两边都能跑，也不会在下次改名时
+#: 静默变成 `AttributeError`。
+_HIST_BARS_FUNCS: tuple[str, ...] = ("stock_zh_a_hist_em", "stock_zh_a_hist")
+
+#: 逐行都必须有值的列（`amount` 不在内：东财偶尔不给成交额，但它不参与算钱）。
+_HIST_PRICE_COLUMNS: tuple[str, ...] = ("open", "high", "low", "close", "volume")
+
+#: 抓回来的表必须有这几列才谈得上算钱。缺任何一列就整表报错，不猜、不填 0：
+#: 改名通知里明确写了"参数与返回的列也可能有调整"（E-11）。
+_HIST_REQUIRED_COLUMNS: tuple[str, ...] = ("date", *_HIST_PRICE_COLUMNS)
+
+#: 列名的中文/英文别名：上游中英文两套表结构都存在。
+_HIST_COLUMN_ALIASES: dict[str, tuple[str, ...]] = {
+    "date": ("日期", "date", "Date"),
+    "open": ("开盘", "open", "Open"),
+    "high": ("最高", "high", "High"),
+    "low": ("最低", "low", "Low"),
+    "close": ("收盘", "close", "Close"),
+    "volume": ("成交量", "volume", "Volume"),
+    "amount": ("成交额", "amount", "Amount"),
+}
+
+
+def _hist_bars_func(ak: Any) -> Callable[..., Any]:
+    """取东财日线抓取函数（新名优先），一个都没有就按"依赖不可用"处理。"""
+    for name in _HIST_BARS_FUNCS:
+        func = getattr(ak, name, None)
+        if callable(func):
+            return func
+    raise ProviderUnavailable(
+        f"akshare 无 {'/'.join(_HIST_BARS_FUNCS)}（版本 {getattr(ak, '__version__', '?')}）"
+    )
+
+
+def _cell(item: Any, key: str) -> Any:
+    """按别名表取一格；NaN 视同缺失（否则 `float(nan)` 会一路走到算钱路径）。"""
+    for name in _HIST_COLUMN_ALIASES[key]:
+        value = item.get(name)
+        if value is not None and value == value:  # NaN != NaN
+            return value
+    return None
+
+
+def _assert_hist_columns(frame: Any, symbol: str) -> None:
+    columns = {str(column) for column in getattr(frame, "columns", [])}
+    missing = [
+        key
+        for key in _HIST_REQUIRED_COLUMNS
+        if not any(alias in columns for alias in _HIST_COLUMN_ALIASES[key])
+    ]
+    if missing:
+        raise ProviderUnavailable(
+            f"akshare 日线返回列不符（{symbol}）: 缺 {missing}，实得 {sorted(columns)[:12]}"
+        )
+
+
+def _hist_bar_row(item: Any) -> BarRow | None:
+    """一行原始记录 → `BarRow`；任一必需格缺失/坏掉就返回 `None`（**不填 0**）。
+
+    填 0 会把"这一天没有数"伪装成"这只股票 0 元成交"：0 价在竞技台是**合法买价**
+    （`is_usable_bar` 才会拒绝 p<=0，可比方不该指望下游兜底），而行情栏会把 0 画成
+    一根贴地的蜡烛。整行丢弃与 `yfinance_provider.bars()` 同一口径。
+    """
+    trade_date = _cell(item, "date")
+    prices = [_cell(item, key) for key in _HIST_PRICE_COLUMNS]
+    if trade_date is None or any(value is None for value in prices):
+        return None
+    try:
+        moment = datetime.fromisoformat(str(trade_date)[:10]).replace(hour=7, tzinfo=UTC)
+    except ValueError:  # 上游偶尔给 "2026-12-01 00:00:00+08:00" 之外的怪格式
+        return None
+    amount = _cell(item, "amount")
+    return BarRow(
+        ts=int(moment.timestamp()),
+        open=float(prices[0]),
+        high=float(prices[1]),
+        low=float(prices[2]),
+        close=float(prices[3]),
+        volume=float(prices[4]),
+        amount=float(amount) if amount is not None else None,
+    )
+
+
 #: `news()` fans out three upstream calls and answers with whatever has arrived by its deadline.
 #: Measured on 2026-11-25 (E-RD-1..3): 东财新闻 3–5 s, 巨潮公告 ≈10 s, 东财研报 17–29 s. A single
 #: shared budget therefore cannot wait for everything — a slow call must not take the fast ones
@@ -218,13 +304,14 @@ class AkshareProvider:
         if timeframe != "1d":
             return []
         ak = self._ak()
+        fetch = _hist_bars_func(ak)
         clean = _normalize_symbol(symbol)
         code, _, suffix = clean.partition(".")
         if suffix not in ("SH", "SZ"):
             raise ProviderError(ProviderErrorKind.notfound, f"{symbol} is not an A-share", provider=self.name)
         start = datetime.fromtimestamp(start_ts, tz=UTC).strftime("%Y%m%d")
         try:
-            frame = ak.stock_zh_a_hist(
+            frame = fetch(
                 symbol=code,
                 period="daily",
                 start_date=start,
@@ -235,21 +322,16 @@ class AkshareProvider:
             raise ProviderError(ProviderErrorKind.network, str(exc)[:200], provider=self.name) from exc
         if frame is None or len(frame) == 0:
             raise ProviderError(ProviderErrorKind.notfound, f"no bars for {symbol}", provider=self.name)
+        # 逐列核对：改名往往连带改列名，静默读 `item.get(..., 0)` 会把整张表变成 0 价。
+        _assert_hist_columns(frame, symbol)
 
-        rows: list[BarRow] = []
-        for _, item in frame.iterrows():
-            trade_date = item.get("日期") or item.get("date")
-            moment = datetime.fromisoformat(str(trade_date)[:10]).replace(hour=7, tzinfo=UTC)
-            rows.append(
-                BarRow(
-                    ts=int(moment.timestamp()),
-                    open=float(item.get("开盘", 0) or 0),
-                    high=float(item.get("最高", 0) or 0),
-                    low=float(item.get("最低", 0) or 0),
-                    close=float(item.get("收盘", 0) or 0),
-                    volume=float(item.get("成交量", 0) or 0),
-                    amount=float(item["成交额"]) if item.get("成交额") is not None else None,
-                )
+        rows = [
+            row for row in (_hist_bar_row(item) for _, item in frame.iterrows()) if row is not None
+        ]
+        if not rows:
+            raise ProviderUnavailable(
+                f"akshare 日线逐行核对后无可用行（{symbol}）: 实得 {len(frame)} 行，"
+                f"列 {sorted(map(str, frame.columns))[:12]}"
             )
         return rows
 

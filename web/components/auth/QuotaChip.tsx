@@ -15,9 +15,9 @@ export interface QuotaChipProps {
 }
 
 const TONES = {
-  neutral: 'border-[var(--border-strong)] bg-[var(--bg-surface-2)] text-[var(--text-secondary)]',
-  warn: 'border-[var(--warn)]/40 bg-[var(--warn-weak)] text-[var(--warn)]',
-  danger: 'border-[var(--danger)]/40 bg-[var(--danger-weak)] text-[var(--danger)]',
+  neutral: 'border-[var(--border-control)] bg-[var(--bg-surface-2)] text-[var(--text-secondary)] hover:bg-[var(--bg-surface-3)]',
+  warn: 'border-[var(--warn)]/40 bg-[var(--warn-weak)] text-[var(--warn)] hover:brightness-110',
+  danger: 'border-[var(--danger)]/40 bg-[var(--danger-weak)] text-[var(--danger)] hover:brightness-110',
 } as const;
 
 /**
@@ -44,7 +44,7 @@ export function QuotaChip({ className, showUnlimited = false }: QuotaChipProps) 
   const tone = view.exhausted ? 'danger' : view.low ? 'warn' : 'neutral';
   const classes = cn(
     'inline-flex h-7 items-center gap-1.5 rounded-full border px-2.5 text-[11.5px] font-medium leading-none whitespace-nowrap',
-    'transition-colors duration-[var(--dur-fast)] hover:brightness-110',
+    'transition-colors duration-[var(--dur-fast)]',
     TONES[tone],
     className,
   );

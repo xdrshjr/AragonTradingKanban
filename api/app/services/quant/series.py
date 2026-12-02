@@ -2,10 +2,9 @@
 
 from __future__ import annotations
 
-import math
 from dataclasses import dataclass
 
-from ..market_data.base import BarRow, _session_date
+from ..market_data.base import BarRow, _session_date, is_usable_bar
 
 
 @dataclass(frozen=True, slots=True)
@@ -31,8 +30,8 @@ class PriceSeries:
 
 
 def _usable(bar: BarRow) -> bool:
-    prices = (bar.open, bar.high, bar.low, bar.close)
-    return all(math.isfinite(p) and p > 0 for p in prices) and math.isfinite(bar.volume)
+    """Backwards-compatible alias: the predicate itself lives in `market_data.base`."""
+    return is_usable_bar(bar)
 
 
 def build_series(bars: list[BarRow], market: str | None = None) -> PriceSeries:

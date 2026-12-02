@@ -55,6 +55,12 @@ COSTS: dict[str, CostModel] = {
 #: 无法识别的市场按最保守的 CN 成本处理。
 DEFAULT_MARKET = "CN"
 
+#: `limit_threshold()` 的档位比**真实**涨跌停少算的幅度：9.8% 对 10%、19.8% 对 20%、
+#: 29.8% 对 30%、4.8% 对 5% —— 统一 0.2 个百分点。这个偏移是**有意**的（阈值用来判
+#: "是不是一字板"时宁可少判），但任何**反推价格带**的调用方（撮合带外拒绝、估值层比价）
+#: 都必须把它加回去，否则真实的一字涨停 / 跌停会被判越界。
+LIMIT_CONSERVATIVE_MARGIN = 0.002
+
 _ST_NAME = re.compile(r"^[*S]*ST", re.IGNORECASE)
 
 

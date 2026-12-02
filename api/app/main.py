@@ -18,7 +18,6 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
-import re
 import sys
 import time
 import uuid
@@ -33,7 +32,13 @@ from . import __version__
 from .config import get_settings
 from .db.session import SessionLocal, engine, fts_available
 from .errors import AppError, register_exception_handlers
-from .logging import configure_logging, get_logger, request_id_var
+from .logging import (
+    REQUEST_ID_PATTERN,
+    configure_logging,
+    get_logger,
+    keep_root_logging,
+    request_id_var,
+)
 from .routers import (
     admin,
     admin_billing,
@@ -110,7 +115,8 @@ CAPABILITY_RETRY_SECONDS = 10.0
 
 #: ★v15（RV-12）：入站 `X-Request-Id` 只有匹配它才被沿用，否则丢弃重生成。它会进日志与
 #: `audit_log.request_id`——超长（PG 报错）、含换行（日志注入）都是真实的坏输入。
-REQUEST_ID_PATTERN = re.compile(r"^[A-Za-z0-9_-]{1,32}$")
+#: ★复核：形状定义已上移到 `logging.py`（它与 `request_id_var` 的消费方在一起），
+#: 这里仍然叫同一个名字，`main.REQUEST_ID_PATTERN` 依旧可读。
 
 #: 带身份的响应族：`Cache-Control: private, no-store`（§24.3.2(a)）。
 _PRIVATE_PREFIXES = (
@@ -345,7 +351,11 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         logger.error("startup: 子进程不可用 (%s)；生成将被拒绝，请去掉 --reload", loop_reason)
 
     try:
-        run_migrations()
+        # ★D7：进程内跑迁移时，`alembic` 的 `fileConfig()` 会换掉 root handler 并把
+        # 级别降到 WARNING ⇒ 迁移之后整条日志通道静音（生产实测 460 行日志、0 条
+        # `startup complete`、500 无栈、无 access 行）。快照/恢复 root 日志配置。
+        with keep_root_logging():
+            run_migrations()
     except Exception:  # pragma: no cover - misconfigured deploy
         logger.exception("数据库迁移失败")
         raise
@@ -368,6 +378,24 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         session.commit()
         # 研究流程图：迁移之后保证"永远有一个可编译的默认"（内置模板，幂等；失败只记日志）。
         workflow_service.ensure_builtin(session)
+        # ★R5：演示赛季播种。**顺序是方案的一部分** —— 价格护栏（撮合带外拒绝 +
+        # 估值层比价 + 禁 synthetic）必须先上线，否则播下去的赛季会把 ×53 的荒谬
+        # 数字直接推给观众（diagnoses/arena-prod-unusable §10.5 第 5 条）。
+        if settings.arena_seed_demo:
+            try:
+                from .services.arena import seed as arena_seed
+
+                seeded, created = arena_seed.seed_demo_season(session)
+                session.commit()
+                logger.info(
+                    "arena seed: %s slug=%s id=%s",
+                    "created" if created else "already-present",
+                    seeded.slug,
+                    seeded.id,
+                )
+            except Exception:  # pragma: no cover - 播种失败不拒绝启动
+                logger.exception("竞技台演示赛季播种失败（不影响启动）")
+                session.rollback()
         recovered = get_manager().recover_interrupted(session)
         if recovered:
             logger.warning("启动恢复：%s 个中断的 run 已标记 failed(interrupted)", recovered)
@@ -510,6 +538,12 @@ def create_app() -> FastAPI:
         supplied = request.headers.get("x-request-id", "")
         # RV-12：客户端给的 id 只有形状合规才沿用。
         request_id = supplied if REQUEST_ID_PATTERN.fullmatch(supplied) else uuid.uuid4().hex[:16]
+        # ★R7′（E-4）：`request.state` 是 contextvar 之外的第二份记录。未处理异常会沿
+        # 用户中间件**向外**抛出，`finally` 先把 `request_id_var` 还原成默认值 "-"，
+        # 之后最外层 `ServerErrorMiddleware` 才渲染 500 —— 它读不到这个 id，日志里
+        # 也搜不到（`logging.py` 的格式化器读的是同一个 contextvar）。
+        # 所以必须在这里留一份不随 contextvar 出栈而消失的副本。
+        request.state.request_id = request_id
         token_handle = request_id_var.set(request_id)
         started = time.perf_counter()
         try:

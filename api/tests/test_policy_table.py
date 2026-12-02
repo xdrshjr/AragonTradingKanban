@@ -266,11 +266,14 @@ def test_pending_routes_are_only_the_me_and_admin_families() -> None:
     #   `leaderboard/all-time`）
     # + 后台 14 条（迭代 1 的 10 条 + 迭代 2 的 `clone` / `symbols:import` /
     #   `params:validate` / `preview`）。
-    assert len(POLICIES) == 189
+    # ★第三轮（docs/diagnoses/arena-prod-deploy-readiness REV-C/C4）：189 → 190，+1 条 =
+    # `POST /admin/arena/seasons/{season_id}/reset-clock`（卡住赛季的**唯一**出口；
+    #   刻意不放宽 `running -> archived`，否则绕过"必须先结算"的 AC-A12）。
+    assert len(POLICIES) == 190
     # `/admin` 由 67 → 73（+ 6 条）→ 74（+1 条健康卡）→ 84（+10 条竞技台后台）
-    #   → 88（+4 条竞技台运营四能力）；
+    #   → 88（+4 条竞技台运营四能力）→ 89（+1 条 `reset-clock`）；
     # `/billing` 独立一族 16 条（13 用户侧 + 3 回调）；`/arena` 独立一族 19 条。
-    families = {"me": 4, "admin": 88, "auth": 14, "billing": 16, "arena": 19}
+    families = {"me": 4, "admin": 89, "auth": 14, "billing": 16, "arena": 19}
     for family, expected in families.items():
         assert len([key for key in POLICIES if key[1].startswith(f"/api/v1/{family}/")]) == expected, family
 

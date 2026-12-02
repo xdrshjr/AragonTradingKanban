@@ -158,6 +158,12 @@ Step '远程执行 ops/deploy.sh'
 $flags = @()
 if ($SkipSrc) { $flags += '--no-src' }
 if ($SkipWeb) { $flags += '--no-web' }
+# ★D8：把本地的提交号带给服务器，落成 /opt/aragon-trading/VERSION ——
+# `/api/v1/health` 会读它，于是"线上是哪个提交"不再只能靠 sha256 反推。
+$commit = 'unknown'
+try { $commit = (& git rev-parse --short HEAD 2>$null).Trim() } catch { $commit = 'unknown' }
+if (-not $commit) { $commit = 'unknown' }
+$flags += "--commit=$commit"
 $flagStr = ($flags -join ' ')
 & ssh @sshOpts $SshHost "bash /opt/aragon-trading/ops/deploy.sh $flagStr"
 if ($LASTEXITCODE -ne 0) { throw '远程部署失败（看上面输出）' }

@@ -1415,6 +1415,9 @@ export interface HealthResponse {
   version: string;
   db: string;
   uptimeSec: number;
+  /** 部署期写下的版本指纹（`VERSION`）；`null` = 不知道，不要编造。 */
+  commit?: string | null;
+  build?: string | null;
 }
 
 /* ── 用户与权限（★X6 / spec §24.5）──────────────────────────────────────────── */
@@ -2368,6 +2371,12 @@ export interface ArenaHealth {
   commentaryDegradedRatio: number;
   tokenBudget: number;
   tokensUsed: number;
+  /**
+   * 演示赛季的起点回填天数（C6 / `ARENA_SEED_BACKFILL_DAYS`）。
+   *
+   * 运维用它回答"排行榜的起点为什么在 20 天前"；0 = 未回填（旧行为，首日结构性零成交）。
+   */
+  seedBackfillDays: number;
   seasons: Record<string, unknown>[];
   /** spec §13.8 的八项指标，按赛季一条。 */
   metrics?: ArenaSeasonHealthMetrics[];

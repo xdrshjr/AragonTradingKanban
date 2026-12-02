@@ -14,7 +14,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from .logging import get_logger, request_id_var
+from .logging import REQUEST_ID_PATTERN, get_logger, request_id_var
 
 logger = get_logger("errors")
 
@@ -661,13 +661,25 @@ def register_exception_handlers(app: FastAPI) -> None:
 
     @app.exception_handler(Exception)
     async def _unhandled_handler(request: Request, exc: Exception) -> JSONResponse:
+        # ★R7′（E-4）：本处理器由最外层 ServerErrorMiddleware 调用，用户中间件的
+        # `finally` 早已把 `request_id_var` 还原成 "-"，于是响应体里是 `requestId:"-"`
+        # 而日志里连这个 "-" 都搜不到（两边读同一个 contextvar）。
+        # 处理顺序必须是"**先 set 再 log**"：先恢复 id，再记栈，最后把它同时写进
+        # 响应体与 `X-Request-Id`，这样 `journalctl | grep <id>` 一定能搜到这条栈。
+        request_id = getattr(request.state, "request_id", "")
+        if not request_id:
+            # 走到这里说明异常早于中间件（例如 ASGI 装配期）。此时只能看客户端给的头，
+            # 而它会被原样写进**响应头**：形状不合规就退回 "-"，不引用外部输入。
+            supplied = request.headers.get("x-request-id", "")
+            request_id = supplied if REQUEST_ID_PATTERN.fullmatch(supplied) else "-"
+        request_id_var.set(request_id)
         logger.exception("unhandled error path=%s", request.url.path)
         err = AppError(message="服务器内部错误")
         # ★v16（RV-Y7）：本处理器由最外层 ServerErrorMiddleware 调用，用户中间件加的头到不了它。
         return JSONResponse(
             status_code=err.status_code,
             content=err.envelope(),
-            headers={"X-Content-Type-Options": "nosniff"},
+            headers={"X-Content-Type-Options": "nosniff", "X-Request-Id": request_id},
         )
 
 
