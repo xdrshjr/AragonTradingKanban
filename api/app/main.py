@@ -45,6 +45,7 @@ from .routers import (
     agent,
     arena,
     arena_admin,
+    arena_admin_ops,
     arena_insights,
     asks,
     auth,
@@ -649,6 +650,10 @@ def create_app() -> FastAPI:
     # 两条 router 都只依赖策略表，挂载顺序无字面量冲突（`/arena/...` 与 `/admin/arena/...`）。
     app.include_router(arena.router, prefix=api_prefix, dependencies=gated)
     app.include_router(arena_admin.router, prefix=api_prefix, dependencies=gated)
+    # 运营四能力 + `seasons:seed-demo`（spec §3.7）：`arena_admin.py` 补完 readiness 与
+    # 开赛前四列后已越过 800 行阈值（`CLAUDE.md` 二）。只搬不改，前缀与策略表键
+    # (method, path) 都不变；载荷形状另见 `services/arena/admin_payload.py`。
+    app.include_router(arena_admin_ops.router, prefix=api_prefix, dependencies=gated)
     # 迭代 2 的复盘接口（归因/回放/结算结果/跨赛季榜，spec §15.1）。单独一个 router
     # 是因为 `arena.py` 已到 830 行：复盘是独立的一族只读语义，不该挤进 SSE 那个文件。
     app.include_router(arena_insights.router, prefix=api_prefix, dependencies=gated)

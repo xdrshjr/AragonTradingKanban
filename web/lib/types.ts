@@ -2489,14 +2489,20 @@ export interface ArenaAllTimeBoard {
 
 export interface ArenaSeasonCreateBody {
   name: string;
+  slug?: string;
   startsAt: number;
   endsAt: number;
   initialCapital?: number;
+  baseCurrency?: string;
   benchmarkKind?: 'equal_weight' | 'symbol';
   benchmarkSymbol?: string | null;
   feeProfile?: Record<string, number | string>;
   scoring?: { return: number; sharpe: number; maxdd: number };
   params?: Record<string, unknown>;
+  /** 口径三列（spec §13.4）：后端 `ArenaSeasonCreate` 早就支持，前端类型此前没跟上。 */
+  allowShort?: boolean;
+  decisionTiming?: 'next_open' | 'close';
+  staleDaysLimit?: number;
 }
 
 export interface ArenaSeasonPatchBody {
@@ -2506,6 +2512,15 @@ export interface ArenaSeasonPatchBody {
   scoring?: { return: number; sharpe: number; maxdd: number };
   feeProfile?: Record<string, number | string>;
   params?: Record<string, unknown>;
+  /** 口径三列：只在 `scheduled` 可改（否则 409 `arena_season_param_locked`）。 */
+  allowShort?: boolean;
+  decisionTiming?: 'next_open' | 'close';
+  staleDaysLimit?: number;
+  /** 开赛前四列（spec §3.5）：非 `scheduled` 携带任一 ⇒ 409 `arena_season_field_locked`。 */
+  startsAt?: number;
+  initialCapital?: number;
+  benchmarkKind?: 'equal_weight' | 'symbol';
+  benchmarkSymbol?: string | null;
 }
 
 export interface ArenaSymbolsBody {
@@ -2571,7 +2586,49 @@ export interface ArenaAdminAgent {
   persona: string;
   model: string;
   status: string;
+  /** ★v2（V-02）：后端 `_agent_payload` 一直在发，前端类型此前漏了。 */
+  avatarColor: string;
+  /** ★v2（V-02）：同上（选手的确定性随机种子）。 */
+  seed: number;
+  /** 选手参数（`max_position_pct` / `strategy` …）。风险上限的**唯一真源**。 */
+  params: Record<string, unknown>;
+  /** 扁平自 `params.max_position_pct`，缺省 0.25。仅为"缺 params 时"的兜底。 */
   maxPositionPct: number;
+}
+
+/** 开赛前检查的一项（spec §3.3 / §5.1）。`checks` 顺序由服务端固定，前端不排序。 */
+export interface ArenaReadinessCheck {
+  key: 'universe' | 'agents' | 'startsAt' | 'dataEnd';
+  ok: boolean;
+  /** `universe`/`agents` 恒为整数；`dataEnd` 在池内没有 bar 时为 `null`。 */
+  value: number | null;
+  limit: number | null;
+  hint: string;
+}
+
+export interface ArenaReadiness {
+  seasonId: string;
+  /** `universe.ok and agents.ok` —— `startsAt` / `dataEnd` 只提示不拦。 */
+  ready: boolean;
+  checks: ArenaReadinessCheck[];
+}
+
+/** 播种演示赛季的请求（全部可选，幂等键是 `slug`）。 */
+export interface ArenaSeedDemoRequest {
+  name?: string;
+  slug?: string;
+  days?: number;
+  backfillDays?: number;
+  symbols?: string[];
+}
+
+export interface ArenaSeedDemoResult {
+  season: ArenaAdminSeason;
+  /** `false` = slug 命中既有赛季（重复点击不污染生产）。 */
+  created: boolean;
+  /** 默认池里解析不到 `instruments` 的裸代码（正常结果，不是失败）。 */
+  skippedSymbols: string[];
+  backfillDays: number;
 }
 
 export interface ArenaAdminSeason extends ArenaSeasonSummary {
@@ -2580,4 +2637,10 @@ export interface ArenaAdminSeason extends ArenaSeasonSummary {
   params: Record<string, unknown>;
   agents: ArenaAdminAgent[];
   universe: ArenaSymbol[];
+  /** 口径三列（列是唯一真源，不进 `params`）：`allowShort` 后端发的是 `0/1`。 */
+  allowShort: number;
+  decisionTiming: string;
+  staleDaysLimit: number;
+  /** `1` = 可比口径（`decision_timing == 'next_open'`），由服务端派生。 */
+  comparable: number;
 }

@@ -527,6 +527,18 @@ _api(
     _AM,
     public_note="影子试跑零副作用（AC-A33），独立沙箱库",
 )
+_api(
+    "GET",
+    "/admin/arena/seasons/{season_id}/readiness",
+    _AM,
+    public_note="开赛前检查：标的池/选手/开赛时刻/行情末端，四项只读",
+)
+_api(
+    "POST",
+    "/admin/arena/seasons:seed-demo",
+    _AM,
+    public_note="播种演示赛季（幂等 slug），审计 arena.season.seed_demo",
+)
 _api("GET", "/admin/arena/health", _AM, public_note="含 commentaryDegradedRatio（R-18）")
 
 

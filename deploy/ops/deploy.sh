@@ -22,6 +22,14 @@ for arg in "$@"; do
   esac
 done
 
+#: 把"本次要跑的这份脚本"装到 $DIR/ops/，否则服务器上的副本会永远停在第一次
+#: 手工放置的那一版：实测踩过 —— 新版脚本支持 `--commit=`，而 `/opt/aragon-trading/
+#: ops/deploy.sh` 是旧的，于是"发版脚本不认识自己新加的旗标"，整次发版在
+#: `未知参数: --commit=…` 上失败，而本地 tarball 都已经上传完了。
+if [ -f "$TMP/deploy.sh" ]; then
+  mkdir -p "$DIR/ops"
+  install -m 0755 "$TMP/deploy.sh" "$DIR/ops/deploy.sh"
+fi
 #: 部署的源码提交（由 `deploy/deploy.ps1` 从 `git rev-parse --short HEAD` 传入）。
 #: 缺省 `unknown`：宁可说不知道，也不要编一个看起来像真的指纹。
 COMMIT="${COMMIT:-unknown}"
@@ -195,6 +203,9 @@ need = (
     "/api/v1/capabilities",
     "/api/v1/instruments",
     "/api/v1/runs/{run_id}",          # 裸 /runs 的 POST 是 include_in_schema=False
+    # 竞技台后台的开赛前检查（docs/plans/arena-admin-console §3.7）：部署自检顺带
+    # 证明"新路由真的挂上了"。只加只读那一条，避免把写端点也变成上线门槛。
+    "/api/v1/admin/arena/seasons/{season_id}/readiness",
 )
 missing = [p for p in need if p not in paths]
 if missing:

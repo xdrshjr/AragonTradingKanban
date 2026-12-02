@@ -155,6 +155,14 @@ if (-not $SkipWeb) {
 
 # ── 4. 远程落盘 ─────────────────────────────────────────────────────────────
 Step '远程执行 ops/deploy.sh'
+# ★ 上传**本次提交里的** deploy.sh 并执行它，而不是 `/opt/aragon-trading/ops/deploy.sh`。
+#   服务器上那份是上一次部署留下的（首次是手工放的），于是"新脚本支持新旗标、而跑的
+#   是旧脚本"会让整次发版在 `未知参数: --commit=…` 上失败 —— 实测踩过，而且本地
+#   tarball 那时已经上传完了。deploy.sh 自己会把这一份装到 $DIR/ops/ 供下次使用。
+$localOps = 'deploy\ops\deploy.sh'
+if (-not (Test-Path $localOps)) { throw "缺少 $localOps" }
+& scp -i $KeyPath -o IdentitiesOnly=yes $localOps "${SshHost}:/root/deploy-tmp/deploy.sh"
+if ($LASTEXITCODE -ne 0) { throw '上传 deploy.sh 失败' }
 $flags = @()
 if ($SkipSrc) { $flags += '--no-src' }
 if ($SkipWeb) { $flags += '--no-web' }
@@ -165,7 +173,7 @@ try { $commit = (& git rev-parse --short HEAD 2>$null).Trim() } catch { $commit 
 if (-not $commit) { $commit = 'unknown' }
 $flags += "--commit=$commit"
 $flagStr = ($flags -join ' ')
-& ssh @sshOpts $SshHost "bash /opt/aragon-trading/ops/deploy.sh $flagStr"
+& ssh @sshOpts $SshHost "bash /root/deploy-tmp/deploy.sh $flagStr"
 if ($LASTEXITCODE -ne 0) { throw '远程部署失败（看上面输出）' }
 
 if ($Wait -gt 0) { Start-Sleep -Seconds $Wait }

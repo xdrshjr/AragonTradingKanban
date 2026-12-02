@@ -165,6 +165,8 @@ describe('AdminShell', () => {
       '/admin/invites',
       '/admin/quota',
       '/admin/workflows',
+      // 竞技台紧跟在「研究流程」之后（功能页签同簇，需 `arena.manage`）。
+      '/admin/arena',
       '/admin/audit',
       // ★§28（user-subscription-payment）：计费管理入口。
       // `admin` 与 `root` 都可见（`admin.billing.manage`）；「网关设置」页签另由

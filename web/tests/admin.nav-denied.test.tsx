@@ -90,7 +90,12 @@ describe('AdminShell：研究流程入口分级', () => {
     expect(link).toHaveTextContent(copyAdmin.nav.workflows);
 
     // 其余入口不受影响，也没有被误标成拒绝态。
-    expect(navLinks(container).filter((el) => el.getAttribute('data-denied') === 'true')).toHaveLength(1);
+    // ★v2（V-05）：`service.minus` 里同时有 `admin.workflow.manage` 与 `arena.manage`，
+    // 所以 `service` 角色下的被拒项恰好是这两项（不是一项）。
+    const deniedHrefs = navLinks(container)
+      .filter((el) => el.getAttribute('data-denied') === 'true')
+      .map((el) => el.getAttribute('href'));
+    expect(deniedHrefs).toEqual(['/admin/workflows', '/admin/arena']);
   });
 
   it('无权限：点击后 notify.info 说明缺哪个权限（文案含 admin.workflow.manage）', async () => {
