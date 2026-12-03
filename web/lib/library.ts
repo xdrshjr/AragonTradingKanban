@@ -13,7 +13,7 @@
  *    —— 那是 U-0b 的原话。
  */
 
-import type { LibraryScope, ReportLibraryItem } from './types';
+import type { Instrument, LibraryScope, ReportLibraryItem } from './types';
 import { copy } from './copy';
 
 /** 五个 scope 的名字（与 `api/app/services/report_library.py::LIBRARY_SCOPES` 同序）。 */
@@ -85,6 +85,119 @@ export function decodeCursor(raw: string | null | undefined): Cursor | null {
  */
 export function libraryHref(symbol: string, reportId: string): string {
   return `/${encodeURIComponent(symbol)}?report=${encodeURIComponent(reportId)}`;
+}
+
+/* ── 左栏「已生成」来源（R1：左栏成员必须包含生成历史）──────────────────── */
+
+/**
+ * 左栏一行的标的形状。
+ *
+ * 只要这三个字段：渲染只需要 `name` / `symbol`，跳转只用 `id`（`app/[symbol]` 两种都认）。
+ * 完整的 `Instrument` 满足它，所以既有调用点一行都不用改；而「已生成」那一组的标的是
+ * `GET /reports?scope=latest` 回来的 `LibraryInstrument`（没有 `tz` / `exchange` / `sector`），
+ * 硬要完整的 `Instrument` 只会逼实现处编造那三个字段。
+ */
+export type RailInstrument = Pick<Instrument, 'id' | 'symbol' | 'name'>;
+
+/**
+ * 这一行为什么在左栏里。**只有一个产出点**（`orderRailEntries`），渲染侧只按它分组，
+ * 不自己判断"谁该排前面"。
+ */
+export type RailOrigin = 'starred' | 'generated' | 'current';
+
+/** 左栏「已生成」组的一行：某个标的 + 它最新一版报告的生成时间。 */
+export interface GeneratedRailInstrument {
+  instrument: RailInstrument;
+  /** ISO 时间；取自 `scope=latest` 那一行的 `report.generatedAt`，用于组内倒序。 */
+  generatedAt: string;
+}
+
+/** `orderRailEntries` 的输出：有序、已去重、每行带来源。 */
+export interface RailEntry {
+  instrument: RailInstrument;
+  origin: RailOrigin;
+}
+
+/**
+ * `GET /reports?scope=latest` 的响应 → 左栏「已生成」组。
+ *
+ * `scope=latest` 每个标的只回一行，所以按 `instrument.id` 去重是**防御性**的（服务端
+ * 语义变化时左栏不会出现两行同名标的）。顺序保持服务端的 `generated_at desc`，
+ * 去重只跳过重复项、不重排。
+ *
+ * Args:
+ *   response: 报告库响应（只有 `items` 被读取）。
+ *   limit: 最多返回多少个标的；左栏本身是滚动列表，超出部分不会带来更多信息。
+ *
+ * Returns:
+ *   按最近生成倒序、按标的去重的行。
+ */
+export function toGeneratedRailInstruments(
+  response: { items: ReportLibraryItem[] },
+  limit = 50,
+): GeneratedRailInstrument[] {
+  const seen = new Set<string>();
+  const out: GeneratedRailInstrument[] = [];
+  for (const item of response.items) {
+    const instrumentId = item.instrument.id;
+    if (seen.has(instrumentId)) continue;
+    seen.add(instrumentId);
+    out.push({ instrument: item.instrument, generatedAt: item.report.generatedAt });
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+/** `orderRailEntries` 的输入。三个来源各自是一段，顺序由本函数决定。 */
+export interface RailSources {
+  /** 自选里的行（标星 = 自选，方案 B′ 的裁定）。 */
+  starred: { instrument: RailInstrument; addedAt: string }[];
+  /** 有报告的标的，服务端已按最近生成倒序。 */
+  generated: GeneratedRailInstrument[];
+  /** 当前打开的标的。 */
+  current: RailInstrument | null;
+}
+
+/**
+ * 左栏的**唯一**排序与去重实现：标星 → 已生成 → 当前标的。
+ *
+ * 为什么要把它做成纯函数：`analysis.md` §八 的验收锚点 4 是"点 ★ 之后该行排到标星组
+ * 第一"，这条只能在排序逻辑上验证，而它原来埋在 `WorkspaceClient` 的 `useMemo` 里、
+ * 拿不到单测。抽出来之后渲染层就只负责分组，不负责排序（职责分离也是 §三 C 的病根：
+ * 旧代码把"在不在自选里"当成排序判据，却没有一层负责真正的顺序）。
+ *
+ * 三条规则，每条都对应一个已复现的缺陷：
+ *
+ * 1. **标星段按 `addedAt` 倒序**。旧行为靠 `sort_order asc` 且 `reorder()` 的前端入口
+ *    `api.reorderWatchlist` 零调用者，于是新标星项的 `sort_order` 最大 ⇒ 必然沉到组尾
+ *    （analysis §三 C′）。
+ * 2. **当前标的排最后**。旧代码 `push(instrument)` 把它钉在第一位，于是折叠态第一位
+ *    永远是它，"标星始终最上方"失效（§三 D）。
+ * 3. **去重按 id、先到先得**。于是每个标的只出现一次，且 `origin` 与数组位置一致，
+ *    `SymbolRail` 不会渲染出空分组。
+ *
+ * Args:
+ *   sources: 三个来源。
+ *
+ * Returns:
+ *   有序、去重后的行；`current` 为 `null` 时只有前两段。
+ */
+export function orderRailEntries({ starred, generated, current }: RailSources): RailEntry[] {
+  const seen = new Set<string>();
+  const out: RailEntry[] = [];
+  const push = (instrument: RailInstrument, origin: RailOrigin) => {
+    if (seen.has(instrument.id)) return;
+    seen.add(instrument.id);
+    out.push({ instrument, origin });
+  };
+
+  const byRecency = [...starred].sort((left, right) =>
+    right.addedAt.localeCompare(left.addedAt),
+  );
+  for (const entry of byRecency) push(entry.instrument, 'starred');
+  for (const entry of generated) push(entry.instrument, 'generated');
+  if (current) push(current, 'current');
+  return out;
 }
 
 /* ── 按日分组 ───────────────────────────────────────────────────────────── */

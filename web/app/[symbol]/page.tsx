@@ -7,12 +7,14 @@ import { ReportMeta } from '@/components/shell/ReportMeta';
 import { WorkspaceClient } from '@/components/shell/WorkspaceClient';
 import { ApiError } from '@/lib/api';
 import { resolveInstrument } from '@/lib/instrumentResolution';
+import { toGeneratedRailInstruments } from '@/lib/library';
 import { serverApi } from '@/lib/serverApi';
 import { WorkspaceSkeleton } from './WorkspaceSkeleton';
 import type {
   Capabilities,
   ChartView,
   Instrument,
+  LibraryResponse,
   ReportDetail,
   ReportListResponse,
   WatchlistEntry,
@@ -69,7 +71,7 @@ async function loadWorkspace(instrument: Instrument) {
   // 绝不能进 Next Data Cache 被别的访客复用（RV-6）。
   const api = await serverApi();
 
-  const [reportsResult, capabilitiesResult, watchlistResult, latestResult] = await Promise.all([
+  const [reportsResult, capabilitiesResult, watchlistResult, latestResult, libraryResult] = await Promise.all([
     api.reports(instrument.id).catch(() => ({ items: [], total: 0 }) as ReportListResponse),
     api.capabilities().catch((error: unknown) => {
       // ★A1′：**不编造**。过去这里返回 `agentMode:'mock'` +
@@ -83,6 +85,23 @@ async function loadWorkspace(instrument: Instrument) {
     }),
     api.watchlist().catch(() => ({ items: [] }) as { items: WatchlistEntry[] }),
     api.latestReport(instrument.id).catch(() => null as ReportDetail | null),
+    /**
+     * ★左栏 R1（`symbol-rail-report-history-not-persisted`）：左栏的成员来源必须包含
+     * "这个标的有过报告"，而不只是"当前标的 + 自选"。`scope=latest` 每个标的回最新一版，
+     * 首页「最近生成的研报」走的就是这一条（`app/page.tsx:35`），所以口径一致。
+     *
+     * **代价如实记在这里**：工作台首屏从此多 1 次 RSC fetch。`report_library.py:5-6`
+     * 记着 ★E-126 的请求数预算（最多 14 次串行 fetch），本次是 +1，不破线；但它确实是
+     * 首屏路径上新增的一次网络往返，所以与另外四个请求**并发**发出而不是串行追加。
+     *
+     * 失败保留 `null`、**不折算成空数组**：这是读路径，取不到不能拖垮整个工作台
+     * （绝不能让"左栏少一组"变成 500），但"取失败"与"确实没有报告"必须是两个
+     * 不同的信号 —— 折成 `[]` 就等于向客户端断言"一份报告都没有"，左栏会拿着一个
+     * 静默错误的结论渲染，且 `useGeneratedRail` 也就没有理由再补取一次。
+     */
+    api
+      .reportLibrary({ scope: 'latest', limit: 50, withCounts: false })
+      .catch(() => null as LibraryResponse | null),
   ]);
 
   return {
@@ -91,6 +110,7 @@ async function loadWorkspace(instrument: Instrument) {
     capabilities: capabilitiesResult,
     watchlist: watchlistResult.items,
     detail: latestResult,
+    generatedInstruments: libraryResult === null ? null : toGeneratedRailInstruments(libraryResult),
   };
 }
 
@@ -201,6 +221,7 @@ async function WorkspaceBody({
       initialReports={workspace.reports.items}
       initialDetail={detail}
       initialWatchlist={workspace.watchlist}
+      initialGeneratedInstruments={workspace.generatedInstruments}
       capabilities={workspace.capabilities}
       initialReportId={reportId}
       initialSection={section}

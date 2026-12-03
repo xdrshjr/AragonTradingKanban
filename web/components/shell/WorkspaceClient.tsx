@@ -9,7 +9,11 @@ import { isGuest, useAuthActions, useAuthUi, useCan, useGenerationGate, useMe } 
 import { copy } from '@/lib/copy';
 import { downloadExport, exportFilenameHint, type ExportDenied } from '@/lib/download';
 import { modifierLabel, useHotkeys } from '@/lib/keyboard';
-import { libraryHref } from '@/lib/library';
+import {
+  libraryHref,
+  orderRailEntries,
+  type GeneratedRailInstrument,
+} from '@/lib/library';
 import {
   REPORT_GENERATED_AT_META,
   isOffline,
@@ -17,6 +21,7 @@ import {
   subscribeOnlineStatus,
 } from '@/lib/offline';
 import { useUiStore } from '@/lib/store';
+import { useGeneratedRail } from '@/lib/useGeneratedRail';
 import { useRailQuotes } from '@/lib/useRailQuotes';
 import type {
   Capabilities,
@@ -88,6 +93,17 @@ export interface WorkspaceClientProps {
   initialDetail: ReportDetail | null;
   initialWatchlist: WatchlistEntry[];
   capabilities: Capabilities;
+  /**
+   * ★左栏 R1：`GET /reports?scope=latest` 派生出来的「已生成」组（服务端首屏那一份）。
+   *
+   * 它是**首屏数据**，不是唯一来源：同一个列表在下面还有一个
+   * `['reports','library','rail']` 的 query 承接生成端已有的前缀失效，这样同路由内新生成
+   * 一份报告后左栏会自己长出一行（见 `useGeneratedRail` 的注释）。
+   *
+   * 三种取值的区别是刻意的：数组（含空数组）= 服务端取到了；`null` = 服务端取失败，
+   * 客户端挂载后自己补一次（**不伪造**"没有报告"）；`undefined` = 调用点没给，交给客户端。
+   */
+  initialGeneratedInstruments?: GeneratedRailInstrument[] | null;
   /** `?report=` — open this version instead of the latest one. */
   initialReportId?: string | null;
   /** `?section=` / `?block=` — deep-link target inside the report. */
@@ -110,6 +126,7 @@ export function WorkspaceClient({
   initialDetail,
   initialWatchlist,
   capabilities,
+  initialGeneratedInstruments,
   initialReportId,
   initialSection,
   initialBlockId,
@@ -196,6 +213,12 @@ export function WorkspaceClient({
     refetchOnWindowFocus: false,
   });
   const caps = capabilitiesQuery.data ?? capabilities;
+  /**
+   * ★左栏 R1：报告库能力是否可用。**必须在 `generatedRailQuery` 之前求值** —— 那个 query 的
+   * `enabled` 直接读它；放到下面（命令面板那一处）会命中 `const` 的暂时性死区，组件首次渲染
+   * 就抛 `ReferenceError`。所以这里是它唯一的定义点，下游两处共用。
+   */
+  const libraryEnabled = caps.features.reportLibrary === true;
 
   const detailQuery = useQuery<ReportDetail | null>({
     queryKey: ['report', selectedReportId],
@@ -270,6 +293,25 @@ export function WorkspaceClient({
     if (reportsQuery.data?.items) setReports(reportsQuery.data.items);
   }, [reportsQuery.data]);
 
+  /**
+   * ★左栏 R1（`symbol-rail-report-history-not-persisted`）：**"已生成"这一组成员来源**。
+   *
+   * 为什么不能只用 RSC prop（这是原方案会在实现阶段撞上的硬问题）：生成发生在**同路由内**
+   * ——用户在左栏对另一个标的点 ✨，`selectInstrument` 之前没有任何 `router.push`，RSC 树不会
+   * 重新渲染，于是"刚生成完的标的"要等整页刷新才出现。那只是把 R1 从"跨会话丢失"缩小成
+   * "跨刷新丢失"，同一个 bug 换个时间尺度。
+   *
+   * 而 `useGenerationStream.ts:412-415` 在 `run.done` 时已经
+   * `invalidateQueries({ queryKey: ['reports','library'] })`，TanStack 的失效是**前缀匹配**：
+   * 只要这个 query 的 key 用 `['reports','library', ...]` 前缀，**生成端一行都不用改**，
+   * 左栏就会自己刷新。这正是"最小改动"与"正确"重合的那一点。
+   *
+   * `enabled: libraryEnabled`：`caps.features.reportLibrary !== true` 时不发请求、不报错，
+   * `data` 恒为 `undefined` ⇒ 退化成 `initialGeneratedInstruments`（缺省 `[]` = 现状）。
+   * `staleTime` 与命令面板那份对齐（30s），避免两处缓存对同一接口各说一套时效。
+   */
+  const generatedInstruments = useGeneratedRail(initialGeneratedInstruments, libraryEnabled);
+
   // A4 / §18.4.5：定时刷新是**后台**行为，读者在标列表上就应该看见哪些标的会自动刷新。
   // 自己的 query 而不是复用对话框里的那份：对话框只在打开时挂载（AC-35）。
   const schedulesQuery = useQuery<ScheduleListResponse>({
@@ -288,22 +330,37 @@ export function WorkspaceClient({
     return ids;
   }, [schedulesQuery.data]);
 
+  /**
+   * ★左栏 R1 / R2：`RailItem[]` 的**唯一产出点**。
+   *
+   * 顺序就是渲染顺序，三段各自有序，每行带一个 `origin`：
+   *
+   * 1. `starred` —— 在自选里（方案 B′ 裁定"标星 = 自选"），按 `addedAt` **倒序**：
+   *    刚点 ★ 的那一行因此排到组内**第一**。旧行为是 `sort_order asc` 且
+   *    `reorder` 端点在 前端零调用者 ⇒ 新标星项必然沉底（analysis §三 C′）。
+   * 2. `generated` —— 有报告的标的（`GET /reports?scope=latest`，已按 `generatedAt`
+   *    倒序），去掉已在自选里的；这正是 R1 缺的那一组成员来源。
+   * 3. `current` —— 当前打开的标的，**排在最后**。放在第一位会让"标星始终最上方"
+   *    直接失效，而用户已经通过 URL、页面标题和右侧报告面板知道自己在看哪个标的。
+   *
+   * 去重按 `instrument.id` 且**先到先得**：同一标的只会落在它最先命中的那一段，
+   * 所以 `origin` 与数组位置永远一致，`SymbolRail` 的分组不会出现空组。
+   */
   const baseRailItems = useMemo<RailItem[]>(() => {
-    const seen = new Set<string>();
-    const out: RailItem[] = [];
-    const push = (candidate: Instrument) => {
-      if (seen.has(candidate.id)) return;
-      seen.add(candidate.id);
-      out.push({
-        instrument: candidate,
-        hasReport: reportsForRail.some((report) => report.instrumentId === candidate.id),
-        scheduled: scheduledInstrumentIds.has(candidate.id),
-      });
-    };
-    push(instrument);
-    for (const entry of items) push(entry.instrument);
-    return out;
-  }, [instrument, items, reportsForRail, scheduledInstrumentIds]);
+    const ordered = orderRailEntries({
+      starred: items.map((entry) => ({
+        instrument: entry.instrument,
+        addedAt: entry.addedAt,
+      })),
+      generated: generatedInstruments,
+      current: instrument,
+    });
+    return ordered.map((entry) => ({
+      ...entry,
+      hasReport: reportsForRail.some((report) => report.instrumentId === entry.instrument.id),
+      scheduled: scheduledInstrumentIds.has(entry.instrument.id),
+    }));
+  }, [instrument, items, generatedInstruments, reportsForRail, scheduledInstrumentIds]);
 
   // §6.3 wants 现价 + 涨跌 on every rail row; the quotes are fetched here rather
   // than plumbed through the page, so the rail stays self-sufficient.
@@ -409,7 +466,6 @@ export function WorkspaceClient({
    * `reportLibrary.available()` 为假时也不取——那说明后端没有这个能力，取也是 404/500。
    */
   const commandPaletteOpen = useUiStore((state) => state.commandPaletteOpen);
-  const libraryEnabled = caps.features.reportLibrary === true;
   const recentReportsQuery = useQuery({
     queryKey: ['reports', 'library', 'palette', 5],
     queryFn: () => api.reportLibrary({ scope: 'latest', limit: 5, withCounts: false }),

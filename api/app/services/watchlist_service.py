@@ -77,7 +77,14 @@ def ensure_seeded(db: Session, user_id: str) -> bool:
 
     The flag row is the arbiter: only the caller whose `INSERT … ON CONFLICT DO NOTHING`
     inserted it may copy. A user who already has entries when the flag is first set (they
-    added something before ever listing) is not seeded — the spec seeds an *empty* list."""
+    added something before ever listing) is not seeded — the spec seeds an *empty* list.
+
+    ★§E（`symbol-rail-report-history-not-persisted`）：**复制了 0 行时必须把旗标一起回滚。**
+    旗标先写、再数、再复制，如果此刻平台精选表是空的（新部署 / 管理员清空过精选），
+    旧实现会「置旗标 + 复制 0 行 + commit」⇒ 此后 `insert_if_absent` 永远返回 `False`，
+    该用户的 `user_watchlist` **永久为空**，即使精选后来补齐了也不会再播种。
+    回滚让下一次 `GET /watchlist` 仍会重试，于是「精选先空后满」不再是单向门。
+    """
     flag = f"{settings_service.KEY_WATCHLIST_SEEDED_PREFIX}{user_id}"
     if not settings_service.insert_if_absent(db, flag, "1"):
         db.rollback()  # nothing was written; do not hold the (read) transaction open
@@ -88,8 +95,26 @@ def ensure_seeded(db: Session, user_id: str) -> bool:
     if already:
         db.commit()
         return False
+    if _copy_featured(db, user_id) == 0:
+        # ★§E：精选为空 ⇒ 什么都没复制。回滚连同旗标一起撤掉，留下一次重试的机会。
+        db.rollback()
+        return False
+    db.commit()
+    return True
+
+
+def _copy_featured(db: Session, user_id: str) -> int:
+    """把平台精选整份复制进个人自选，返回**实际遍历到的精选行数**。
+
+    必须计数：调用方要区分「精选为空（0）」与「精选非空但都被跳过」。原实现只有
+    `on_conflict_do_nothing()`、拿不到影响行数，于是没法判断。
+
+    `sort_order=order` 是精选的既有序（`pinned desc, sort_order asc, added_at asc`），
+    个人自选的展示序由 `orderRailEntries` 重新按 `addedAt` 倒序决定，这里只负责保底有序。
+    """
     stamp = iso()
     insert = _insert_ignore(db)
+    copied = 0
     for order, (item,) in enumerate(
         db.execute(
             select(WatchlistItem).order_by(
@@ -108,8 +133,8 @@ def ensure_seeded(db: Session, user_id: str) -> bool:
             )
             .on_conflict_do_nothing()
         )
-    db.commit()
-    return True
+        copied += 1
+    return copied
 
 
 def list_for(db: Session, principal: Principal) -> tuple[Scope, list[Row]]:

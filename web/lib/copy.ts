@@ -36,7 +36,10 @@ export const copy = {
     search: '搜索标的',
     searchPlaceholder: '代码 / 名称 / 拼音',
     watchlist: '自选',
-    recent: '最近',
+    /** ★R1：左栏「已生成」组的标题 —— 这些标的你做过研究，但未必标过星。 */
+    generated: '已生成',
+    /** ★R1：既没标星、也不在「已生成」里的行落进这里；正常情况下只有当前打开的标的。 */
+    current: '当前标的',
     noResults: '没有匹配的标的',
     generate: '生成报告',
     remove: '移出自选',

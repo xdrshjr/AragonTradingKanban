@@ -7,14 +7,26 @@ import { cn } from '@/lib/cn';
 import { copy } from '@/lib/copy';
 import { deltaArrow, num, shortSymbol } from '@/lib/format';
 import type { ChartAdjust, Instrument, WatchlistEntry } from '@/lib/types';
+import type { RailInstrument, RailOrigin } from '@/lib/library';
 
 import { Badge } from '../ui/Badge';
 import { Input } from '../ui/Input';
 import { Skeleton } from '../ui/Skeleton';
 import { SymbolSearchInput } from './SymbolSearchInput';
 
+/**
+ * `RailInstrument` / `RailOrigin` 的真源在 `@/lib/library`：排序（`orderRailEntries`）
+ * 要判 `origin`，渲染（本文件）只按 `origin` 分组。**不能两处各定义一份** —— 同名
+ * 不同义正是本 bug（`pinned` 在三个地方指三件事）得以长期藏身的机制。
+ */
 export interface RailItem {
-  instrument: Instrument;
+  instrument: RailInstrument;
+  /**
+   * 见 `RailOrigin`。**缺省不是 `'starred'`**：不设 `origin` 的行（既有测试夹具、
+   * 以及"只有当前标的 + 自选"的旧调用点）落进最后一组，与 `'current'` 同组渲染。
+   * 标星的判定因此仍以 `watchlist` 为准（`isStarred`），不依赖本字段是否给出。
+   */
+  origin?: RailOrigin;
   last?: number | null;
   changePct?: number | null;
   hasReport?: boolean;
@@ -81,8 +93,33 @@ export function SymbolRail({
     );
   }, [instruments, query]);
 
-  const pinned = filtered.filter((item) => watchlistIds.has(item.instrument.id));
-  const rest = filtered.filter((item) => !watchlistIds.has(item.instrument.id));
+  /**
+   * ★R2：三个组，互斥且穷尽 —— 标星 → 已生成 → 其它（当前标的）。
+   *
+   * "标星"的权威判据是**在不在自选里**（方案 B′ 的裁定：标星 = 自选，后端不动），
+   * 所以这里读 `watchlistIds`；`origin === 'starred'` 是产出端
+   * （`WorkspaceClient.baseRailItems`）的显式标记，两者取并集。这样即使某个调用点
+   * 只给 `instruments` + `watchlist`、不设 `origin`，分组也不会错。
+   *
+   * 组内顺序**不在这里决定**：`filtered` 保持 `instruments` 的传入顺序，而该顺序
+   * 已由 `baseRailItems` 按"最近加入 / 最近生成倒序"排好。渲染层只分组，不重排
+   * —— 这正是旧代码缺的那一层职责划分。
+   */
+  const isStarred = (item: RailItem) =>
+    item.origin === 'starred' || watchlistIds.has(item.instrument.id);
+  const pinned = filtered.filter(isStarred);
+  const generated = filtered.filter((item) => !isStarred(item) && item.origin === 'generated');
+  const others = filtered.filter((item) => !isStarred(item) && item.origin !== 'generated');
+
+  /**
+   * ★§三 D：折叠态**必须先分组再取前 12**。
+   *
+   * 旧代码对未分组的 `instruments` 直接 `slice(0, 12)`，而 `baseRailItems` 的第一项
+   * 恒为"当前标的" ⇒ 折叠态第一位永远是当前标的，标星项可能被挤出可见范围，
+   * R2 的"始终显示在最上方"在窄屏下直接失效。这里的顺序与展开态完全一致，
+   * 所以"第一位"在两个形态下是同一行。
+   */
+  const collapsedRows = [...pinned, ...generated, ...others].slice(0, 12);
 
   const handleKeyDown = useCallback(
     (event: React.KeyboardEvent<HTMLDivElement>) => {
@@ -113,7 +150,7 @@ export function SymbolRail({
         >
           <Search className="size-4" />
         </button>
-        {instruments.slice(0, 12).map((item) => (
+        {collapsedRows.map((item) => (
           <button
             key={item.instrument.id}
             type="button"
@@ -191,9 +228,27 @@ export function SymbolRail({
                 ))}
               </RailGroup>
             ) : null}
-            {rest.length > 0 ? (
-              <RailGroup label={pinned.length > 0 ? copy.rail.recent : copy.rail.recent}>
-                {rest.map((item) => (
+            {/* ★R1：「已生成」有了自己的标题。旧代码这里是
+                `pinned.length > 0 ? copy.rail.recent : copy.rail.recent` ——
+                三元两个分支一模一样，正是「最近」这个分组从未被实现过的化石。 */}
+            {generated.length > 0 ? (
+              <RailGroup label={copy.rail.generated}>
+                {generated.map((item) => (
+                  <RailRow
+                    key={item.instrument.id}
+                    item={item}
+                    selected={item.instrument.id === selectedId}
+                    inWatchlist={false}
+                    onSelect={onSelect}
+                    onToggleWatchlist={readOnlyWatchlist ? undefined : onToggleWatchlist}
+                    onGenerate={onGenerate}
+                  />
+                ))}
+              </RailGroup>
+            ) : null}
+            {others.length > 0 ? (
+              <RailGroup label={copy.rail.current}>
+                {others.map((item) => (
                   <RailRow
                     key={item.instrument.id}
                     item={item}
