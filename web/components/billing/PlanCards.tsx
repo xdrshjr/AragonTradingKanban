@@ -48,6 +48,44 @@ function isDisplayFeature(item: string): boolean {
   return !item.trim().startsWith('cap:');
 }
 
+/** 本卡参与去重的结构化配额；`0`（不提供）与 `-1`（不限量）不会以数字形态出现在散文里。 */
+function structuredQuotas(plan: BillingPlan): number[] {
+  return [
+    plan.dailyReportLimit,
+    plan.dailyDeepAskLimit,
+    plan.periodGrantReport,
+    plan.periodGrantDeepAsk,
+  ].filter((value) => Number.isFinite(value) && value > 0);
+}
+
+/**
+ * 卡片区要渲染的后台散文要点：**丢掉已经被结构化配额说过一遍的那些**。
+ *
+ * 判据刻意不是"匹配中文散文"，而是**"这一行里的数字与某个结构化配额相等则丢弃"**：
+ * 管理员以后把文案改成「每天可出 20 份」也仍然命得中，而「每用户并发 2 个生成」这类
+ * 与配额无关的要点（2 不等于本卡任何配额）不会被误伤。
+ *
+ * 为什么必须在这里去重、而不去改种子：生产库的 `features` 已被管理员改过，与
+ * `BUILTIN_PLANS` 的种子不再一致（`/api/v1/billing/plans` 实测），改种子修不了线上。
+ * 也**不能**在后端 `display_features()` 上做：那个函数同时是 `/billing/me` 的出口，
+ * 且它的 docstring 明确要求管理台不要调用它。
+ */
+export function marketingFeatures(plan: BillingPlan): string[] {
+  const quotas = structuredQuotas(plan);
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const raw of plan.features) {
+    if (!isDisplayFeature(raw)) continue;
+    const text = raw.trim();
+    if (!text || seen.has(text)) continue;
+    const numbers = text.match(/\d+/g)?.map(Number) ?? [];
+    if (numbers.some((value) => quotas.includes(value))) continue;
+    seen.add(text);
+    out.push(text);
+  }
+  return out;
+}
+
 /**
  * 四张套餐卡（`/pricing` 的主体）。
  *
@@ -122,7 +160,7 @@ export function PlanCards({
                   <span>{item}</span>
                 </li>
               ))}
-              {plan.features.filter(isDisplayFeature).map((item) => (
+              {marketingFeatures(plan).map((item) => (
                 <li key={item} className="flex items-start gap-1.5">
                   <Check className="mt-[3px] size-3 shrink-0 text-[var(--accent)]" aria-hidden="true" />
                   <span>{item}</span>

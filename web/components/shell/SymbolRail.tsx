@@ -42,6 +42,21 @@ export interface RailItem {
    * 否则"左栏 1,439.78 / 图表 8,840.24"看起来像 bug 而不是复权。
    */
   adjust?: ChartAdjust | null;
+  /**
+   * ★缺陷 4-A：这一行行情的**三态**，用来消灭「`—` 同时表示加载中与无数据」。
+   *
+   * - `'loading'` —— 请求还没回来（`useRailQuotes` 里 `data[id] === undefined`）
+   * - `'failed'` —— 请求回来了但这一只失败/超时（`data[id] === null`）
+   * - `'live'` —— 拿到了行情
+   *
+   * 缺省 `undefined` 表示"调用方不管三态"，此时渲染与旧行为逐像素相同 —— 既有的四个
+   * 测试文件直接渲染 `SymbolRail`，不给这个字段，因此不受影响。
+   *
+   * 为什么不做成 `useRailQuotes` 的第二个返回值：它的契约是 `RailItem[]`
+   * （`rail-quotes.test.tsx` 直接 `.map`），改签名会牵动 5 个测试文件；而三种状态在
+   * 既有数据里本来就已可分辨，落在 `RailItem` 上零新增请求、零签名变更。
+   */
+  quoteState?: 'loading' | 'failed' | 'live';
 }
 
 export interface SymbolRailProps {
@@ -329,9 +344,23 @@ function RailRow({
           </span>
         </span>
         <span className="shrink-0 text-right">
-          <span className="num block text-[11.5px] text-[var(--text-primary)]">
-            {item.last === null || item.last === undefined ? '—' : num(item.last, 2)}
-          </span>
+          {/*
+            ★缺陷 4-A：`—` 以前既表示"加载中"也表示"无数据"，界面无从区分，用户不知道
+            要不要等。现在按 `quoteState` 逐行分派：
+            · loading → 骨架占位（说明"正在取"，与"取不到"不同）
+            · failed  → `—` + `title` 说明（不冒充格式化结果，也不清空全栏）
+            · 其它     → 与旧行为逐像素相同（缺省 `undefined` 的调用方不受影响）
+          */}
+          {item.quoteState === 'loading' ? (
+            <Skeleton className="ml-auto h-[13px] w-12" />
+          ) : (
+            <span
+              className="num block text-[11.5px] text-[var(--text-primary)]"
+              title={item.quoteState === 'failed' ? copy.rail.quoteFailed : undefined}
+            >
+              {item.last === null || item.last === undefined ? '—' : num(item.last, 2)}
+            </span>
+          )}
           <span className="flex items-center justify-end gap-1">
             {item.adjust && item.adjust !== 'qfq' ? (
               <span className="text-[9px] text-[var(--text-tertiary)]">{copy.chart.adjustApplied[item.adjust]}</span>
@@ -341,7 +370,16 @@ function RailRow({
                 {copy.chart.synthetic}
               </Badge>
             ) : null}
-            <span className={cn('num block text-[10px]', tone)}>{deltaArrow(change)}</span>
+            {item.quoteState === 'loading' ? (
+              <Skeleton className="h-[11px] w-9" />
+            ) : (
+              <span
+                className={cn('num block text-[10px]', tone)}
+                title={item.quoteState === 'failed' ? copy.rail.quoteFailed : undefined}
+              >
+                {deltaArrow(change)}
+              </span>
+            )}
           </span>
         </span>
       </button>

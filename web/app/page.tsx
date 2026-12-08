@@ -3,11 +3,12 @@ import { ArrowRight, FileText, LineChart, Layers } from 'lucide-react';
 
 import { RecentReports } from '@/components/library/RecentReports';
 import { LandingSearch } from '@/components/shell/LandingSearch';
+import { SiteNav } from '@/components/shell/SiteNav';
 import { UserMenu } from '@/components/auth/UserMenu';
 import { BrandMark } from '@/components/ui/BrandMark';
 import { ThemeSelect } from '@/components/ui/ThemeSelect';
 import { copy } from '@/lib/copy';
-import { copyBilling } from '@/lib/copy.billing';
+import { instrumentHref } from '@/lib/library';
 import { serverApi } from '@/lib/serverApi';
 import type { LibraryResponse, WatchlistEntry } from '@/lib/types';
 
@@ -76,24 +77,8 @@ export default async function LandingPage() {
             </span>
           </Link>
           <div className="flex min-w-0 flex-wrap items-center gap-3">
-            <Link
-              href="/pricing"
-              className="text-[11.5px] text-[var(--text-secondary)] underline-offset-2 hover:text-[var(--text-primary)] hover:underline"
-            >
-              {copyBilling.nav.pricing}
-            </Link>
-            <Link
-              href="/arena"
-              className="text-[11.5px] text-[var(--text-secondary)] underline-offset-2 hover:text-[var(--text-primary)] hover:underline"
-            >
-              {copy.arena.nav}
-            </Link>
-            <Link
-              href="/reports"
-              className="text-[11.5px] text-[var(--text-secondary)] underline-offset-2 hover:text-[var(--text-primary)] hover:underline"
-            >
-              {copy.library.open}
-            </Link>
+            {/* ★缺陷 3：导航项由 `SiteNav` 统一产出，与工作台、报告库、定价页同一项集。 */}
+            <SiteNav />
             <ThemeSelect />
             <UserMenu />
           </div>
@@ -136,7 +121,7 @@ export default async function LandingPage() {
               {watchlist.map((entry) => (
                 <li key={entry.instrument.id}>
                   <Link
-                    href={`/${encodeURIComponent(entry.instrument.symbol)}`}
+                    href={instrumentHref(entry.instrument)}
                     className="group flex items-center justify-between gap-2 rounded-[var(--radius-sm)] px-2 py-1.5 transition-colors hover:bg-[var(--bg-surface-2)]"
                   >
                     <span className="flex min-w-0 items-baseline gap-1.5">

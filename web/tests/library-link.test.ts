@@ -29,6 +29,7 @@ import {
   decodeCursor,
   encodeCursor,
   groupByDay,
+  instrumentHref,
   isScopeTab,
   libraryHref,
   scopeLabel,
@@ -306,6 +307,40 @@ describe('groupByDay(): 按本地自然日分组、保持输入顺序', () => {
 
     expect(sameDay.map((group) => group.label)).toEqual([copy.library.groups.today]);
     expect(nextDay.map((group) => group.label)).toEqual([copy.library.groups.yesterday]);
+  });
+});
+
+/* ── 缺陷 2：`instrumentHref()` 是标的页 URL 的唯一规范形 ─────────────────────── */
+
+describe('缺陷 2：instrumentHref() 只产出 /{symbol}，不产出 /CN%3A…', () => {
+  it('内部复合主键 CN:600519.SH 的规范形是 /600519.SH', () => {
+    // 这条就是审计复现里的那一对：搜索跳到 /CN%3A600519.SH，站内链接是 /600519.SH。
+    expect(instrumentHref({ id: 'CN:600519.SH', symbol: '600519.SH' })).toBe('/600519.SH');
+  });
+
+  it('全部真实形态都不含 %3A，且等于 /{symbol}', () => {
+    for (const { symbol, label } of HREF_CASES) {
+      const href = instrumentHref({ id: `CN:${symbol}`, symbol });
+      expect(href, `${label}: ${href} 仍是不可读形态`).toBe(`/${symbol}`);
+      expect(href, `${label}: 内部主键漏进了路径`).not.toContain('%3A');
+      expect(href).not.toContain(':');
+    }
+  });
+
+  it('只拿到 id（命令面板 / 左栏回调）时按「市场:symbol」派生 symbol', () => {
+    // `CommandPalette.onSelectInstrument` 与 `SymbolRail.onSelect` 只回 id，
+    // 没有 instrument 对象可读，这是唯一的兜底路径。
+    expect(instrumentHref({ id: 'CN:600519.SH' })).toBe('/600519.SH');
+    expect(instrumentHref({ id: 'US:AAPL' })).toBe('/AAPL');
+  });
+
+  it('没有冒号的裸 symbol 原样保留，不会被切坏', () => {
+    expect(instrumentHref({ id: 'AAPL' })).toBe('/AAPL');
+  });
+
+  it('symbol 含保留字符时仍被编码', () => {
+    expect(instrumentHref({ id: 'CN:600519 SH&S', symbol: '600519 SH&S' }))
+      .toBe('/600519%20SH%26S');
   });
 });
 

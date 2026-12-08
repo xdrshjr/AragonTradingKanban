@@ -184,7 +184,7 @@ export function UserMenu({ className }: { className?: string }) {
           type="button"
           onClick={() => openAuth('register', { type: 'generic' })}
           style={ACCENT_TEXT}
-          className="hidden h-7 rounded-full border border-[var(--accent)]/30 bg-[var(--accent-weak)] px-2.5 text-[12px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent)]/20 sm:block"
+          className="h-7 rounded-full border border-[var(--accent)]/30 bg-[var(--accent-weak)] px-2.5 text-[12px] font-medium text-[var(--accent)] transition-colors hover:bg-[var(--accent)]/20"
         >
           {copy.auth.signUp}
         </button>

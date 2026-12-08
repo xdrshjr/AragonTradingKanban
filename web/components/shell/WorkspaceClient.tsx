@@ -10,6 +10,7 @@ import { copy } from '@/lib/copy';
 import { downloadExport, exportFilenameHint, type ExportDenied } from '@/lib/download';
 import { modifierLabel, useHotkeys } from '@/lib/keyboard';
 import {
+  instrumentHref,
   libraryHref,
   orderRailEntries,
   type GeneratedRailInstrument,
@@ -427,12 +428,26 @@ export function WorkspaceClient({
     [syncUrl],
   );
 
+  /**
+   * ★缺陷 2：`id → symbol` 的就地换形表。
+   *
+   * `SymbolRail.onSelect` / `CommandPalette` 回的是内部主键（`CN:600519.SH`），而规范 URL
+   * 用 symbol。改 `SymbolRail` 的属性契约会牵动 5 个测试文件；`baseRailItems` 里本来就带着
+   * 每个标的的 `symbol`，建一张表查一次即可 —— 风险面从 6 个文件降到 1 个。
+   */
+  const symbolById = useMemo(() => {
+    const table = new Map<string, string>();
+    for (const item of baseRailItems) table.set(item.instrument.id, item.instrument.symbol);
+    return table;
+  }, [baseRailItems]);
+
   const selectInstrument = useCallback(
     (instrumentId: string) => {
       if (instrumentId === instrument.id) return;
-      router.push(`/${encodeURIComponent(instrumentId)}`);
+      const symbol = symbolById.get(instrumentId);
+      router.push(instrumentHref(symbol ? { id: instrumentId, symbol } : { id: instrumentId }));
     },
-    [instrument.id, router],
+    [instrument.id, router, symbolById],
   );
 
   /**

@@ -87,6 +87,48 @@ export function libraryHref(symbol: string, reportId: string): string {
   return `/${encodeURIComponent(symbol)}?report=${encodeURIComponent(reportId)}`;
 }
 
+/**
+ * 内部复合主键 `市场:symbol`（`CN:600519.SH`）→ 人读 symbol（`600519.SH`）。
+ *
+ * 只在**手上只有 id、没有 instrument 对象**的调用点使用；有对象时一律读 `symbol`，
+ * 因为那才是后端的权威字段。没有 `:` 时原样返回（旧数据 / 裸 symbol 不要被切断）。
+ */
+function symbolFromInstrumentId(id: string): string {
+  const separator = id.indexOf(':');
+  return separator === -1 ? id : id.slice(separator + 1);
+}
+
+/**
+ * 标的页的**唯一规范 href**：`/{symbol}`。
+ *
+ * 缺陷背景：同一个标的一度有两种 URL —— 站内链接用 `/600519.SH`，落地页搜索却用
+ * `/CN%3A600519.SH`（把内部复合主键 `市场:symbol` 百分号编码后当路径）。两者渲染同一份
+ * 报告，却让分享/收藏/缓存/统计把同一个标的拆成两条，而且后者用户完全不可读、不可手输。
+ *
+ * 为什么规范形是 `symbol` 而不是 `id`，三条硬依据：
+ *
+ * 1. `symbol` 是**表级唯一**（`api/app/models/instrument.py:20`），`id` 只是内部复合键；
+ * 2. 后端 `_load` 对裸 symbol 有兜底（`routers/instruments.py` 的 `symbol == id.upper()`），
+ *    所以 `/600519.SH` 在整条服务端读路径上都成立，**不需要任何后端改动**；
+ * 3. `libraryHref` 早已是 symbol 口径，`ActiveRunsStrip` / `RecentReports` / 落地页
+ *    「最近标的」也都取 symbol —— symbol 已是事实上的多数派，这里只是把剩下的出口补齐。
+ *
+ * Args:
+ *   instrument: 完整 `Instrument`，或**只有内部主键**的 `{ id }`（此时按 `市场:symbol`
+ *     规则派生 symbol）。
+ *
+ * Returns:
+ *   `/{symbol}`，symbol 已百分号编码。
+ *
+ * 已知残留（明确接受）：历史分享出去的 `/CN%3A…` 仍可访问、不做重定向。重定向属于独立的
+ * 规范化工程（要处理 `instrumentResolution` 的 missing/failed 三分与 Suspense 边界），
+ * 而"新增链接全部规范"已经能止血。
+ */
+export function instrumentHref(instrument: { id: string; symbol?: string | null }): string {
+  const symbol = instrument.symbol?.trim() || symbolFromInstrumentId(instrument.id);
+  return `/${encodeURIComponent(symbol)}`;
+}
+
 /* ── 左栏「已生成」来源（R1：左栏成员必须包含生成历史）──────────────────── */
 
 /**

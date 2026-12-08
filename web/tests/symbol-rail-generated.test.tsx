@@ -240,3 +240,48 @@ describe('左栏降级：reportLibrary 能力缺失时退化为现状', () => {
     expect(screen.queryByText(copy.rail.generated)).toBeNull();
   });
 });
+
+/**
+ * 缺陷 4-A：`—` 不再同时表示「加载中」与「无数据」。
+ *
+ * 审计里「平台精选」三项长期是 `— —`，而同栏「最近」有真实读数；用户无法判断要不要等。
+ * 现在按 `quoteState` 逐行分派：加载中是骨架、失败是 `—`+说明、有值是价格。
+ */
+describe('缺陷 4-A：行情三态逐行可分', () => {
+  function renderWithState(state: RailItem['quoteState'], extra: Partial<RailItem> = {}) {
+    const items: RailItem[] = [{
+      instrument: instrument('600519.SH'),
+      origin: 'current',
+      quoteState: state,
+      ...extra,
+    }];
+    return renderRail(items, []);
+  }
+
+  it('loading 渲染骨架，不渲染破折号', () => {
+    const { container } = renderWithState('loading');
+    // 骨架是 aria-hidden 的装饰节点：有它在，"正在取"与"取不到"就不再是同一个像素。
+    expect(container.querySelectorAll('[aria-hidden="true"].animate-pulse').length).toBeGreaterThan(0);
+    expect(container.textContent).not.toContain('—');
+  });
+
+  it('failed 渲染破折号并带 title 说明，不与 loading 混为一谈', () => {
+    const { container } = renderWithState('failed');
+    expect(container.textContent).toContain('—');
+    expect(container.querySelector(`[title="${copy.rail.quoteFailed}"]`)).not.toBeNull();
+    expect(container.querySelectorAll('.animate-pulse')).toHaveLength(0);
+  });
+
+  it('live 渲染真实读数', () => {
+    const { container } = renderWithState('live', { last: 1532.88, changePct: 1.3 });
+    expect(container.textContent).toContain('1,532.88');
+    expect(container.textContent).toContain('▲');
+  });
+
+  it('不给 quoteState 时与旧行为逐像素相同（既有调用方不受影响）', () => {
+    const { container } = renderWithState(undefined, { last: null });
+    expect(container.textContent).toContain('—');
+    expect(container.querySelectorAll('.animate-pulse')).toHaveLength(0);
+    expect(container.querySelector(`[title="${copy.rail.quoteFailed}"]`)).toBeNull();
+  });
+});

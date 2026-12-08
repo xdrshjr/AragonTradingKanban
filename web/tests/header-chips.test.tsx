@@ -141,3 +141,41 @@ describe('三个控件的根元素带同一组令牌', () => {
     expect(label!.className).toBe('theme-select');
   });
 });
+
+/**
+ * 缺陷 1：移动端（390px）落地页顶栏没有「注册」。
+ *
+ * 根因不是"没渲染"，而是 `hidden … sm:block` 这对断点类把已渲染的按钮藏了：
+ * `hidden` 无条件 `display:none`，`sm:block` 只在 ≥640px 覆盖它。所以判据必须是
+ * **类名层面不带 `hidden`/`sm:block`** —— jsdom 里 `css: false`，量不出真实可见性，
+ * 真几何由 `tests/e2e/` 的浏览器用例守。
+ */
+describe('游客态「注册」在移动端也常显（缺陷 1）', () => {
+  it('注册按钮不带 hidden / sm:block，两端同时成立', () => {
+    renderWithMe(<UserMenu />, { me: GUEST });
+    const signUp = screen.getByRole('button', { name: '注册' });
+    expect(signUp.className.split(/\s+/)).not.toContain('hidden');
+    expect(signUp.className).not.toContain('sm:block');
+  });
+
+  it('登录与注册同为常显，二者不再出现"一显一藏"的分叉', () => {
+    renderWithMe(<UserMenu />, { me: GUEST });
+    for (const name of ['登录', '注册']) {
+      const button = screen.getByRole('button', { name });
+      expect(button.className.split(/\s+/), `${name} 不该被断点类藏起来`).not.toContain('hidden');
+    }
+  });
+
+  it('注册仍是唯一带描边高亮的主 CTA（桌面端的视觉决策在移动端不减配）', () => {
+    renderWithMe(<UserMenu />, { me: GUEST });
+    const signUp = screen.getByRole('button', { name: '注册' });
+    expect(signUp.className).toContain('border-[var(--accent)]/30');
+    expect(signUp.className).toContain('bg-[var(--accent-weak)]');
+    const signIn = screen.getByRole('button', { name: '登录' });
+    expect(signIn.className).not.toContain('bg-[var(--accent-weak)]');
+  });
+
+  it('源码里 `hidden … sm:block` 这一对 token 已删除（防回归到"只在桌面可见"）', () => {
+    expect(COMPONENTS.userMenu).not.toMatch(/hidden[^"]*sm:block/);
+  });
+});

@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 
 import { ReportLibraryClient } from '@/components/library/ReportLibraryClient';
+import { SiteNav } from '@/components/shell/SiteNav';
 import { UserMenu } from '@/components/auth/UserMenu';
 import { copy } from '@/lib/copy';
 import { ThemeSelect } from '@/components/ui/ThemeSelect';
@@ -58,6 +59,12 @@ export default async function ReportsPage({ searchParams }: PageProps) {
           <p className="mt-0.5 text-[11px] text-[var(--text-tertiary)]">{copy.library.subtitle}</p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
+          {/*
+            ★缺陷 3：本页 header 是**页内标题栏**（h1 + 副标题），所以 `SiteNav` 只作为右侧
+            导航片段接入，不替代整个 header。原先这里只有「回到首页」一条锚点，导致
+            「定价 / 竞技台 / 报告库」在本页字节层面完全缺失，跨模块跳转断掉。
+          */}
+          <SiteNav />
           <Link
             href="/"
             className="text-[11.5px] text-[var(--text-secondary)] underline-offset-2 hover:text-[var(--text-primary)] hover:underline"

@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation';
 import { useCallback, useEffect } from 'react';
 
 import { modifierLabel, useHotkeys } from '@/lib/keyboard';
+import { instrumentHref } from '@/lib/library';
 import { useUiStore } from '@/lib/store';
 import type { ReportSummary } from '@/lib/types';
 
@@ -17,8 +18,10 @@ export function LandingSearch() {
   const toggleCommandPalette = useUiStore((state) => state.toggleCommandPalette);
 
   const handleResolved = useCallback(
-    (instrument: { id: string }) => {
-      router.push(`/${encodeURIComponent(instrument.id)}`);
+    (instrument: { id: string; symbol?: string | null }) => {
+      // ★缺陷 2：这里原先是 `/${encodeURIComponent(instrument.id)}`，产出 `/CN%3A600519.SH`
+      // （把内部复合主键当路径）。规范形是 `/{symbol}`，与站内链接、报告库、最近标的同一形态。
+      router.push(instrumentHref(instrument));
     },
     [router],
   );
@@ -53,7 +56,9 @@ export function LandingSearch() {
       <CommandPalette
         instruments={[]}
         reports={EMPTY_REPORTS}
-        onSelectInstrument={(instrumentId) => router.push(`/${encodeURIComponent(instrumentId)}`)}
+        // ★缺陷 2：第二个 id 出口（落地页命令面板）。`CommandPalette` 只回 id，
+        // 由 `instrumentHref` 统一派生 symbol，杜绝这里再手写一份路径模板。
+        onSelectInstrument={(instrumentId) => router.push(instrumentHref({ id: instrumentId }))}
         onSelectVersion={() => undefined}
         onGenerate={() => undefined}
         onExport={() => undefined}

@@ -36,6 +36,7 @@ import { BrandMark } from '../ui/BrandMark';
 import { Splitter, useSplitterHandlers } from '../ui/Splitter';
 import { ThemeSelect } from '../ui/ThemeSelect';
 import { RunStatusBadge } from './RunStatusBadge';
+import { SiteNav } from './SiteNav';
 import { SymbolRail, type RailItem } from './SymbolRail';
 
 /**
@@ -390,23 +391,13 @@ export function AppShell({
         <span className="min-w-0 flex-1 truncate text-[12px] text-[var(--text-secondary)]">{activeLabel}</span>
 
         <div className="ml-auto flex max-w-full flex-wrap items-center gap-2">
-          {/* ★v14（U1）：`features.reportLibrary === false` 时**不渲染**（不留死链）。 */}
-          {/* Agent 竞技台（agent-arena §4.2）：所有登录用户可看；游客点进去由
-              路由守卫引导登录（`/arena` 已在 middleware 的受保护前缀里）。 */}
-          <Link
-            href="/arena"
-            className="inline-flex items-center gap-1 text-[11.5px] text-[var(--text-secondary)] underline-offset-2 hover:text-[var(--text-primary)] hover:underline"
-          >
-            {copy.arena.nav}
-          </Link>
-          {features?.reportLibrary ? (
-            <Link
-              href="/reports"
-              className="text-[11.5px] text-[var(--text-secondary)] underline-offset-2 hover:text-[var(--text-primary)] hover:underline"
-            >
-              {copy.library.open}
-            </Link>
-          ) : null}
+          {/*
+            ★缺陷 3：导航项改由 `SiteNav` 统一产出（原本这里是手写的两条 `<Link>`，而 `/`
+            `/reports` `/pricing` 各自又手写了一份，于是四个页面的项集互不相同）。
+            `reportLibrary` 必须**失败关闭**：`features.reportLibrary === true` 才渲染该项，
+            否则在关掉报告库能力的部署上会重新制造死链（U1 修过的缺陷）。
+          */}
+          <SiteNav reportLibrary={features?.reportLibrary === true} />
           <RunStatusBadge
             generation={generation}
             agentMode={agentMode}

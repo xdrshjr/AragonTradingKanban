@@ -3,6 +3,7 @@ import Link from 'next/link';
 
 import { UserMenu } from '@/components/auth/UserMenu';
 import { PricingClient } from '@/components/billing/PricingClient';
+import { SiteNav } from '@/components/shell/SiteNav';
 import { ThemeSelect } from '@/components/ui/ThemeSelect';
 import { billingServerApi } from '@/lib/billingServer';
 import { copyBilling } from '@/lib/copy.billing';
@@ -60,6 +61,12 @@ export default async function PricingPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
+          {/*
+            ★缺陷 3：本页 header 也是页内标题栏，`SiteNav` 只作为导航片段接入。
+            原先这里是 `/billing` + `/` 两条自写链接（第 4 套项集），与「定价 × 竞技台 ×
+            报告库」完全不同 —— 「定价」页自己反而不出现在导航里。
+          */}
+          <SiteNav />
           <Link
             href="/billing"
             className="text-[11.5px] text-[var(--text-secondary)] underline-offset-2 hover:text-[var(--text-primary)] hover:underline"

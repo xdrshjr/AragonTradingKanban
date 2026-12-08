@@ -41,6 +41,11 @@ export const copy = {
     /** ★R1：既没标星、也不在「已生成」里的行落进这里；正常情况下只有当前打开的标的。 */
     current: '当前标的',
     noResults: '没有匹配的标的',
+    /**
+     * ★缺陷 4-A：行情失败时 `—` 的 hover 说明。没有它，`—` 仍然同时是"加载中"与
+     * "取不到"；有了它，破折号至少能解释自己为什么在。
+     */
+    quoteFailed: '行情暂时取不到（可能超时），稍后会自动重试',
     generate: '生成报告',
     remove: '移出自选',
     add: '加入自选',
@@ -398,6 +403,8 @@ export const copy = {
     skipToReport: '跳到报告正文',
     railNav: '标的列表',
     reportNav: '报告章节',
+    /** ★缺陷 3：顶栏导航是唯一跨模块导航，需要一个可朗读的名字。 */
+    siteNav: '站点导航',
     liveRegion: '生成进度',
     askLiveRegion: '追问结果',
     onlineStatus: '网络状态',

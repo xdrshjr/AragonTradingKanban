@@ -119,6 +119,7 @@ function Harness({
           <span data-testid={`change-${row.instrument.id}`}>
             {row.changePct ?? '—'}
           </span>
+          <span data-testid={`state-${row.instrument.id}`}>{row.quoteState ?? ''}</span>
         </li>
       ))}
     </ul>
@@ -232,6 +233,88 @@ describe('AC5：只有选中行跟随图表的口径与来源', () => {
     expect(screen.getByTestId('change-CN:600519.SH')).toHaveTextContent('—');
     expect(screen.getByTestId('source-CN:600519.SH')).toBeEmptyDOMElement();
     expect(screen.getByTestId('adjust-CN:600519.SH')).toBeEmptyDOMElement();
+  });
+});
+
+/**
+ * 缺陷 4-A：**非选中行**也必须带三态（实施过程发现的方案缺陷 P-1）。
+ *
+ * 审计里「平台精选」那三行长期是 `— —`，而它们**不是选中行**。若只给选中行打
+ * `quoteState`，这三行会退回旧行为 ⇒ 缺陷一点没修。下面的断言就是针对"只改一半"。
+ */
+describe('缺陷 4-A：非选中行的三态', () => {
+  const OTHER = instrument('CN:000001.SZ', '000001.SZ');
+  const SELECTED = instrument('CN:600519.SH', '600519.SH');
+
+  it('所有非选中行拿到行情后是 live', async () => {
+    mocks.bars.mockResolvedValue(barsResponse([bar(TS, BARS_LAST)]));
+    mocks.quote.mockImplementation(async (id) => quoteFor(id, RAIL_LAST));
+    renderWithClient(<Harness
+      items={[{ instrument: SELECTED }, { instrument: OTHER }]}
+      selectedId="CN:600519.SH" chart={HFQ_VIEW} />);
+    await waitFor(() => expect(screen.getByTestId('state-CN:000001.SZ'))
+      .toHaveTextContent('live'));
+  });
+
+  it('非选中行请求失败时是 failed，而不是空白（可与 loading 区分）', async () => {
+    mocks.bars.mockResolvedValue(barsResponse([bar(TS, BARS_LAST)]));
+    mocks.quote.mockImplementation(async (id) => {
+      if (id === 'CN:000001.SZ') throw new Error('offline');
+      return quoteFor(id, RAIL_LAST);
+    });
+    renderWithClient(<Harness
+      items={[{ instrument: SELECTED }, { instrument: OTHER }]}
+      selectedId="CN:600519.SH" chart={HFQ_VIEW} />);
+    await waitFor(() => expect(screen.getByTestId('state-CN:000001.SZ'))
+      .toHaveTextContent('failed'));
+    // 同一栏里状态可以不同：一只失败不该把别的行也说成失败。
+    expect(screen.getByTestId('state-CN:600519.SH')).not.toHaveTextContent('failed');
+  });
+
+  it('请求还在路上时非选中行是 loading', async () => {
+    mocks.bars.mockResolvedValue(barsResponse([bar(TS, BARS_LAST)]));
+    // 永不 resolve ⇒ quotes.data 始终 undefined ⇒ 每一行都应是 loading。
+    mocks.quote.mockImplementation(() => new Promise<Quote>(() => {}));
+    renderWithClient(<Harness
+      items={[{ instrument: SELECTED }, { instrument: OTHER }]}
+      selectedId="CN:600519.SH" chart={HFQ_VIEW} />);
+    expect(screen.getByTestId('state-CN:000001.SZ')).toHaveTextContent('loading');
+  });
+});
+
+/**
+ * 缺陷 4-A 的边界：**单批上限之外的行走旧行为**。
+ *
+ * `useRailQuotes` 只对前 `MAX_QUOTE_TARGETS`（12）只发 `/quote`。若三态不看"这一行在不在
+ * 本批"，第 13 行起会拿到 `data[id] === undefined` ⇒ 先渲染**永远不落的骨架**，请求回来后
+ * 又被打成 `failed`（附带"行情暂时取不到"的说明）—— 而它根本没被请求过。比修复前的 `—`
+ * 更糟：旧行为至少不撒谎。
+ */
+describe('缺陷 4-A：批外行的三态（不得虚构 loading / failed）', () => {
+  const BATCH = 12;
+
+  function manyItems(count: number): RailItem[] {
+    return Array.from({ length: count }, (_, index) => ({
+      instrument: instrument(`CN:${String(index).padStart(6, '0')}.SZ`, `${index}.SZ`),
+    }));
+  }
+
+  it(`第 ${BATCH + 1} 行起不标三态（保留修复前的 \`—\`），批内行照常 live`, async () => {
+    mocks.bars.mockResolvedValue(barsResponse([bar(TS, BARS_LAST)]));
+    mocks.quote.mockImplementation(async id => quoteFor(id, RAIL_LAST));
+    const items = manyItems(BATCH + 1);
+    renderWithClient(<Harness items={items} selectedId="CN:000000.SZ" chart={HFQ_VIEW} />);
+
+    const lastInBatch = `state-${manyItems(BATCH)[BATCH - 1]!.instrument.id}`;
+    const outsideBatch = `state-${manyItems(BATCH + 1)[BATCH]!.instrument.id}`;
+    await waitFor(() => expect(screen.getByTestId(lastInBatch)).toHaveTextContent('live'));
+
+    // 批外这一行：没有三态 ⇒ 渲染层回落到旧行为，而不是永远转圈或假报失败。
+    expect(screen.getByTestId(outsideBatch).textContent).toBe('');
+    // 它也确实没被请求过 —— 这才是"不该有状态"的依据（上限之外的标的留待下次）。
+    // 只查"这一行"而不查总次数：`mocks` 的调用记录跨用例保留，总数不是本用例的信号。
+    const queried = mocks.quote.mock.calls.map(([id]) => id);
+    expect(queried).not.toContain(manyItems(BATCH + 1)[BATCH]!.instrument.id);
   });
 });
 

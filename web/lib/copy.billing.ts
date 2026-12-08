@@ -35,7 +35,11 @@ export function yuanTextToCents(text: string): number | null {
 export const copyBilling = {
   title: '订阅与计费',
   pricingTitle: '选择套餐',
-  pricingSubtitle: '四档可选，随时升降级；不自动续费，到期前会提醒。',
+  /**
+   * ★定价页缺陷 5：「四档可选」与免费版的「当前默认」互斥——免费版是**默认启用**的一档，
+   * 不参与"可选"。文案改成"多档"并把免费版单独说明，与卡底控件说的是同一件事。
+   */
+  pricingSubtitle: '付费套餐可随时升降级，免费版默认启用；不自动续费，到期前会提醒。',
   billingTitle: '订阅中心',
   billingSubtitle: '查看当前套餐、凭证与全部订单。',
 
@@ -69,7 +73,11 @@ export const copyBilling = {
   },
 
   plan: {
-    defaultPlan: '当前默认',
+    /**
+     * ★定价页缺陷 5：免费版是**默认启用**的一档，不是"可选但已选"。原文「当前默认」
+     * 与页头「四档可选」互斥，且它渲染在禁用的 `<Button>` 里，读起来像"你选了它"。
+     */
+    defaultPlan: '免费版默认启用',
     subscribeNow: '立即订阅',
     upgrade: '升级',
     renew: '续费',
@@ -86,7 +94,8 @@ export const copyBilling = {
       feature: '项目',
       price: '价格',
       dailyReport: '每日报告',
-      dailyDeepAsk: '每日追问',
+      /** ★定价页缺陷 5：与卡片区 `plan.dailyDeepAsk` 同一名词，否则同页像两个额度。 */
+      dailyDeepAsk: '每日深度追问',
       periodGrant: '周期赠送',
       period: '周期',
     },

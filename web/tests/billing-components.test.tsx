@@ -2,7 +2,7 @@ import { render, screen, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
 import { PlanBadge } from '@/components/billing/PlanBadge';
-import { PlanCards } from '@/components/billing/PlanCards';
+import { PlanCards, marketingFeatures } from '@/components/billing/PlanCards';
 import { PlanCompare } from '@/components/billing/PlanCompare';
 import { MockPayNotice } from '@/components/billing/MockPayNotice';
 import { SubscriptionCard } from '@/components/billing/SubscriptionCard';
@@ -227,6 +227,59 @@ describe('PlanCards：四档套餐卡', () => {
     expect(container.textContent).not.toContain('cap:');
     // 过滤不能把整段卖点一起吃掉。
     expect(screen.getByText('导出 HTML / Markdown')).toBeInTheDocument();
+  });
+
+  /**
+   * 缺陷 5：同一份配额被两个真源各说一遍（结构化字段 + 后台散文）。
+   *
+   * 生产实测的原文：基础版卡同时出现 `每日报告 20` 与 `每日 20 次研究报告`，
+   * 高级版 7 行只表达 2 条信息。断言钉在"同一件事不说两遍"，不钉具体措辞。
+   */
+  it('与结构化配额同义的散文要点被丢弃，不同义的要点保留', () => {
+    const redundant: BillingPlan = {
+      ...basicPlan,
+      features: ['每日 20 次研究报告', '每日 50 次深度追问', '导出 HTML / Markdown'],
+    };
+    render(<PlanCards plans={[redundant]} currentPlanId={null} onSelect={() => {}} />);
+    // 结构化那一条（planBullets）照常渲染。
+    expect(screen.getByText(`每日报告 20`)).toBeInTheDocument();
+    expect(screen.getByText(`每日深度追问 50`)).toBeInTheDocument();
+    // 同义的散文两条不再出现，无关卖点原样保留。
+    expect(screen.queryByText('每日 20 次研究报告')).toBeNull();
+    expect(screen.queryByText('每日 50 次深度追问')).toBeNull();
+    expect(screen.getByText('导出 HTML / Markdown')).toBeInTheDocument();
+  });
+
+  it('周期赠送同义的「每周期额外赠送 N 次…」同样被丢弃', () => {
+    const redundant: BillingPlan = {
+      ...proPlan,
+      features: [
+        '每周期额外赠送 50 次报告',
+        '每周期额外赠送 100 次追问',
+        '每用户并发 2 个生成',
+      ],
+    };
+    render(<PlanCards plans={[redundant]} currentPlanId={null} onSelect={() => {}} />);
+    expect(screen.queryByText('每周期额外赠送 50 次报告')).toBeNull();
+    expect(screen.queryByText('每周期额外赠送 100 次追问')).toBeNull();
+    // 2 不等于本卡任何配额（100 / 200 / 50 / 100 之外的 2），不能被误伤。
+    expect(screen.getByText('每用户并发 2 个生成')).toBeInTheDocument();
+  });
+
+  it('marketingFeatures() 是纯函数：不改入参、去重且保持顺序', () => {
+    const plan: BillingPlan = {
+      ...basicPlan,
+      features: ['导出 HTML / Markdown', '每日 20 次研究报告', '导出 HTML / Markdown'],
+    };
+    const before = [...plan.features];
+    expect(marketingFeatures(plan)).toEqual(['导出 HTML / Markdown']);
+    expect(plan.features).toEqual(before);
+  });
+
+  it('免费版的「每日 3 次研究报告」与卡片结构化的「每日报告 3」也只出现一次', () => {
+    render(<PlanCards plans={[freePlan]} currentPlanId={null} onSelect={() => {}} />);
+    expect(screen.getByText('每日报告 3')).toBeInTheDocument();
+    expect(screen.queryByText('每日 3 次研究报告')).toBeNull();
   });
 });
 
