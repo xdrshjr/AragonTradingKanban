@@ -220,8 +220,20 @@ const GROUNDING_CLEAN = {
   snapshotHash: 'snap-hash',
 };
 
+/**
+ * 降级成因（★本轮缺陷 3）：镜像 `contracts/report_quality.json` 的码表。
+ *
+ * 两个样本刻意造成线上那份报告的样子：
+ * * v1 ⇒ `clamped_fields` + 接地率 1.0（**「100% + 降级」**）——它证明界面不再把
+ *   两者说成同一件事，也证明确实是 99.8% 之类的比率问题以外的原因。
+ */
+function degradeReasonsFor(version) {
+  return version === 1 ? ['clamped_fields'] : null;
+}
+
 function quality(version) {
   const grounding = version === 1 ? GROUNDING_V1 : GROUNDING_CLEAN;
+  const reasons = degradeReasonsFor(version);
   return {
     groundedRatio: (grounding.factClaims - grounding.factMissing) / grounding.factClaims,
     missingSections: [],
@@ -230,6 +242,8 @@ function quality(version) {
     ungroundedCount: grounding.factMissing,
     source: 'aragon',
     grounding,
+    // ★本轮：只在真的降级时出现这个键（与后端 `ValidationOutcome.quality` 同纪律）。
+    ...(reasons ? { degradeReasons: reasons } : {}),
     engine: {
       fingerprint: 'test-fingerprint',
       cliVersion: '0.6.68',

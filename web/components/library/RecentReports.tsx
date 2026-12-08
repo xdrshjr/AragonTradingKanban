@@ -24,9 +24,11 @@ import { api } from '@/lib/api';
 import { cn } from '@/lib/cn';
 import { copy } from '@/lib/copy';
 import { relativeTime } from '@/lib/format';
+import { groundingPercentLabel } from '@/lib/grounding';
 import { libraryHref } from '@/lib/library';
 import type { LibraryResponse, LibraryScope, Stance } from '@/lib/types';
 
+import { DegradeBadge } from '../report/DegradeBadge';
 import { Badge, type BadgeTone } from '../ui/Badge';
 import { Skeleton } from '../ui/Skeleton';
 
@@ -116,14 +118,16 @@ export function RecentReports({ initialData, initialDataUpdatedAt, enabled = tru
           ))}
           {items.map((item) => {
             const stance = item.report.stance ?? 'watch';
+            // ★本轮（缺陷 3 / 评审 R-07）：`provisional` / `mock` 仍是纯文本徽标；
+            // 「降级」交给 `DegradeBadge`（无展开形态：列表行没有浮层容器）。
+            // 若这一处继续用纯文本徽标，首页就成了**唯一**残留「降级而不解释」的地方。
+            const degraded = item.report.status === 'degraded';
             const badge =
               item.report.provisional
                 ? copy.report.provisional
-                : item.report.status === 'degraded'
-                  ? copy.report.degraded
-                  : item.report.quality?.source === 'mock'
-                    ? copy.report.mock
-                    : null;
+                : item.report.quality?.source === 'mock'
+                  ? copy.report.mock
+                  : null;
             return (
               <li key={item.report.id}>
                 <Link
@@ -158,8 +162,12 @@ export function RecentReports({ initialData, initialDataUpdatedAt, enabled = tru
                   <span className="flex shrink-0 items-center gap-1.5 text-[10.5px] text-[var(--text-tertiary)]">
                     <span className="mono">v{item.report.version}</span>
                     <span suppressHydrationWarning>{relativeTime(item.report.generatedAt)}</span>
-                    {item.report.groundedRatio != null ? (
-                      <span className="mono">{Math.round(item.report.groundedRatio * 100)}%</span>
+                    <span className="mono">
+                      {groundingPercentLabel(item.report.quality?.grounding, item.report.groundedRatio)}
+                    </span>
+                    {/* 无展开形态：列表行只出 title，但 title 谈的是**成因**，不是比率。 */}
+                    {degraded ? (
+                      <DegradeBadge reasons={item.report.quality?.degradeReasons ?? null} />
                     ) : null}
                     {badge ? <Badge tone="warn">{badge}</Badge> : null}
                     <ArrowRight className="size-3 transition-transform group-hover:translate-x-0.5" aria-hidden="true" />

@@ -148,6 +148,9 @@ def test_quality_payload_shape(sample_report: dict, snapshot_payload: dict) -> N
     # ★本轮（spec §16.6 / PR-P0-2）：再扩一个键 `depthLevel`。它的取值来自
     # `snapshot_depth_level()`，是**派生**值：这份快照没有量化包 ⇒ 0（五章模式）。
     # `professionalCoverage` 只在机构级装配真正跑过时才出现，所以这里断言它缺席。
+    # ★本轮（缺陷 3 / spec §3.3.4）：再扩一个键 `degradeReasons` —— 与上面两轮同一个
+    # 理由（形状本身变了，只加字段，既有键一个不少）。这份文档被降级，所以成因非空；
+    # 「非降级 ⇒ 键缺席」由 `tests/test_degrade_reasons.py` 单独守。
     assert set(quality) == {
         "groundedRatio",
         "missingSections",
@@ -156,6 +159,7 @@ def test_quality_payload_shape(sample_report: dict, snapshot_payload: dict) -> N
         "source",
         "grounding",
         "depthLevel",
+        "degradeReasons",
     }
     assert quality["depthLevel"] == 0, "无量化包的快照必须是五章模式（level 0）"
     assert "professionalCoverage" not in quality

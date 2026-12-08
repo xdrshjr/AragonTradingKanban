@@ -79,6 +79,25 @@ def author_names(session: Session, reports: list[Report]) -> dict[str, str]:
     return {uid: names.get(uid, DELETED_AUTHOR) for uid in ids}
 
 
+def _without_null_required_keys(quality_payload: dict[str, Any]) -> dict[str, Any]:
+    """丢掉「显式 `null` 且模型里**不可为空**」的键，让 pydantic 用默认值兜底。
+
+    ★本轮评审补丁：`summarize()` 从手写白名单换成机械透传之后，读路径首次会把
+    `quality_json` 里的**每一个**键都交给 `ReportQuality.model_validate()`。旧白名单
+    对 `missingSections` / `prunedBlocks` / `ungroundedCount` / `source` 都用了
+    `or <默认值>`，于是历史行里写死的 `"missingSections": null` 被静默吃掉了；
+    透传之后它会变成 `ValidationError` → `GET /reports` 500。
+
+    `groundedRatio` 不在这里处理：它有自己的兜底（列值），见调用点的 `setdefault`。
+    """
+    nullable = {"groundedRatio"}
+    return {
+        key: value
+        for key, value in quality_payload.items()
+        if value is not None or key in nullable
+    }
+
+
 def summarize(
     report: Report,
     principal: Principal | None = None,
@@ -92,6 +111,22 @@ def summarize(
     except (json.JSONDecodeError, TypeError):  # pragma: no cover - defensive
         doc = {}
     quality_payload = report.quality or {}
+    # ★本轮（E-9 / 评审 R-04）：手写白名单换成**机械透传**。
+    #
+    # 白名单的坑已经重复过四次：`cost` / `prompt` 整整丢了两个版本，`clamp` /
+    # `salvage` / `workflow` / `depthLevel` / `professionalCoverage` 至今没到过前端
+    # （于是 `DepthBadge` / `CoverageBadge` / `SalvageNotice` / `WorkflowMeta` 在线上
+    # 永不渲染）。`ReportQuality.model_validate()` 的 pydantic v2 默认
+    # `extra='ignore'`：未知键安静丢弃、已知键全部保留，该类缺陷被结构性关掉。
+    #
+    # 唯一的改写点是「列值兜底」，且**不得覆盖 payload 里已有的键**：
+    # `quality_json` 里的 `groundedRatio` 是 `round(ratio, 4)` 的真值（0.9983），
+    # 用列的未取整值覆盖它，会让前端的取整实现重新去算一个脏输入。
+    merged_quality = _without_null_required_keys(quality_payload)
+    merged_quality.setdefault(
+        "groundedRatio",
+        report.grounded_ratio if report.grounded_ratio is not None else 1.0,
+    )
     return ReportSummary(
         id=report.id,
         instrumentId=report.instrument_id,
@@ -107,18 +142,7 @@ def summarize(
         archived=bool(report.archived),
         provisional=bool(doc.get("provisional")) or report.status == "provisional",
         groundedRatio=report.grounded_ratio,
-        quality=ReportQuality(
-            groundedRatio=quality_payload.get("groundedRatio", report.grounded_ratio or 1.0) or 1.0,
-            missingSections=quality_payload.get("missingSections") or [],
-            prunedBlocks=quality_payload.get("prunedBlocks") or 0,
-            ungroundedCount=quality_payload.get("ungroundedCount") or 0,
-            source=quality_payload.get("source") or "aragon",
-            # ★v6: an absent key stays absent (old reports render without a badge,
-            # and `comparability.same` becomes null rather than a guess).
-            grounding=quality_payload.get("grounding"),
-            engine=quality_payload.get("engine"),
-            quant=quality_payload.get("quant"),
-        ),
+        quality=ReportQuality.model_validate(merged_quality),
         provider=report.provider,
         model=report.model,
         costUsd=report.cost_usd,

@@ -3,6 +3,8 @@
  * Interpolating components take a single object argument — no template surgery.
  */
 
+import { trustDegrade } from './copy.trust';
+
 export const copy = {
   brand: 'Aragon',
   brandHome: 'Aragon，返回首页',
@@ -357,7 +359,7 @@ export const copy = {
     loaded: '已加载 {count} 份报告',
     allLoaded: '已经到底了',
     retry: '重试',
-    keys: '↑↓ 选择 · ↵ 打开 · P 星标 · E 导出 · Delete 归档 · / 搜索',
+    keys: '↑↓ 选择 · ↵ 打开 · P 星标 · L 分享 · E 导出 · Delete 归档 · / 搜索',
     generating: '正在生成',
     generatingOpen: '查看进度',
     needsNewerBackend: '当前后端不支持报告库',
@@ -596,6 +598,8 @@ export const copy = {
 
   /* ── G1 可信度（D2） ────────────────────────────────────────────────────── */
   trust: {
+    /** ★本轮（缺陷 3）：降级成因的码表与阈值句，正文在 `copy.trust.ts`。 */
+    degrade: trustDegrade,
     /** 三态文案**按固定优先级**取值：legacy → skipped → 已核验 → 未接地。 */
     verified: '已核验 {ok}/{total}',
     /** ★A4：`{count}` 是**不同数值**的个数，不是引用次数（面板里另给次数）。 */

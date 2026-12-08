@@ -53,6 +53,11 @@ export const copyAuthPages = {
     needCaptcha: '请输入验证码。',
     keyIncomplete: '恢复码应为 20 位字母数字（4 组 × 5 位）。',
     confirmMismatch: '两次输入的新密码不一致。',
+    /**
+     * ★本轮（缺陷 2）：与默认值同义是**刻意**的 —— 显式声明"这里不需要额外那句話"，
+     * 而不是"忘了传"。默认值一变，这里的独立性由 `tsc` 守着（`hint` 已必填）。
+     */
+    captchaHint: '不区分大小写。看不清可以换一张。',
     stillStuck: '仍无法找回？请联系管理员重置密码。',
     backToLogin: '返回登录',
     disabledTitle: '站点暂未开放自助找回密码',
@@ -134,6 +139,8 @@ export const copyAuthPages = {
     invitePlaceholder: 'XXXX-XXXX',
     inviteRequiredHint: '当前仅限邀请注册，请填写管理员提供的邀请码。',
     inviteSkipsCaptcha: '使用邀请码注册无需填写验证码。',
+    /** ★本轮（缺陷 2）：邀请码只在注册页存在，所以这句话只属于这里。 */
+    captchaHint: '不区分大小写。看不清可以换一张，或向管理员索取邀请码。',
     risk: '我已阅读：本产品由 AI 生成研究报告，仅供研究参考，不构成投资建议。',
     needRisk: '请先勾选风险提示。',
     submit: '注册并登录',
@@ -154,7 +161,14 @@ export const copyAuthPages = {
     refreshing: '正在获取',
     loadFailed: '验证码加载失败',
     retry: '重试',
-    hint: '不区分大小写。看不清可以换一张，或向管理员索取邀请码。',
+    /**
+     * ★本轮（缺陷 2 / AC-RC-3）：三表单共用的**中性**说明。
+     *
+     * 它过去是注册页语义（"或向管理员索取邀请码"），而 `CaptchaField` 的 `hint`
+     * 省略时正是取它 —— 于是这句话漏到了 `/recover`，把卡在找回流程里的用户
+     * 引向一个对本流程完全无用的东西（邀请码）。
+     */
+    hint: '不区分大小写。看不清可以换一张。',
   },
 
   password: {

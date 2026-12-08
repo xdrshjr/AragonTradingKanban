@@ -10,6 +10,7 @@ import {
 import { ReportPanel } from '@/components/report/ReportPanel';
 import { SymbolRail } from '@/components/shell/SymbolRail';
 import { SourceDrawer } from '@/components/report/SourceDrawer';
+import { copy } from '@/lib/copy';
 import { useUiStore } from '@/lib/store';
 import type { ReportDetail, ReportSummary, SourceRef } from '@/lib/types';
 
@@ -226,7 +227,7 @@ describe('report panel', () => {
     expect(container.querySelector('#report-body')).not.toBeNull();
   });
 
-  it('states how many numbers could not be grounded (§16 verdict 4)', () => {
+  it('states that a degraded report is degraded, without reusing the ratio (§16 verdict 4)', () => {
     const degraded: ReportDetail = {
       report: { ...SUMMARY, status: 'degraded', quality: { ...SUMMARY.quality, groundedRatio: 0.72 } },
       doc: DETAIL.doc,
@@ -241,7 +242,20 @@ describe('report panel', () => {
         onExport={() => undefined}
       />,
     );
-    expect(screen.getByTitle(/3 个不同数值（共 3 次引用）未能在快照中找到来源/)).toBeInTheDocument();
+    // ★本轮（缺陷 3 / spec §3.3.3 / 评审 R-07）：这里原本断言的是
+    // 「接地率 72% · 3 个不同数值（共 3 次引用）未能在快照中找到来源」——那句 `title`
+    // 正是线上「100% + 降级」矛盾的来源，本轮已按设计删掉。降级徽标现在只谈**成因**：
+    // 这份夹具没有 `degradeReasons`（真值缺席），于是它必须说中性那一句，并且**不再**
+    // 用比率解释自己。未接地个数仍由 `TrustBadge` 面板给出（本夹具无 `grounding`，
+    // 所以那里不渲染——不是信息被删，而是这份载荷本来就没有核验记录）。
+    // 报告头的降级徽标是可展开形态（`<button>`）：成因缺席时可访问名退回「降级」。
+    const badge = screen.getByRole('button', { name: copy.report.degraded });
+    expect(badge).toHaveAttribute('aria-expanded', 'false');
+    // 全页不得再有任何 `title` 拿接地率解释降级。
+    const ratioTitles = [...document.querySelectorAll('[title]')]
+      .map((node) => node.getAttribute('title') ?? '')
+      .filter((title) => title.includes('接地率'));
+    expect(ratioTitles).toEqual([]);
   });
 
   it('opens the sources drawer from the footer link (AC-7)', async () => {

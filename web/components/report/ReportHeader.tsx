@@ -8,16 +8,17 @@ import { cn } from '@/lib/cn';
 import { copy } from '@/lib/copy';
 import { sectionShortLabel } from '@/lib/evidence';
 import { costLabel, relativeTime } from '@/lib/format';
-import { missingCounts } from '@/lib/grounding';
 import { sectionTitle } from '@/lib/reportSections';
 import type { ReportDetail } from '@/lib/types';
 import { useScrollEdges } from '@/lib/useScrollEdges';
 import { GenerateButton } from '../generation/GenerateButton';
 import { Badge, Tag } from '../ui/Badge';
 import { IconButton } from '../ui/Button';
+import { DegradeBadge } from './DegradeBadge';
 import { DiffBadge } from './DiffBadge';
 import { HistoricalBanner } from './HistoricalBanner';
 import type { ReadingMode, ReportPanelProps } from './ReportPanel';
+import { ShareButton } from './ShareButton';
 import { VersionSwitcher } from './VersionSwitcher';
 import { WorkflowMeta } from './WorkflowMeta';
 
@@ -33,6 +34,15 @@ const TrustBadge = dynamic(() => import('./TrustBadge').then((module) => module.
   ssr: false,
   loading: () => null,
 });
+
+/**
+ * ★本轮（缺陷 1 / 评审 R-10）：剪贴板不可用时的退路。**动态导入是刻意的** ——
+ * 只有用户真的复制失败时才需要它，首屏不该为它付预算（R-1 只剩几 KB）。
+ */
+const ShareFromUrlDialog = dynamic(
+  () => import('./ShareFromUrlDialog').then((module) => module.ShareFromUrlDialog),
+  { ssr: false, loading: () => null },
+);
 
 interface ReportHeaderProps extends ReportPanelProps {
   detail: ReportDetail;
@@ -104,17 +114,15 @@ function ReportMetadata({
           两个都**只在后端真的下发了才渲染** —— 老报告没有这两个键，界面不回填。 */}
       <DepthBadge depthLevel={summary.quality.depthLevel} />
       <CoverageBadge coverage={summary.quality.professionalCoverage} />
+      {/* ★本轮（缺陷 3 / §3.3.3）：降级徽标只谈**成因**，绝不再重复接地率。
+          「降级」是报告状态，「接地率」是数字溯源比率——两个判据，不该并排比。 */}
       {summary.status === 'degraded' ? (
-        <Badge
-          tone="warn"
-          title={`接地率 ${((summary.quality.groundedRatio ?? 0) * 100).toFixed(0)}%${
-            summary.quality.ungroundedCount
-              ? ` · ${missingCounts(summary.quality.grounding).distinct || summary.quality.ungroundedCount} 个不同数值（共 ${summary.quality.ungroundedCount} 次引用）未能在快照中找到来源`
-              : ''
-          }`}
-        >
-          {copy.report.degraded}
-        </Badge>
+        <DegradeBadge
+          reasons={summary.quality.degradeReasons ?? null}
+          grounding={summary.quality.grounding ?? null}
+          interactive
+          testId="report-degrade"
+        />
       ) : null}
       {summary.quality.source === 'mock' ? <Badge tone="info">{copy.report.mock}</Badge> : null}
       {/* ★v6 G1：`grounding == null`（无数据 / 早期报告 / 能力关闭）时组件自己返回 null。 */}
@@ -205,6 +213,12 @@ function ReportActions({
   instrumentSymbol, isAdmin = false,
   view = 'tabs', onViewChange,
 }: ReportHeaderProps) {
+  /**
+   * ★本轮（缺陷 1 / 评审 R-10）：剪贴板不可用时的退路只在这里持有一份状态。
+   * `ShareButton` 本身无状态，失败时通过 `onManual` 把已算好的链接交上来。
+   */
+  const [manualHref, setManualHref] = useState<string | null>(null);
+
   return (
     <div className="report-actions" data-print="hide">
       {/* ★v6 G2b：模式切换。`router.replace` 只改 `view`，不动 `range`（AC-64）。 */}
@@ -235,6 +249,16 @@ function ReportActions({
       <IconButton label={copy.report.exportHtml} onClick={() => onExport('html', detail.report.id)}>
         <Download className="size-3.5" />
       </IconButton>
+      {/* ★本轮（缺陷 1 / §3.1.4）：落地页承诺的「分享」在这里兑现。
+          只用两个**已经存在**的值（symbol 与当前版本 id），不新增 props 传递链。 */}
+      <ShareButton
+        symbol={instrumentSymbol ?? ''}
+        reportId={detail.report.id}
+        title={detail.report.title}
+        version={detail.report.version}
+        testId="report-share"
+        onManual={setManualHref}
+      />
       {/* A1: the ask entry. Lazy panel; this button is its focus-return target. */}
       <IconButton
         ref={lastAskTriggerRef}
@@ -260,6 +284,10 @@ function ReportActions({
         <RefreshCw className="size-3" aria-hidden="true" />
         {generating ? copy.report.generating : copy.report.regenerate}
       </GenerateButton>
+      {/* 复制失败时的退路：整片操作区共用一份，按需加载（R-10）。 */}
+      {manualHref ? (
+        <ShareFromUrlDialog href={manualHref} onClose={() => setManualHref(null)} />
+      ) : null}
     </div>
   );
 }

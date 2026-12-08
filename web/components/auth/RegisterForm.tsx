@@ -357,6 +357,7 @@ export function RegisterForm({ config, onSuccess, onSwitchToLogin, loginHref = '
             void captcha.refresh();
           }}
           error={fieldErrors.captcha}
+          hint={text.captchaHint}
         />
       ) : null}
 

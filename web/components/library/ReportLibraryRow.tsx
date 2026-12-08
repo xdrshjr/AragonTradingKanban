@@ -17,9 +17,12 @@ import { cn } from '@/lib/cn';
 import { copy } from '@/lib/copy';
 import { copyLibraryRecovery } from '@/lib/copy.libraryRecovery';
 import { relativeTime } from '@/lib/format';
+import { groundingPercentLabel } from '@/lib/grounding';
 import { daysLeftInTrash, libraryHref } from '@/lib/library';
 import type { ReportLibraryItem, Stance } from '@/lib/types';
 
+import { DegradeBadge } from '../report/DegradeBadge';
+import { ShareButton } from '../report/ShareButton';
 import { Badge, type BadgeTone } from '../ui/Badge';
 
 const STANCE_TONE: Record<Stance, BadgeTone> = {
@@ -58,10 +61,15 @@ export interface ReportLibraryRowProps {
   canManage?: boolean;
 }
 
+/**
+ * 一行的可信度文字（★本轮：收敛到 `groundingPercentLabel()` 这**唯一**实现）。
+ *
+ * 过去这里是 `Math.round(ratio * 100)`，于是 601/602 被印成 `100%`，与同一行的
+ * 「降级」徽标互相矛盾（缺陷 3）。现在把 `quality.grounding` 与列字段**都**交进去，
+ * 让判据集中在函数里 —— 而不是三个组件各判一次。
+ */
 function trustLabel(item: ReportLibraryItem): string {
-  const ratio = item.report.groundedRatio;
-  if (ratio === null || ratio === undefined) return '—';
-  return `${Math.round(ratio * 100)}%`;
+  return groundingPercentLabel(item.report.quality?.grounding, item.report.groundedRatio);
 }
 
 export function ReportLibraryRow({
@@ -81,11 +89,12 @@ export function ReportLibraryRow({
   const stance = report.stance ?? 'watch';
   const when = relativeTime(report.generatedAt);
   const trust = trustLabel(item);
+  // ★本轮（缺陷 3）：降级徽标不再是纯文本 —— 它要带成因（见下方 `DegradeBadge`）。
   const badges: string[] = [];
   if (report.provisional) badges.push(copy.report.provisional);
-  if (report.status === 'degraded') badges.push(copy.report.degraded);
   if (item.integrity === 'corrupt') badges.push(copy.library.integrityCorrupt);
   if (report.quality?.source === 'mock') badges.push(copy.report.mock);
+  const degraded = report.status === 'degraded';
   /**
    * ★审计缺陷 3（B′-1）：临时版**不显示 `v{n}`**。
    *
@@ -101,6 +110,7 @@ export function ReportLibraryRow({
     versionText,
     when,
     `可信 ${trust}`,
+    ...(degraded ? [copy.report.degraded] : []),
     ...badges,
   ].join('，');
 
@@ -160,6 +170,32 @@ export function ReportLibraryRow({
       </Link>
 
       <span className="flex shrink-0 items-center gap-1">
+        {/*
+          ★本轮（缺陷 3 / §3.3.3）：降级徽标放在**链接之外**。
+          `DegradeBadge` 的可展开形态是一个 `<button>`，而整行元信息被包在 `<Link>`（`<a>`）里
+          —— 把 `<button>` 嵌进 `<a>` 既是非法 HTML，也会让"点降级看成因"顺带跳转到报告页。
+          放在动作簇里既保持可展开面板，也不改变行高（与下面 24px 的分享按钮同排）。
+        */}
+        {degraded && !trash ? (
+          <DegradeBadge
+            reasons={report.quality?.degradeReasons ?? null}
+            grounding={report.quality?.grounding ?? null}
+            interactive
+            testId={`library-degrade-${report.id}`}
+          />
+        ) : null}
+        {/* ★本轮（缺陷 1 / §3.1.5）：与星标按钮同尺寸（24px），不改变行几何。
+            行内没有浮层容器 ⇒ 不传 `onManual`，退路是 toast 文本本身。 */}
+        {!trash ? (
+          <ShareButton
+            symbol={item.instrument.symbol}
+            reportId={report.id}
+            title={report.title}
+            version={report.version}
+            compact
+            testId={`library-share-${report.id}`}
+          />
+        ) : null}
         {trash ? (
           <>
             <span className="hidden text-[10px] text-[var(--text-tertiary)] md:inline">

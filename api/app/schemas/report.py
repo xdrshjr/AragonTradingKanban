@@ -538,6 +538,9 @@ class ReportQuality(BaseModel):
     depthLevel: int | None = None
     #: ★本轮：12 章覆盖度记分板。`None` = 本轮未启用（level 0/1 报告）。
     professionalCoverage: ProfessionalCoverage | None = None
+    #: ★本轮：降级成因的稳定码表（`contracts/report_quality.json`）。`None` = 未降级或早期报告。
+    #: 键缺席才是"没有成因"——读取侧按"可缺失"处理，**不回填**（§19.6.3 同源纪律）。
+    degradeReasons: list[str] | None = None
 
 
 class ReportSummary(BaseModel):

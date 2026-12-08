@@ -8,6 +8,7 @@ import { UserMenu } from '@/components/auth/UserMenu';
 import { BrandMark } from '@/components/ui/BrandMark';
 import { ThemeSelect } from '@/components/ui/ThemeSelect';
 import { copy } from '@/lib/copy';
+import { landingFeatures } from '@/lib/copy.landing';
 import { instrumentHref } from '@/lib/library';
 import { serverApi } from '@/lib/serverApi';
 import type { LibraryResponse, WatchlistEntry } from '@/lib/types';
@@ -43,22 +44,16 @@ async function loadHome(): Promise<{ reports: LibraryResponse; watchlist: Watchl
   return { reports, watchlist: watchlist.slice(0, 6) };
 }
 
+/**
+ * 三张卖点卡（★本轮缺陷 1）：文案已搬进 `lib/copy.landing.ts`，页面只负责图标与排布。
+ *
+ * 搬家的唯一理由是**可测**：第三条卖点卡的那句承诺原本是页面文件里的死字符串，
+ * 任何测试都读不到，于是"承诺了却没有入口"这种事只能等线上审计来发现。
+ */
 const FEATURES = [
-  {
-    icon: <Layers className="size-4" />,
-    title: '结构化报告，不是一段文本',
-    body: '12 种内容块（图表 / 指标卡 / 同业 / 情景 / 时间轴），生成一次即成为可反复渲染的文档。',
-  },
-  {
-    icon: <LineChart className="size-4" />,
-    title: '与 K 线双向联动',
-    body: '点报告里的日期，K 线定位到那一段；每条结论都带来源编号，点开即可核对。',
-  },
-  {
-    icon: <FileText className="size-4" />,
-    title: '生成一次，反复查看',
-    body: '报告库按时间列出每一份报告；点进去看到的就是列表上那一版，刷新与分享都不变。',
-  },
+  { icon: <Layers className="size-4" />, ...landingFeatures.structured },
+  { icon: <LineChart className="size-4" />, ...landingFeatures.chartLink },
+  { icon: <FileText className="size-4" />, ...landingFeatures.reuse },
 ];
 
 export default async function LandingPage() {

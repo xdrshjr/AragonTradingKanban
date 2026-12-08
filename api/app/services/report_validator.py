@@ -19,6 +19,7 @@ import json
 import re
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -46,6 +47,30 @@ from .report_evidence.stage import bind_and_clamp_sources, run_evidence_stage
 logger = get_logger("report_validator")
 
 GROUNDED_THRESHOLD = 0.9
+
+#: 降级成因码表的契约文件（`contracts/report_quality.json`）。
+#:
+#: 路径推导与 `security/permissions.py` 完全同源（`parents[3]` 是仓根），
+#: 于是「契约目录在生产可读」与 `permissions.json` 同生共死——它读得到，
+#: 这里就读得到（见设计文档评审记录「两条假设」第 2 条）。
+DEGRADE_REASON_CONTRACT = (
+    Path(__file__).resolve().parents[3] / "contracts" / "report_quality.json"
+)
+
+
+@lru_cache(maxsize=1)
+def degrade_reason_codes() -> tuple[str, ...]:
+    """码表的唯一真源：`contracts/report_quality.json`（**不在 Python 里重写字面量**）。
+
+    与前端 `web/lib/copy.ts::copy.trust.degrade.codes` 双向对照，
+    `tests/test_contract_report_quality.py` 守着两边。
+    """
+    payload = json.loads(DEGRADE_REASON_CONTRACT.read_text(encoding="utf-8"))
+    return tuple(payload["degradeReasons"])
+
+
+#: 便捷别名：模块级只读元组，读一次契约。
+DEGRADE_REASON_CODES: tuple[str, ...] = degrade_reason_codes()
 
 #: ★v6（V6-P0-3）：`NUMBER_RE` / `IDENTIFIER_RE` / `DATE_LIKE_RE` **只**定义在
 #: `services/numeric_claims.py`，`CITATION_RE` **只**定义在 `services/block_text.py`；
@@ -210,6 +235,9 @@ class ValidationOutcome:
     depth_level: int | None = None
     #: ★本轮（spec §13.2 / AC-PR-41）：12 章覆盖度记分板；`None` = level 0/1。
     professional_coverage: dict[str, Any] | None = None
+    #: ★本轮：降级成因的稳定码表（`contracts/report_quality.json`）。空元组 = 不是降级。
+    #: 前端只在非空时看到这个键（`quality()`），所以"键缺席"就是"这份报告没有降级"。
+    degrade_reasons: tuple[str, ...] = ()
 
     @property
     def quality(self) -> dict[str, Any]:
@@ -248,6 +276,9 @@ class ValidationOutcome:
         clamp = clamp_payload(self.repairs)
         if clamp["count"]:
             payload["clamp"] = clamp
+        # ★本轮：成因与 `clamp` 同一条纪律 —— 只在真的有话说时出现，老报告没有这个键。
+        if self.degrade_reasons:
+            payload["degradeReasons"] = list(self.degrade_reasons)
         return payload
 
     @property
@@ -717,6 +748,89 @@ def clamp_payload(repairs: Iterable[str]) -> dict[str, Any]:
     return {"count": len(fields), "fields": fields}
 
 
+def _error_reason(errors: list[str]) -> tuple[str, ...]:
+    """`errors` 的两类来源分开数：装配期（我们这边）与文档结构（模型那边）。
+
+    两者混在一个码里，读者就分不清该找谁重跑——这正是 `ASSEMBLY_PREFIX` 存在的理由。
+    """
+    if not errors:
+        return ()
+    assembly = sum(1 for error in errors if error.startswith(ASSEMBLY_PREFIX))
+    if assembly == len(errors):
+        return ("assembly_errors",)
+    if assembly:
+        return ("assembly_errors", "schema_errors")
+    return ("schema_errors",)
+
+
+def _shape_reasons(
+    missing: list[str], coverage: dict[str, Any] | None
+) -> tuple[str, ...]:
+    """结构类成因：缺章节 / 12 章硬性块不齐。两者都是"文档不完整"，与比率无关。"""
+    reasons: list[str] = []
+    if missing:
+        reasons.append("missing_sections")
+    score = (coverage or {}).get("score")
+    if isinstance(score, (int, float)) and score < 1:
+        reasons.append("coverage_gap")
+    return tuple(reasons)
+
+
+def _ordered_codes(codes: Iterable[str]) -> tuple[str, ...]:
+    """按契约码表的顺序去重输出（同一份文档两次判定必须得到同一个数组）。
+
+    契约之外的码只会来自我们自己写错：按字典序补在末尾而不是丢掉——宁可难看，不可静默
+    （与 `runErrors` 的未知码处理同源）。
+    """
+    unique = set(codes)
+    ordered = tuple(code for code in DEGRADE_REASON_CODES if code in unique)
+    unknown = tuple(sorted(unique - set(DEGRADE_REASON_CODES)))
+    return ordered + unknown
+
+
+def _degrade_reasons(
+    *,
+    provisional: bool,
+    mock: bool,
+    errors: list[str],
+    signal_quality_degraded: bool,
+    guard_degraded: bool,
+    clamp: dict[str, Any],
+    salvaged: bool,
+    ratio: float,
+    missing: list[str],
+    coverage: dict[str, Any] | None,
+) -> tuple[str, ...]:
+    """与 `validate_doc()` 的 if/elif 链条**同序**地枚举成因。
+
+    前两条是"状态不是降级"的短路：`provisional` 与 `mock` 在链条里**先于**接地率判断
+    命中（`validate_doc()` 的 `:932-952`），所以它们不可能有成因。少了这两个入参，
+    mock 报告会被 `grounding_below_threshold` 误判成降级（评审 R-01）。
+
+    本函数**不做状态判定**：`status` 仍由那条 if/elif 唯一决定，这里只解释它。
+    """
+    shape = _shape_reasons(missing, coverage)
+    if provisional:
+        return _ordered_codes(_error_reason(errors) + shape) if errors else ()
+    if errors or signal_quality_degraded or guard_degraded:
+        reasons: tuple[str, ...] = _error_reason(errors)
+        if signal_quality_degraded:
+            reasons += ("grounding_below_threshold",)
+        if guard_degraded:
+            reasons += ("guard_rewrite",)
+        return _ordered_codes(reasons + shape)
+    if clamp["count"]:
+        return _ordered_codes(("clamped_fields",) + shape)
+    if salvaged:
+        return _ordered_codes(("salvaged_from_text",) + shape)
+    if mock:
+        return ()
+    if ratio < GROUNDED_THRESHOLD or missing:
+        low = ("grounding_below_threshold",) if ratio < GROUNDED_THRESHOLD else ()
+        return _ordered_codes(low + shape)
+    return ()
+
+
 def normalize_doc(
     doc: dict[str, Any],
     snapshot: dict[str, Any],
@@ -951,6 +1065,28 @@ def validate_doc(
     else:
         status = "ready"
 
+    # 成因与 `status` **同序**枚举，且只在降级时计算 —— 非降级态连算都不算，于是
+    # 「ready / provisional / superseded ⇒ 键一定缺席」是结构性的，不是约定（§6.3）。
+    # assert 是刻意的护栏：后端将来新增一条降级分支却忘了同步 `_degrade_reasons()`，
+    # 它会在**测试**里当场炸，而不是让线上出现一个沉默的「降级」徽标。
+    reasons: tuple[str, ...] = (
+        _degrade_reasons(
+            provisional=provisional,
+            mock=mock,
+            errors=errors,
+            signal_quality_degraded=signal_quality_degraded,
+            guard_degraded=guard_degraded,
+            clamp=clamp,
+            salvaged=salvage is not None and salvage.used,
+            ratio=ratio,
+            missing=missing,
+            coverage=coverage,
+        )
+        if status == "degraded"
+        else ()
+    )
+    assert status != "degraded" or reasons, "降级状态必须能说出至少一条成因"
+
     outcome = ValidationOutcome(
         doc=repaired,
         grounded_ratio=ratio,
@@ -970,6 +1106,7 @@ def validate_doc(
         quant=stage.evidence.quant_quality,
         depth_level=depth_level,
         professional_coverage=coverage,
+        degrade_reasons=reasons,
     )
     logger.info(
         "validate grounded=%.3f missing=%s pruned=%s status=%s errors=%s source=%s fact=%s/%s skipped=%s",

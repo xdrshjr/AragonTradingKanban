@@ -22,9 +22,11 @@ import { isGuest, useMe } from '@/lib/auth';
 import { cn } from '@/lib/cn';
 import { copy } from '@/lib/copy';
 import { copyLibraryRecovery } from '@/lib/copy.libraryRecovery';
+import { copyShare } from '@/lib/copy.share';
 import { downloadExport, exportFilenameHint } from '@/lib/download';
 import { isEditableTarget } from '@/lib/keyboard';
 import { DEFAULT_LIBRARY_SCOPE, groupByDay, isScopeTab, libraryHref, type ScopeTab } from '@/lib/library';
+import { shareHref } from '@/lib/share';
 import type { LibraryResponse, ReportLibraryItem } from '@/lib/types';
 
 import { FeatureUpsellDialog } from '../billing/FeatureUpsellDialog';
@@ -227,6 +229,27 @@ export function ReportLibraryClient({
     window.location.href = libraryHref(item.instrument.symbol, item.report.id);
   }, []);
 
+  /**
+   * `L` 键分享（★本轮缺陷 1 / §3.1.5）：与按钮**同源**，链接同样由 `shareHref()` 算出。
+   *
+   * 键盘路径没有浮层容器，所以当剪贴板不可用时，退路就是这条 toast 文本本身 ——
+   * 与「有按钮但点了没反应」相比，说出来至少不会让人以为功能坏了（R-3）。
+   */
+  const share = useCallback(async (item: ReportLibraryItem) => {
+    const href = shareHref({
+      symbol: item.instrument.symbol,
+      reportId: item.report.id,
+      location: { origin: window.location.origin, search: window.location.search },
+    });
+    try {
+      if (!navigator.clipboard?.writeText) throw new Error('clipboard unavailable');
+      await navigator.clipboard.writeText(href);
+      notify.success(copyShare.copied);
+    } catch {
+      notify.error(copyShare.failed);
+    }
+  }, []);
+
   // 页面级键盘（★P2-5）：键位与既有 `matchHotkey` 不冲突，且输入框聚焦时全部让路。
   useEffect(() => {
     const handler = (event: KeyboardEvent) => {
@@ -277,6 +300,14 @@ export function ReportLibraryClient({
             exportHtml(current);
           }
           break;
+        case 'l':
+        case 'L':
+          // ★本轮（缺陷 1）：分享（复制链接）—— 小写 L，不与 P / E / Delete / 方向键冲突。
+          if (current) {
+            event.preventDefault();
+            void share(current);
+          }
+          break;
         case 'Delete':
           // **归档**，不是删除：删除必须走二次确认（既有 `report.deleteVersion` 的弹窗）。
           if (current && scope !== 'trash' && current.report.canManage !== false) {
@@ -290,7 +321,7 @@ export function ReportLibraryClient({
     };
     window.addEventListener('keydown', handler);
     return () => window.removeEventListener('keydown', handler);
-  }, [archive, exportHtml, focusIndex, items, open, scope, toggleStar, writeUrl]);
+  }, [archive, exportHtml, focusIndex, items, open, scope, share, toggleStar, writeUrl]);
 
   // 键盘移动焦点时把它滚进视野（`listbox` 的焦点是虚拟的，所以手动 scrollIntoView）。
   useEffect(() => {

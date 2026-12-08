@@ -20,8 +20,15 @@ export interface CaptchaFieldProps {
   onChange: (value: string) => void;
   onRefresh: () => void;
   error?: string | null;
-  /** 额外的一行提示（如“多次登录失败，请输入验证码”）。 */
-  hint?: React.ReactNode;
+  /**
+   * 验证码下方的那一行说明。
+   *
+   * ★本轮（缺陷 2 / 评审 R-02）：**必填**。三个调用点本来就已经各自传值，
+   * 所以改成必填**一行运行时代码都不会变** —— 它的收益是结构性的：
+   * 新增的第 4 个调用点不会静默继承别处的语境（漏传即 `tsc` 报错）。
+   * 本次缺陷的直接修复是 `copyAuthPages.captcha.hint` 的中性化（见 AC-RC-3）。
+   */
+  hint: React.ReactNode;
 }
 
 /**
@@ -41,7 +48,7 @@ export const CaptchaField = forwardRef<HTMLInputElement, CaptchaFieldProps>(func
     <Field
       id={id}
       label={text.label}
-      hint={hint ?? text.hint}
+      hint={hint}
       error={error}
     >
       <div className="flex items-stretch gap-2">

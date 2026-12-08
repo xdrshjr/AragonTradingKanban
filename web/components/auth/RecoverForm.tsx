@@ -307,6 +307,7 @@ export function RecoverForm({ policy = DEFAULT_PASSWORD_POLICY, disabled = false
             void captcha.refresh();
           }}
           error={fieldErrors.captcha}
+          hint={text.captchaHint}
         />
 
         <div id={bannerId} aria-live="polite" data-testid="recover-error">

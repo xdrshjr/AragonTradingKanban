@@ -572,6 +572,14 @@ export interface ReportQuality {
   depthLevel?: number | null;
   /** ★机构级（§13.2 / AC-PR-41）：12 章覆盖度记分板。`null` = 本轮未启用（level 0/1）。 */
   professionalCoverage?: ProfessionalCoverage | null;
+  /**
+   * ★本轮（缺陷 3 / spec §3.3.4）：降级成因的稳定码表，镜像
+   * `api/app/schemas/report.py::ReportQuality.degradeReasons` 与 `contracts/report_quality.json`。
+   *
+   * **键缺席 = 不是降级**（或这是老报告，按纪律不回填）。界面读法写死为
+   * 「成因缺席 ⇒ `DegradeBadge` 的中性句」，**不得**把它解释成"早期报告"。
+   */
+  degradeReasons?: string[] | null;
 }
 
 /**

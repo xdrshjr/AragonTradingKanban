@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ReportLibraryClient, type ReportLibraryClientProps } from '@/components/library/ReportLibraryClient';
 import { ReportLibraryRow } from '@/components/library/ReportLibraryRow';
 import { copy } from '@/lib/copy';
+import { degradeCodeLabel } from '@/lib/copy.trust';
 import { copyLibraryRecovery } from '@/lib/copy.libraryRecovery';
 import { libraryHref } from '@/lib/library';
 import type { LibraryResponse, ReportLibraryItem, ReportSummary } from '@/lib/types';
@@ -140,6 +141,59 @@ describe('ReportLibraryRow · 一行就是一份报告（AC-143）', () => {
     expect(within(row).getByText(copy.report.provisional)).toBeInTheDocument();
   });
 
+  it('★缺陷 1：行内有一个可访问名含「分享」的按钮（落地页承诺的入口）', () => {
+    render(<ReportLibraryRow item={makeItem()} />);
+
+    const row = screen.getByRole('option');
+    const share = within(row).getByRole('button', { name: /分享/ });
+    expect(share).toBeInTheDocument();
+    // 行本身仍然是"点行 = 打开报告"（分享按钮不劫持整行链接）。
+    expect(within(row).getByRole('link')).toHaveAttribute('href', libraryHref(SYMBOL, REPORT_ID));
+  });
+
+  it('★缺陷 1：回收站的行没有分享按钮（那里的动作只剩「恢复」）', () => {
+    render(<ReportLibraryRow item={makeItem()} trash />);
+    expect(screen.queryByRole('button', { name: /分享/ })).toBeNull();
+  });
+
+  it('★缺陷 3：降级不必靠百分比解释——徽标带成因 title，且不含「接地率」', () => {
+    render(
+      <ReportLibraryRow
+        item={makeItem({}, {
+          status: 'degraded',
+          groundedRatio: 0.9983,
+          quality: {
+            groundedRatio: 0.9983,
+            missingSections: [],
+            prunedBlocks: 0,
+            source: 'aragon',
+            grounding: {
+              factClaims: 602,
+              factMissing: 1,
+              totalMissing: 1,
+              distinctMissing: 1,
+              distinctClaims: 602,
+              sampledBlocks: 0,
+              sampledValues: 0,
+              projectionClaims: 0,
+              derivedClaims: 0,
+              identifierClaims: 0,
+              skipped: null,
+              samples: [],
+              rules: 'claims-v3',
+            },
+            degradeReasons: ['clamped_fields'],
+          },
+        })}
+      />,
+    );
+
+    const row = screen.getByRole('option');
+    // 601/602 印成 99.8%，不是 100%（唯一取整实现）。
+    expect(within(row).getByText('99.8%')).toBeInTheDocument();
+    const degrade = within(row).getByRole('button', { name: /降级：/ });
+    expect(degrade.getAttribute('aria-label')).toContain(degradeCodeLabel('clamped_fields'));
+  });
 });
 
 /**

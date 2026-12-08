@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "_comment": "降级成因的稳定码表。后端 report_validator.DEGRADE_REASON_CODES 与前端 web/lib/copy.ts::copy.trust.degrade.codes 双向对照，api/tests/test_contract_report_quality.py 守着。",
+  "degradeReasons": [
+    "assembly_errors",
+    "schema_errors",
+    "guard_rewrite",
+    "clamped_fields",
+    "salvaged_from_text",
+    "grounding_below_threshold",
+    "missing_sections",
+    "coverage_gap"
+  ]
+}

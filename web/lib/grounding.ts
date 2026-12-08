@@ -17,6 +17,7 @@
 
 import { parseBlockId } from './blocks';
 import { copy, fill } from './copy';
+import { degradeCodeLabel } from './copy.trust';
 import type { GroundingQuality, GroundingSample } from './types';
 
 /**
@@ -268,4 +269,79 @@ export function ungroundedValues(
   if (!bucket) return out;
   for (const sample of bucket) out.add(normalizeNumberToken(sample.raw));
   return out;
+}
+
+/**
+ * 一个接地比率在界面上**唯一**的文字形态（缺陷 3 / spec §3.3.2 / AC-TR-1~5b）。
+ *
+ * 为什么必须只有一个实现：过去三处各写一遍取整（报告头 `.toFixed(0)`、
+ * 报告库行与首页 `Math.round`），于是 601/602 在三处都印成 `100%`，
+ * 而同一屏的「降级」徽标又说这份报告被退让过 —— 读者无从判断能不能信。
+ *
+ * 规则写死，调用方**不许**再加 `Math.round`：
+ *
+ * 0. **先问 `trustState()`**：`absent` / `legacy` / `insufficient` 一律 `—`。
+ *    这三种印百分比都是**新的**「100% + 不可信」矛盾，正是本轮要消灭的病。
+ * 1. `verified` / `missing` 两态用 `trustState` 已算好的 `ok` / `total`：
+ *    `ok === total` 才是 `100%`；否则四舍五入到 0 位得 100 时**保留 1 位小数**
+ *    （601/602 ⇒ `99.8%`），其余取整（43/51 ⇒ `84%`）。
+ * 2. `quality` 缺失但 `ratio` 有限（早期载荷只有列字段）⇒ 只按 `ratio` 走同一套取整
+ *    （恰好 `>= 1` 才是 `100%`；`0.9983` ⇒ `99.8%`）。
+ * 3. 两者都没有 ⇒ `—`（"不知道" ≠ "零可信"）。
+ */
+export function groundingPercentLabel(
+  quality: GroundingQuality | null | undefined,
+  ratio: number | null | undefined,
+): string {
+  const state = trustState(quality);
+
+  if (state.kind === 'verified') {
+    return percentOf(state.ok, state.total);
+  }
+  if (state.kind === 'missing') {
+    // ★评审修正：`state.missing` 是**不同数值个数**（`missingCounts().distinct`），
+    // 而 `state.total` 是**引用次数**（`factClaims`）。两者分母不同，直接相减会把
+    // 「1 个数值、被引用 44 次」算成 (602-1)/602，与 `已核验 ok/total` 的口径打架。
+    // `ok` 只能由引用次数差值得到，所以这里必须读 `factMissing`。
+    const missingReferences = Math.max(0, quality?.factMissing ?? 0);
+    return percentOf(Math.max(0, state.total - missingReferences), state.total);
+  }
+  // `absent` / `legacy` / `insufficient`：这三种态不该有百分比（先问 `trustState`）。
+  if (state.kind !== 'absent') return NO_GROUNDING_LABEL;
+
+  if (typeof ratio !== 'number' || !Number.isFinite(ratio)) return NO_GROUNDING_LABEL;
+  if (ratio >= 1) return '100%';
+  return percentOf(ratio * 100, 100);
+}
+
+/** 分母缺失时界面上表示"不知道"的那一个字符（全站统一，别换破折号种类）。 */
+export const NO_GROUNDING_LABEL = '—';
+
+/**
+ * `ok / total` → 百分比文字。四舍五入到 0 位得到 100 时退回 1 位小数，
+ * 这样「差一个数字」不会被抹成一个漂亮的满分。
+ */
+function percentOf(ok: number, total: number): string {
+  if (!(total > 0)) return NO_GROUNDING_LABEL;
+  const exact = (ok / total) * 100;
+  const rounded = Math.round(exact);
+  if (rounded >= 100 && exact < 100) return `${(Math.floor(exact * 10) / 10).toFixed(1)}%`;
+  return `${rounded}%`;
+}
+
+/**
+ * 成因码 → 一行可读的 `title`（缺陷 3 / spec §3.3.3 / AC-TR-11）。
+ *
+ * 列表行（首页「最近生成的研报」）没有浮层容器，只能出 `title`，但**不能**因此退回
+ * 「接地率 100%」那种错话：这条路径同样只谈成因。
+ * 空数组 / 缺席 ⇒ `unknown`（中性真话，不猜"因为是早期报告"）。
+ */
+export function degradeTitle(
+  reasons: readonly string[] | null | undefined,
+  unknown: string,
+): string {
+  if (!reasons || reasons.length === 0) return unknown;
+  // 未知码原样显示（后端新增、前端未镜像）——宁可难看，不可静默。
+  // 查表统一走 `degradeCodeLabel()`，调用方不需要（也不允许）自带第二份码表。
+  return reasons.map((code) => degradeCodeLabel(code)).join('、');
 }
