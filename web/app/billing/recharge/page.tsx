@@ -1,7 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 
-import { RequireAuth } from '@/components/auth/RequireAuth';
 import { UserMenu } from '@/components/auth/UserMenu';
 import { RechargeClient } from '@/components/billing/RechargeClient';
 import { ThemeSelect } from '@/components/ui/ThemeSelect';
@@ -69,9 +68,13 @@ export default async function RechargePage() {
         </div>
       </header>
 
-      <RequireAuth>
-        <RechargeClient initialPacks={billing.items} authenticated={Boolean(me?.authenticated)} />
-      </RequireAuth>
+      {/*
+        ★审计缺陷 1（方案 A）：`RequireAuth` **不再**包住整页。
+        额度包目录对游客本来就是 200（`billing.read` 在 guest 权限里），`initialPacks`
+        也已在上面的 RSC 取好；过去的门把价目表一起藏了，游客只看到「请先登录」。
+        「登录」这道门下沉到 `RechargeClient` 的余额位与购买动作里 —— 见它内部的 guest 分支。
+      */}
+      <RechargeClient initialPacks={billing.items} authenticated={Boolean(me?.authenticated)} />
     </main>
   );
 }

@@ -212,6 +212,7 @@ export const copyBilling = {
     empty: '暂无可购买的额度包',
     emptyBody: '管理员可在后台「计费 → 套餐」新建 kind 为 credit 的商品',
     loginFirst: '登录后即可购买额度包',
+    login: '登录',
   },
 
   /** 能力闸门（403 `feature_not_in_plan` 的升级引导，§28.10.3.5 (c)）。 */
@@ -226,6 +227,10 @@ export const copyBilling = {
       concurrency: '并发生成',
     },
     exportDenied: '导出需要基础版及以上套餐',
+    /** ★审计缺陷 2：游客分支的标题/正文/主按钮（游客没有套餐，谈"升级"全是错话）。 */
+    guestTitle: '请先登录',
+    guestBody: '「{feature}」需要登录账号后才能使用。登录或注册后即可继续。',
+    guestAction: '登录',
   },
 
   receipt: {

@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ReportLibraryClient, type ReportLibraryClientProps } from '@/components/library/ReportLibraryClient';
 import { ReportLibraryRow } from '@/components/library/ReportLibraryRow';
 import { copy } from '@/lib/copy';
+import { copyLibraryRecovery } from '@/lib/copy.libraryRecovery';
 import { libraryHref } from '@/lib/library';
 import type { LibraryResponse, ReportLibraryItem, ReportSummary } from '@/lib/types';
 
@@ -137,6 +138,76 @@ describe('ReportLibraryRow · 一行就是一份报告（AC-143）', () => {
     const row = screen.getByRole('option');
     expect(within(row).getByText(copy.library.integrityCorrupt)).toBeInTheDocument();
     expect(within(row).getByText(copy.report.provisional)).toBeInTheDocument();
+  });
+
+});
+
+/**
+ * ★审计缺陷 3（analysis §7.3 / 方案 B′-1）：失败生成的临时版必须**有出口**。
+ *
+ * 三条断言各对一处抱怨：
+ *
+ * 1. 行内出现「重试」与「删除这一版」（`runErrors.ts` 早就声明了 `retry`，只是没接出来）；
+ * 2. 临时版**不印 `v{n}`**（失败说明书占着版本号是服务端语义，但列表上不该把它读成"有一版"）；
+ * 3. 正式版的行一个字都不许变（星标位照旧，没有重试/删除）—— 这是防回归的那一半。
+ */
+describe('ReportLibraryRow · 临时版的恢复出口（缺陷 3 / B′-1）', () => {
+  it('★缺陷 3：临时版行渲染「重试」与「删除这一版」，点击把整条 item 交给调用方', async () => {
+    const onRetry = vi.fn();
+    const onDeleteProvisional = vi.fn();
+    const item = makeItem({}, { provisional: true, status: 'provisional', version: 14 });
+
+    render(<ReportLibraryRow item={item} onRetry={onRetry} onDeleteProvisional={onDeleteProvisional} />);
+
+    const row = screen.getByRole('option');
+    await userEvent.click(within(row).getByRole('button', { name: copyLibraryRecovery.actions.retry }));
+    expect(onRetry).toHaveBeenCalledWith(item);
+
+    await userEvent.click(within(row).getByRole('button', { name: copyLibraryRecovery.actions.deleteProvisional }));
+    expect(onDeleteProvisional).toHaveBeenCalledWith(item);
+  });
+
+  it('★缺陷 3：临时版行不印 v14，改说「生成失败」（版本号空洞只改展示，不改语义）', () => {
+    render(
+      <ReportLibraryRow item={makeItem({}, { provisional: true, status: 'provisional', version: 14 })} onRetry={() => {}} />,
+    );
+
+    const row = screen.getByRole('option');
+    expect(within(row).queryByText('v14')).toBeNull();
+    expect(within(row).getByText(copyLibraryRecovery.incompleteVersion)).toBeInTheDocument();
+    // 临时版徽章仍在（它说的是"这份东西是什么"，与版本位说的是"它没有版本号"互补）。
+    expect(within(row).getByText(copy.report.provisional)).toBeInTheDocument();
+  });
+
+  it('★缺陷 3 回归：正式版的行照旧——有星标、没有重试/删除', () => {
+    render(
+      <ReportLibraryRow
+        item={makeItem()}
+        onToggleStar={vi.fn()}
+        onRetry={() => {}}
+        onDeleteProvisional={() => {}}
+      />,
+    );
+
+    const row = screen.getByRole('option');
+    expect(within(row).getByText('v12')).toBeInTheDocument();
+    expect(within(row).getByRole('button', { name: copy.library.actions.star })).toBeInTheDocument();
+    expect(within(row).queryByRole('button', { name: copyLibraryRecovery.actions.retry })).toBeNull();
+    expect(within(row).queryByRole('button', { name: copyLibraryRecovery.actions.deleteProvisional })).toBeNull();
+  });
+
+  it('★缺陷 3：没有 `canManage` 的主体看不到这两个动作（与恢复同一口径）', () => {
+    render(
+      <ReportLibraryRow
+        item={makeItem({}, { provisional: true, status: 'provisional' })}
+        canManage={false}
+        onRetry={() => {}}
+        onDeleteProvisional={() => {}}
+      />,
+    );
+
+    expect(screen.queryByRole('button', { name: copyLibraryRecovery.actions.retry })).toBeNull();
+    expect(screen.queryByRole('button', { name: copyLibraryRecovery.actions.deleteProvisional })).toBeNull();
   });
 });
 

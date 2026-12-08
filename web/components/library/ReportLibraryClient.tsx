@@ -21,6 +21,7 @@ import { ApiError, api } from '@/lib/api';
 import { isGuest, useMe } from '@/lib/auth';
 import { cn } from '@/lib/cn';
 import { copy } from '@/lib/copy';
+import { copyLibraryRecovery } from '@/lib/copy.libraryRecovery';
 import { downloadExport, exportFilenameHint } from '@/lib/download';
 import { isEditableTarget } from '@/lib/keyboard';
 import { DEFAULT_LIBRARY_SCOPE, groupByDay, isScopeTab, libraryHref, type ScopeTab } from '@/lib/library';
@@ -28,6 +29,7 @@ import type { LibraryResponse, ReportLibraryItem } from '@/lib/types';
 
 import { FeatureUpsellDialog } from '../billing/FeatureUpsellDialog';
 import { Button } from '../ui/Button';
+import { ConfirmDialog } from '../ui/ConfirmDialog';
 import { Skeleton } from '../ui/Skeleton';
 import { notify } from '../ui/Toast';
 import { ActiveRunsStrip } from './ActiveRunsStrip';
@@ -158,6 +160,50 @@ export function ReportLibraryClient({
     planId: string;
     requiredPlanId: string | null;
   } | null>(null);
+
+  /**
+   * ★审计缺陷 3（B′-1）：临时版行的两个恢复动作都要**二次确认**。
+   *
+   * 重试会真的花掉一次额度（`_finalize_failure` 照记成本），所以不能一点就走；
+   * 删除是软删（30 天回收站），但也得说清"删的是哪一版"。
+   */
+  const [retryTarget, setRetryTarget] = useState<ReportLibraryItem | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<ReportLibraryItem | null>(null);
+
+  const retryGeneration = useCallback(
+    async (item: ReportLibraryItem) => {
+      try {
+        // 重试只要 `instrumentId`（`api.createReport`）—— 不需要 runId，也不需要 errorCode。
+        await api.createReport(item.instrument.id);
+        notify.success(copyLibraryRecovery.retryConsumed);
+        invalidate();
+      } catch (error) {
+        if (error instanceof ApiError && error.code === 'run_conflict') {
+          notify.info(copy.errors.runConflict);
+          invalidate();
+          return;
+        }
+        notify.error(copy.errors.generic);
+      }
+    },
+    [invalidate],
+  );
+
+  const deleteProvisional = useCallback(
+    async (item: ReportLibraryItem) => {
+      try {
+        await api.deleteReport(item.report.id);
+        notify.success(copyLibraryRecovery.deleteProvisionalDone);
+        invalidate();
+      } catch {
+        // 删除走 `soft_delete`（`routers/reports.py::delete_report`），它**不**做
+        // "唯一版本"判定 —— `only_version` 只属于归档（PATCH `archived`）。所以这里
+        // 没有可分流的具体错误码：任何失败都只可能是"没权限 / 网络"，说通用那句。
+        notify.error(copy.errors.generic);
+      }
+    },
+    [invalidate],
+  );
 
   const exportHtml = useCallback(async (item: ReportLibraryItem) => {
     // ★§28.10.3.5 (c) / P2-6：导出是**浏览器下载**语义，403 不会触发任何提示。
@@ -338,6 +384,8 @@ export function ReportLibraryClient({
                       onOpen={open}
                       onToggleStar={toggleStar}
                       onRestore={restore}
+                      onRetry={setRetryTarget}
+                      onDeleteProvisional={setDeleteTarget}
                       canCurate={item.report.canCurate !== false}
                       canManage={item.report.canManage !== false}
                     />
@@ -375,6 +423,41 @@ export function ReportLibraryClient({
         feature={exportDenied?.feature ?? 'export'}
         planId={exportDenied?.planId ?? 'free'}
         requiredPlanId={exportDenied?.requiredPlanId ?? null}
+        guest={guest}
+      />
+
+      {/*
+        ★审计缺陷 3（B′-1）：临时版的两个恢复动作都要二次确认。
+        重试会真的花一次额度（失败生成照记成本），删除是软删（30 天回收站）。
+      */}
+      <ConfirmDialog
+        open={retryTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setRetryTarget(null);
+        }}
+        title={copyLibraryRecovery.retryConfirmTitle}
+        description={`${retryTarget?.instrument.name || retryTarget?.instrument.symbol || ''}：${copyLibraryRecovery.retryConfirmBody}`}
+        confirmLabel={copyLibraryRecovery.actions.retry}
+        tone="primary"
+        onConfirm={async () => {
+          const target = retryTarget;
+          setRetryTarget(null);
+          if (target) await retryGeneration(target);
+        }}
+      />
+      <ConfirmDialog
+        open={deleteTarget !== null}
+        onOpenChange={(open) => {
+          if (!open) setDeleteTarget(null);
+        }}
+        title={copyLibraryRecovery.deleteProvisionalConfirmTitle}
+        description={`${deleteTarget?.instrument.name || deleteTarget?.instrument.symbol || ''}：${copyLibraryRecovery.deleteProvisionalConfirmBody}`}
+        confirmLabel={copyLibraryRecovery.actions.deleteProvisional}
+        onConfirm={async () => {
+          const target = deleteTarget;
+          setDeleteTarget(null);
+          if (target) await deleteProvisional(target);
+        }}
       />
 
       {scope === 'trash' ? (

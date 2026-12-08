@@ -919,6 +919,7 @@ export function WorkspaceClient({
         feature={exportDenied?.feature ?? 'export'}
         planId={exportDenied?.planId ?? 'free'}
         requiredPlanId={exportDenied?.requiredPlanId ?? null}
+        guest={isGuest(me)}
       />
 
       {offlineBadge ? (

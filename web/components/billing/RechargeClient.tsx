@@ -1,11 +1,11 @@
 'use client';
 
 import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { Wallet } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 
-import { useIsGuest } from '@/lib/auth';
-import { useAuthUi } from '@/lib/auth';
+import { isGuest, useAuthUi, useMe } from '@/lib/auth';
 import { billingApi, stashCheckoutParams } from '@/lib/billing';
 import { billingErrorText, copyBilling } from '@/lib/copy.billing';
 import type { BillingBalance, BillingOrderCreated, BillingPlan } from '@/lib/types';
@@ -40,14 +40,26 @@ export interface RechargeClientProps {
 export function RechargeClient({ initialPacks, authenticated }: RechargeClientProps) {
   const router = useRouter();
   const queryClient = useQueryClient();
-  const guest = useIsGuest();
+  const me = useMe();
+  const guest = isGuest(me);
   const openAuth = useAuthUi((state) => state.openAuth);
   const [pendingPlanId, setPendingPlanId] = useState<string | null>(null);
+
+  /**
+   * 「已登录」要两个来源取并集：RSC 的 `authenticated` 与客户端 `useMe()`。
+   *
+   * 只信 RSC 会有首帧缺陷：SSR 时 `MeContext` 的值是 `OPEN_ME`（`authenticated: true`），
+   * 而 `authenticated` 这条 prop 对游客是 `false` ⇒ 查询被禁用 ⇒ `isLoading` 恒 `false`、
+   * `data` 恒 `undefined` ⇒ `BalanceCard` 直接落到空态，SSR HTML 里就印着
+   * 「还没有充值额度」—— 那正是本次要消除的第二句错话。取并集后首帧是 loading 骨架，
+   * 等 `me` 明确是游客（`guest`）才换成登录提示，任何一帧都不会说出那句错话。
+   */
+  const signedIn = authenticated || me.authenticated;
 
   const balance = useQuery<BillingBalance>({
     queryKey: BALANCE_KEY,
     queryFn: () => billingApi.balance(),
-    enabled: authenticated && !guest,
+    enabled: signedIn && !guest,
     retry: false,
     staleTime: 0,
   });
@@ -92,13 +104,34 @@ export function RechargeClient({ initialPacks, authenticated }: RechargeClientPr
 
   return (
     <div className="flex flex-col gap-5">
-      <BalanceCard
-        balance={balance.data}
-        loading={balance.isLoading}
-        onShowDetails={() =>
-          void queryClient.invalidateQueries({ queryKey: BALANCE_KEY })
-        }
-      />
+      {/*
+        ★审计缺陷 1：游客没有余额可看（`balance` 查询对他根本不发，`data` 恒 `undefined`），
+        直接渲染 `BalanceCard` 会走到它的空态，说出「还没有充值额度」这第二句错话。
+        所以这里换成一个只说"为什么点不动购买"的提示位 —— 文案用 `loginFirst`
+        （过去全仓零引用，本意就在这里）。
+      */}
+      {guest ? (
+        <section
+          data-testid="recharge-guest-notice"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-[var(--radius-lg)] border border-[var(--border-subtle)] bg-[var(--bg-surface-1)] p-4"
+        >
+          <p className="flex items-center gap-1.5 text-[12.5px] text-[var(--text-secondary)]">
+            <Wallet className="size-3.5 text-[var(--accent)]" aria-hidden="true" />
+            {t.loginFirst}
+          </p>
+          <Button variant="secondary" size="sm" onClick={() => openAuth('login', { type: 'generic' })}>
+            {t.login}
+          </Button>
+        </section>
+      ) : (
+        <BalanceCard
+          balance={balance.data}
+          loading={balance.isLoading}
+          onShowDetails={() =>
+            void queryClient.invalidateQueries({ queryKey: BALANCE_KEY })
+          }
+        />
+      )}
 
       <section aria-labelledby="recharge-packs">
         <h2

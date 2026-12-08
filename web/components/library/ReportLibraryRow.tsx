@@ -11,10 +11,11 @@
  */
 
 import Link from 'next/link';
-import { ArrowRight, RotateCcw, Star } from 'lucide-react';
+import { ArrowRight, RotateCcw, Star, Trash2 } from 'lucide-react';
 
 import { cn } from '@/lib/cn';
 import { copy } from '@/lib/copy';
+import { copyLibraryRecovery } from '@/lib/copy.libraryRecovery';
 import { relativeTime } from '@/lib/format';
 import { daysLeftInTrash, libraryHref } from '@/lib/library';
 import type { ReportLibraryItem, Stance } from '@/lib/types';
@@ -44,6 +45,13 @@ export interface ReportLibraryRowProps {
   onOpen?: (item: ReportLibraryItem) => void;
   onToggleStar?: (item: ReportLibraryItem) => void;
   onRestore?: (item: ReportLibraryItem) => void;
+  /**
+   * ★审计缺陷 3（B′-1）：临时版行的恢复出口。只有 `report.provisional` 的行才会渲染它们，
+   * 且就地替换星标位 —— 临时版不是用户可以"整理"的东西，它只有两个出路：重来一次，或清掉。
+   * 缺省不传 = 不渲染（与过去逐字相同）。
+   */
+  onRetry?: (item: ReportLibraryItem) => void;
+  onDeleteProvisional?: (item: ReportLibraryItem) => void;
   /** ★X6（RV-10）：置顶是全站可见旗标，只有 `canCurate` 才给按钮；否则只读展示已置顶。缺省 `true`。 */
   canCurate?: boolean;
   /** ★X6：恢复 / 归档属于“管理”，只有 `canManage` 才给按钮。缺省 `true`。 */
@@ -64,6 +72,8 @@ export function ReportLibraryRow({
   onOpen,
   onToggleStar,
   onRestore,
+  onRetry,
+  onDeleteProvisional,
   canCurate = true,
   canManage = true,
 }: ReportLibraryRowProps) {
@@ -76,10 +86,19 @@ export function ReportLibraryRow({
   if (report.status === 'degraded') badges.push(copy.report.degraded);
   if (item.integrity === 'corrupt') badges.push(copy.library.integrityCorrupt);
   if (report.quality?.source === 'mock') badges.push(copy.report.mock);
+  /**
+   * ★审计缺陷 3（B′-1）：临时版**不显示 `v{n}`**。
+   *
+   * 失败生成仍然占着一个版本号（那是服务端语义，本次不动，见 analysis §7.3 的反例：
+   * 改 `next_version` 会撞 `uq_reports_instrument_id_version`），但把这个号印在列表上
+   * 等于宣称"有一版 v14"，而它是一份空报告 —— 版本序列读起来就出现了空洞。
+   * 所以只在展示层换成「未完成」，与既有的「临时版」徽章一起说清它是什么。
+   */
+  const versionText = report.provisional ? copyLibraryRecovery.incompleteVersion : `v${report.version}`;
 
   const label = [
     item.instrument.name || item.instrument.symbol,
-    `v${report.version}`,
+    versionText,
     when,
     `可信 ${trust}`,
     ...badges,
@@ -125,20 +144,18 @@ export function ReportLibraryRow({
         </span>
 
         <span className="flex shrink-0 items-center gap-2 text-[10.5px] text-[var(--text-tertiary)]">
-          <span className="mono">v{report.version}</span>
+          <span className={cn('mono', report.provisional && 'text-[var(--warn)]')}>{versionText}</span>
           <span suppressHydrationWarning>{when}</span>
           <span className={cn('mono', report.groundedRatio && report.groundedRatio < 0.9 && 'text-[var(--warn)]')}>
             {trust}
           </span>
-          {badges.length > 0 ? (
-            <span className="hidden items-center gap-1 sm:flex">
-              {badges.map((badge) => (
-                <Badge key={badge} tone={badge === copy.report.mock ? 'warn' : 'neutral'}>
-                  {badge}
-                </Badge>
-              ))}
-            </span>
-          ) : null}
+          <span className="hidden items-center gap-1 sm:flex">
+            {badges.map((badge) => (
+              <Badge key={badge} tone={badge === copy.report.mock ? 'warn' : 'neutral'}>
+                {badge}
+              </Badge>
+            ))}
+          </span>
         </span>
       </Link>
 
@@ -162,7 +179,40 @@ export function ReportLibraryRow({
             </button>
             ) : null}
           </>
-        ) : canCurate ? (
+          ) : report.provisional && canManage && (onRetry || onDeleteProvisional) ? (
+            /*
+             * ★审计缺陷 3（B′-1）：临时版的恢复出口**就地替换星标位**。
+             *
+             * 这是审计三条抱怨里唯一“用户花了钱却没有任何出路”的一条：
+             * `runErrors.ts` 早就把 `result_schema_unsatisfied` 声明成 `action:'retry'`，
+             * 但那个动作只活在生成浮层里，关掉就再也找不回来。
+             * 重试只需 `instrumentId`（`api.createReport`），而这一行本来就握着
+             * `item.instrument.id` ⇒ 零 schema 变更。二次确认由页面层弹
+             * （它会明说消耗一次额度），这里只交出意图。
+             */
+            <>
+              {onRetry ? (
+                <button
+                  type="button"
+                  onClick={() => onRetry(item)}
+                  className="inline-flex h-6 items-center gap-1 rounded-[var(--radius-sm)] px-1.5 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                >
+                  <RotateCcw className="size-3" aria-hidden="true" />
+                  {copyLibraryRecovery.actions.retry}
+                </button>
+              ) : null}
+              {onDeleteProvisional ? (
+                <button
+                  type="button"
+                  onClick={() => onDeleteProvisional(item)}
+                  className="inline-flex h-6 items-center gap-1 rounded-[var(--radius-sm)] px-1.5 text-[11px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--danger)]"
+                >
+                  <Trash2 className="size-3" aria-hidden="true" />
+                  {copyLibraryRecovery.actions.deleteProvisional}
+                </button>
+              ) : null}
+            </>
+          ) : canCurate ? (
           <button
             type="button"
             aria-pressed={report.pinned}
