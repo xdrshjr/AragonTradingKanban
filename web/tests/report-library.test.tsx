@@ -8,6 +8,7 @@ import { ReportLibraryRow } from '@/components/library/ReportLibraryRow';
 import { copy } from '@/lib/copy';
 import { degradeCodeLabel } from '@/lib/copy.trust';
 import { copyLibraryRecovery } from '@/lib/copy.libraryRecovery';
+import { copyLibraryStates } from '@/lib/copy.libraryStates';
 import { libraryHref } from '@/lib/library';
 import type { LibraryResponse, ReportLibraryItem, ReportSummary } from '@/lib/types';
 
@@ -265,6 +266,44 @@ describe('ReportLibraryRow · 临时版的恢复出口（缺陷 3 / B′-1）', 
   });
 });
 
+/**
+ * ★缺陷 1：行的可访问名必须挂在**唯一可聚焦元素**上，且字段之间有分隔、
+ * 并包含评级。
+ *
+ * 生产实测的坏形态是 `NVIDIA Corp.NVDA中性…v163 天前100%降级` ——
+ * 名字由 `<a>` 内部 7 段裸文本拼接而来（行内间隙只来自 flex `gap`，不产生字符），
+ * 于是 `v16` + `3 天前` 被连读成 `v163 天前`。三条断言正好各守一个失败原因。
+ */
+describe('ReportLibraryRow · 可访问名（缺陷 1）', () => {
+  it('★缺陷 1：可聚焦的链接是可访问名的持有者（aria-label 不再挂在不可聚焦的容器上）', () => {
+    render(<ReportLibraryRow item={makeItem()} />);
+
+    const row = screen.getByRole('option');
+    const link = within(row).getByRole('link');
+    const label = link.getAttribute('aria-label');
+    expect(label).toBeTruthy();
+    // 外层容器不再自带一个会和链接打架的名字。
+    expect(row.getAttribute('aria-label')).toBeNull();
+  });
+
+  it('★缺陷 1：名字不粘连——不出现 Corp.NVDA 与 v<n><n> 天前 这类串接', () => {
+    render(<ReportLibraryRow item={makeItem()} />);
+    const label = within(screen.getByRole('option')).getByRole('link').getAttribute('aria-label') ?? '';
+
+    expect(label).not.toMatch(/Corp\.\S/);
+    expect(label).not.toMatch(/v\d+ ?\d+ ?天前/);
+    // 版本与相对时间之间有标点分隔（它们是两个字段，不是一段话）。
+    expect(label).toMatch(/v12，/);
+  });
+
+  it('★缺陷 1：名字里说得出评级（stance 是视觉上最醒目的语义）', () => {
+    render(<ReportLibraryRow item={makeItem({}, { stance: 'sell' })} />);
+    const label = within(screen.getByRole('option')).getByRole('link').getAttribute('aria-label') ?? '';
+
+    expect(label).toContain(copy.report.stance.sell);
+  });
+});
+
 describe('ReportLibraryRow · 回收站模式（AC-150）', () => {
   it('★AC-150：回收站的行只有「恢复」，没有星标按钮（也没有"永久删除"）', async () => {
     const onRestore = vi.fn();
@@ -445,6 +484,111 @@ describe('ReportLibraryClient · 列表（AC-137）', () => {
 
     expect(screen.getByText(copy.library.needsNewerBackend)).toBeInTheDocument();
     expect(screen.queryByRole('listbox')).toBeNull();
+  });
+});
+
+/**
+ * ★缺陷 2：空态文案必须按 scope 分开，且空态要有**恢复出口**。
+ *
+ * 旧实现在 `?scope=archived`（无关键词）时落到 `copy.library.empty`——
+ * 「还没有生成的报告」。对一位有 22 份报告的用户，这句话与事实相反：
+ * 他筛的是一个空集合，不是从没生成过。
+ */
+describe('ReportLibraryClient · 空态文案与出口（缺陷 2）', () => {
+  it('★缺陷 2：归档为空时不得说「还没有生成的报告」', () => {
+    nav.search = 'scope=archived';
+    renderClient({ initialScope: 'archived', initialData: makeLibraryResponse([]) });
+
+    expect(screen.getByText(copyLibraryStates.emptyArchived)).toBeInTheDocument();
+    expect(screen.queryByText(copy.library.empty)).toBeNull();
+  });
+
+  it('★缺陷 2：星标为空时同理（两句都不复用「还没有生成的报告」）', () => {
+    nav.search = 'scope=starred';
+    renderClient({ initialScope: 'starred', initialData: makeLibraryResponse([]) });
+
+    expect(screen.getByText(copyLibraryStates.emptyStarred)).toBeInTheDocument();
+    expect(screen.queryByText(copy.library.empty)).toBeNull();
+  });
+
+  it('★缺陷 2：空态提供「清除筛选」出口，点它之后回到全部版本', async () => {
+    nav.search = 'scope=archived';
+    renderClient({ initialScope: 'archived', initialData: makeLibraryResponse([]) });
+
+    const clear = screen.getByRole('button', { name: /清除筛选/ });
+    await userEvent.click(clear);
+    // 回落到默认 scope（URL 里不再带 `scope=archived`）。
+    expect(nav.replace.mock.calls.at(-1)?.[0]).toBe('/reports');
+  });
+
+  it('★缺陷 2：真的没有报告时仍说「还没有生成的报告」（`all` 分支不能被改坏）', () => {
+    renderClient({ initialData: makeLibraryResponse([]) });
+    expect(screen.getByText(copy.library.empty)).toBeInTheDocument();
+    // 全部版本本来就没有可清除的筛选，不该出现这条按钮。
+    expect(screen.queryByRole('button', { name: /清除筛选/ })).toBeNull();
+  });
+});
+
+/**
+ * ★缺陷 4：`P` 星标只对 `canCurate` 的主体生效，但**没有权限时必须说话**。
+ *
+ * 生产实测：游客点选一行后连按两次 `P`，计数 `0 → 0`、innerText 长度不变、
+ * 截图逐字节相同。同页相邻的 `E` 会弹升级对话框，`P` 却绝对静默——
+ * 于是用户无法区分「我没选中」与「功能坏了」。
+ */
+describe('ReportLibraryClient · P 键无权限要说话（缺陷 4）', () => {
+  it('★缺陷 4：canCurate=false 时按 P 给出提示，而不是静默', async () => {
+    // `notify.info` 内部走的是 `toast(message)`（不是 `toast.info`），所以 spy 必须
+    // 挂在这一层——否则用例会「通过」于一个根本不存在的调用路径。
+    const { notify } = await import('@/components/ui/Toast');
+    // `notify.info` 的返回类型来自 sonner（`string | number`），所以桩要返回一个 id。
+    const spy = vi.spyOn(notify, 'info').mockImplementation(() => 0);
+    try {
+      renderClient({
+        initialData: makeLibraryResponse([makeItem({}, { canCurate: false })]),
+      });
+
+      await userEvent.keyboard('p');
+      expect(spy).toHaveBeenCalledWith(copyLibraryStates.starRequiresCurator);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  /**
+   * `Delete 归档` 与 `P 星标` 是**同型**静默门（analysis §13.3）：旧实现在
+   * `canManage === false` 时同样静默 `break`。修了 `P` 而不修它，等于让这两个键
+   * 继续「按了没反应」，所以这里也钉一条。
+   */
+  it('★缺陷 4：canManage=false 时按 Delete 给出提示，而不是静默归档', async () => {
+    const { notify } = await import('@/components/ui/Toast');
+    const spy = vi.spyOn(notify, 'info').mockImplementation(() => 0);
+    try {
+      renderClient({
+        initialData: makeLibraryResponse([makeItem({}, { canManage: false })]),
+      });
+
+      await userEvent.keyboard('{Delete}');
+      expect(spy).toHaveBeenCalledWith(copyLibraryStates.archiveRequiresManage);
+    } finally {
+      spy.mockRestore();
+    }
+  });
+
+  it('★缺陷 4：页脚按能力拼装——无 canCurate 时给 P 星标加注「需管理员」', () => {
+    renderClient({
+      initialData: makeLibraryResponse([makeItem({}, { canCurate: false, canManage: false })]),
+    });
+
+    const footer = screen.getByText(/↑↓ 选择/);
+    expect(footer).toHaveTextContent(copyLibraryStates.keysNeedsCurator);
+    expect(footer).toHaveTextContent(copyLibraryStates.keysNeedsManage);
+  });
+
+  it('★缺陷 4：有 canCurate 时页脚不加注（不把能力说小）', () => {
+    renderClient({ initialData: makeLibraryResponse([makeItem()]) });
+    const footer = screen.getByText(/↑↓ 选择/);
+    expect(footer).not.toHaveTextContent(copyLibraryStates.keysNeedsCurator);
   });
 });
 

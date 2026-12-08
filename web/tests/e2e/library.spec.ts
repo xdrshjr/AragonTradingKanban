@@ -44,8 +44,18 @@ const HEX_ID = /^[0-9a-f]{32}$/;
 /** 库页的一行 = `role="option"` + `data-report-id`（`ReportLibraryRow` 的两个属性）。 */
 const rowsOn = (page: Page) => page.locator('[role="option"][data-report-id]');
 
-/** 旧版本那一行。可访问名形如「贵州茅台，v1，3 天前，可信 92%，示例」。 */
-const olderRowOn = (page: Page) => page.getByRole('option', { name: /，v1，/ });
+/**
+ * 旧版本那一行。
+ *
+ * 可访问名由 `ReportLibraryRow` 的 `rowAccessibleName()` 单点生成，形如
+ * 「贵州茅台（600519.SH）。评级 观察。v1，3 天前。可信度 92%。」——**版本与相对时间
+ * 之间是逗号、各段之间是句号**（★缺陷 1 的修复把七个字段拆成了带语义前缀的句子，
+ * 旧断言 `/，v1，/` 依赖的是"裸文本拼接 + 全逗号"的坏形态，会随之失效）。
+ *
+ * 这里只盯「版本号 v1 后面紧跟分隔符」这一件事，不绑定周围文案。
+ */
+const olderRowOn = (page: Page) =>
+  page.getByRole('option', { name: /(^|[。，\s])v1[，。]/ });
 
 /** `href` → 绝对 URL（只为了拿 query，不起服务器）。 */
 const asUrl = (href: string | null) => new URL(href ?? '', 'http://playwright.local');

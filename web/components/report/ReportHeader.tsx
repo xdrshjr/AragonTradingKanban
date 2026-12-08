@@ -6,7 +6,6 @@ import { useCallback, useEffect, useState, type RefObject } from 'react';
 
 import { cn } from '@/lib/cn';
 import { copy } from '@/lib/copy';
-import { sectionShortLabel } from '@/lib/evidence';
 import { costLabel, relativeTime } from '@/lib/format';
 import { sectionTitle } from '@/lib/reportSections';
 import type { ReportDetail } from '@/lib/types';
@@ -369,7 +368,6 @@ function SectionNavigation({
               active={activeSection === section.id}
               onSelect={onNavigate}
               controls={`report-section-${section.id}`}
-              short={sectionShortLabel(section.id)}
             >
               {section.title}
             </SectionTab>
@@ -468,15 +466,12 @@ function SectionTab({
   active,
   onSelect,
   controls,
-  short,
   children,
 }: {
   id: string;
   active: boolean;
   onSelect: (id: string) => void;
   controls?: string;
-  /** 窄容器下的短标签（契约 `sections.*.short`）；完整标题始终是可访问名称。 */
-  short?: string | null;
   children: React.ReactNode;
 }) {
   return (
@@ -486,7 +481,6 @@ function SectionTab({
       id={`report-tab-${id}`}
       aria-selected={active}
       aria-controls={controls}
-      aria-label={short && typeof children === 'string' ? children : undefined}
       tabIndex={active ? 0 : -1}
       onClick={() => onSelect(id)}
       className={cn(
@@ -496,14 +490,14 @@ function SectionTab({
           : 'text-[var(--text-tertiary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-secondary)]',
       )}
     >
-      {short ? (
-        <>
-          <span aria-hidden="true" className="tab-full">{children}</span>
-          <span aria-hidden="true" className="tab-short">{short}</span>
-        </>
-      ) : (
-        children
-      )}
+      {/*
+        ★缺陷 3：**只渲染一份文本**。过去这里是 `.tab-full` + `.tab-short` 两段，
+        靠 `@container report (max-width: 520px)` 二选一显示 —— 于是"可见文案正确"
+        只是布局副作用：容器查询不匹配（旧内核 / CSS 未加载 / 容器改名）时两段同时
+        进文本流，就成了「资讯与舆情资讯」。一份文本 + 既有的 `overflow-x-auto`
+        才是结构性保证，且可见文案与可访问名天然恒等（不再需要 aria-label 兜底）。
+      */}
+      {children}
       {active ? (
         <span
           aria-hidden="true"

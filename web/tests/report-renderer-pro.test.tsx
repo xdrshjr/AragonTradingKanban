@@ -45,7 +45,7 @@ const execBlock: Block = {
   rating: 'buy',
   targetPrice: 1980,
   horizonDays: 90,
-  upside: 12.3,
+  upside: 0.123,
   confidence: 0.72,
   confidenceBasis: '证据覆盖 9/12 章。',
   reasons: ['理由一', '理由二', '理由三'],

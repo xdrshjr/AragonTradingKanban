@@ -105,20 +105,40 @@ export function ReportLibraryRow({
    */
   const versionText = report.provisional ? copyLibraryRecovery.incompleteVersion : `v${report.version}`;
 
-  const label = [
-    item.instrument.name || item.instrument.symbol,
-    versionText,
-    when,
-    `可信 ${trust}`,
-    ...(degraded ? [copy.report.degraded] : []),
-    ...badges,
-  ].join('，');
+  /**
+   * ★缺陷 1：行的可访问名**必须挂在唯一可聚焦元素（下方 `<Link>`）上**。
+   *
+   * 过去的实现把 `aria-label` 放在外层 `div[role=option]`，而那个 `div` 没有 `tabIndex`；
+   * 键盘落到 `<a>` 上时，AT 只能取"内容名" = 内部 7 段裸文本的拼接（行内间隙来自 flex
+   * `gap`，不产生任何字符），于是出现 `NVIDIA Corp.NVDA中性…v163 天前100%降级`。
+   *
+   * 三条约束：
+   * 1. **每段带语义前缀并用句号分隔**，读屏不再把 `v16` + `3 天前` 读成 `v163`；
+   * 2. **含评级**：`stance` 是视觉上最醒目的语义，旧标签数组漏了它（`A11y` 契约里
+   *    模块注释已声明要说出结论，只是实现没做到）；
+   * 3. **纯函数生成、不依赖视口**：旧代码的徽标容器是 `hidden sm:flex`，若按可见性拼名字，
+   *    同一份代码在手机上会得到另一个名字，回归用例也会随视口飘。
+   */
+  function rowAccessibleName(): string {
+    const name = item.instrument.name || item.instrument.symbol;
+    const symbol = item.instrument.symbol;
+    const parts = [
+      name === symbol ? name : `${name}（${symbol}）`,
+      `评级 ${copy.report.stance[stance]}`,
+      `${versionText}，${when}`,
+      `可信度 ${trust}`,
+      ...(degraded ? [copy.report.degraded] : []),
+      ...badges,
+    ];
+    return parts.join('。');
+  }
+
+  const label = rowAccessibleName();
 
   return (
     <div
       role="option"
       aria-selected={selected}
-      aria-label={label}
       data-report-id={report.id}
       className={cn(
         'group relative flex h-[52px] items-center gap-3 border-b border-[var(--border-subtle)] pl-3 pr-2',
@@ -131,6 +151,7 @@ export function ReportLibraryRow({
       <Link
         href={libraryHref(item.instrument.symbol, report.id)}
         onClick={() => onOpen?.(item)}
+        aria-label={label}
         className="flex min-w-0 flex-1 items-center gap-3 focus:outline-none focus-visible:ring-2 focus-visible:ring-[var(--accent)]"
       >
         <span className="min-w-0 flex-1">

@@ -4,7 +4,7 @@ import { AlertTriangle, ArrowUpRight, Target, TrendingDown } from 'lucide-react'
 
 import { cn } from '@/lib/cn';
 import { copyEvidencePro } from '@/lib/copy.evidence.pro';
-import { pct, price } from '@/lib/format';
+import { percentFromRatio, price } from '@/lib/format';
 import type { ExecSummaryBlock } from '@/lib/types';
 
 import { ConfidenceMeter } from './ConfidenceMeter';
@@ -80,7 +80,7 @@ export function ExecSummaryCard({ block }: { block: ExecSummaryBlock }) {
                 : 'text-[var(--chart-up)]',
             )}
           >
-            {pct(block.upside, 1)}
+            {percentFromRatio(block.upside, 1)}
           </span>
         </span>
 

@@ -15,6 +15,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { cn } from '@/lib/cn';
 import { copy } from '@/lib/copy';
+import { copyLibraryStates } from '@/lib/copy.libraryStates';
 import { SCOPE_TABS, scopeLabel, type ScopeTab } from '@/lib/library';
 import type { LibraryScope } from '@/lib/types';
 
@@ -65,16 +66,27 @@ export function LibraryFilters({
         {SCOPE_TABS.filter((tab) => showTrash || tab !== 'trash').map((tab) => {
           const active = tab === scope;
           const count = counts[tab];
+          /*
+           * ★缺陷 2：计数已经明确是 0 时，点进去必然看到空列表——这是「可预见的
+           * 一次无意义跳转」。用 `aria-disabled` + `title` 让它在**点之前**就说清楚，
+           * 而不是用 `disabled`：本 tablist 没有 roving tabIndex / 方向键（ARIA tabs
+           * 模式本就没实现），所以不存在「禁用会破坏键盘约定」的问题；但保持可聚焦
+           * 仍是读屏最优——用户仍能听到「归档 0」这个事实本身。
+           */
+          const isEmpty = typeof count === 'number' && count === 0 && !active;
           return (
             <button
               key={tab}
               role="tab"
               type="button"
               aria-selected={active}
+              aria-disabled={isEmpty || undefined}
+              title={isEmpty ? copyLibraryStates.emptyHintZeroFilter : undefined}
               onClick={() => onScopeChange(tab)}
               className={cn(
                 'inline-flex h-7 items-center gap-1.5 rounded-[var(--radius-sm)] px-2 text-[12px]',
                 'transition-colors',
+                isEmpty && 'text-[var(--text-tertiary)]',
                 active
                   ? 'bg-[var(--accent-weak)] text-[var(--accent)]'
                   : 'text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]',

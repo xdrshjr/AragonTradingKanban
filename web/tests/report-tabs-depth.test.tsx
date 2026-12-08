@@ -30,12 +30,14 @@ describe('八章 Tab 条（AC-RD-38）', () => {
       '全部', '核心逻辑', '资讯与舆情', '基本面', '技术面与回测', '估值', '综合研判与预测', '风险', '催化剂',
     ]);
     const outlook = screen.getByRole('tab', { name: '综合研判与预测' });
-    // 宽窄两种文字都在 DOM 里，由容器查询决定显示哪一个（对读屏隐藏，避免念两遍）。
-    expect(outlook.querySelector('.tab-full')).toHaveTextContent('综合研判与预测');
-    expect(outlook.querySelector('.tab-short')).toHaveTextContent('研判');
-    expect(screen.getByRole('tab', { name: '资讯与舆情' }).querySelector('.tab-short')).toHaveTextContent('资讯');
-    // 既有五章没有短标。
-    expect(screen.getByRole('tab', { name: '基本面' }).querySelector('.tab-short')).toBeNull();
+    // ★缺陷 3：**只有一份文本**，且可见文案与可访问名恒等。
+    // 过去是 `.tab-full` + `.tab-short` 两段靠容器查询二选一，于是出现「综合研判与预测研判」。
+    expect(outlook).toHaveTextContent(/^综合研判与预测$/);
+    expect(outlook.querySelector('.tab-full')).toBeNull();
+    expect(outlook.querySelector('.tab-short')).toBeNull();
+    expect(screen.getByRole('tab', { name: '资讯与舆情' })).toHaveTextContent(/^资讯与舆情$/);
+    expect(screen.getByRole('tab', { name: '技术面与回测' })).toHaveTextContent(/^技术面与回测$/);
+    expect(screen.getByRole('tab', { name: '基本面' })).toHaveTextContent(/^基本面$/);
   });
 
   it('键盘：End 落在 catalysts、Home 回到「全部」，焦点随选中移动', async () => {

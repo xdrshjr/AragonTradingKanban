@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { ConfidenceMeter, confidenceBand } from '@/components/report/ConfidenceMeter';
 import { ExecSummaryCard, ratingToneClass } from '@/components/report/ExecSummaryCard';
+import { percentFromRatio } from '@/lib/format';
 import type { ExecSummaryBlock } from '@/lib/types';
 
 /**
@@ -19,7 +20,9 @@ const summary = (overrides: Partial<ExecSummaryBlock> = {}): ExecSummaryBlock =>
   rating: 'buy',
   targetPrice: 1980,
   horizonDays: 90,
-  upside: 12.3,
+  // ★缺陷 5：`execSummary.upside` 是 0–1 的**比例**（`target/last - 1`），
+  // 不是已经乘过 100 的百分数。夹具曾写 12.3（= 1230%），恰好掩盖了漏乘。
+  upside: 0.123,
   confidence: 0.62,
   confidenceBasis: '证据覆盖 9/12 章，技术面与基本面同向，资金面缺失。',
   reasons: ['直营渠道占比提升到 48%', '批价连续三个月企稳', '技术面中期均线多头发散'],
@@ -76,6 +79,26 @@ describe('ExecSummaryCard', () => {
     for (const banned of ['买入', '卖出', '抄底', '满仓', '必涨']) {
       expect(text).not.toContain(banned);
     }
+  });
+
+  /**
+   * ★缺陷 5（P0）：比例必须渲染成百分比。
+   *
+   * 这是整条缺陷里最硬的一条：`0.0796` 曾被印成 `+0.1%`，而同一字段在 HTML 导出里
+   * 是 `+8.0%`（`exporter.py:268` 乘了 100）。三个数：163.79 / 151.72 − 1 = 0.0796。
+   */
+  it('★缺陷 5：比例按百分比渲染（0.0796 → +8.0%，不是 +0.1%）', () => {
+    expect(percentFromRatio(0.0796, 1)).toBe('+8.0%');
+    expect(percentFromRatio(-0.0796, 1)).toBe('-8.0%');
+    expect(percentFromRatio(0, 1)).toBe('0.0%');
+    expect(percentFromRatio(null, 1)).toBe('—');
+    expect(percentFromRatio(Number.NaN, 1)).toBe('—');
+  });
+
+  it('★缺陷 5：卡片里的上行空间与导出口径一致（rate → percent）', () => {
+    render(<ExecSummaryCard block={summary({ upside: 0.0796 })} />);
+    expect(screen.getByText('+8.0%')).toBeInTheDocument();
+    expect(screen.queryByText('+0.1%')).toBeNull();
   });
 });
 

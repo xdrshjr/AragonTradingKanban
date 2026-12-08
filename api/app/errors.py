@@ -316,7 +316,11 @@ class AskDeepUnavailable(Conflict):
     """
 
     code = "ask_deep_unavailable"
-    message = "当前生成引擎不可用，深度追问已关闭（引用式检索仍可用）"
+    #: ★缺陷 6：与 `web/lib/copy.ts::ask.deepUnavailable` **同口径**。
+    #: 过去这里是「（引用式检索仍可用）」而 web 是「；引用式检索仍可用」——
+    #: 同一件事两份近重复文案，改一处另一处就漂。这条后端文案只服务 API 消费者，
+    #: 界面一律读 `copy.ask.deepUnavailable`（含差别说明与恢复预期）。
+    message = "深度追问暂停中（生成引擎未就绪，恢复后自动可用，期间不消耗每日额度）；引用检索仍然可用"
 
 
 class NotImplementedFeature(AppError):

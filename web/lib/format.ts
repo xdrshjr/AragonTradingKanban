@@ -22,6 +22,23 @@ export function pct(value: number | null | undefined, digits = 1, withSign = tru
   return `${sign}${value.toFixed(digits)}%`;
 }
 
+/**
+ * 0–1 的**比例** → `+8.0%`。`pct()` 的入参是"已经乘过 100 的百分数"，
+ * 而 `execSummary.upside` 是 `target/last - 1` 的比例（`exec_summary.py:206`），
+ * 两者混用就会出现 `0.0796 → +0.1%`。
+ *
+ * 这里是这个换算的**唯一实现**：任何"比例要显示成百分比"的地方都调它，
+ * 不要再让调用点各自决定乘不乘 100 —— 那就正是这个缺陷的成因。
+ * 与 `api/app/services/exporter.py:268` 的 `f"{upside * 100:+.1f}%"` 同口径。
+ */
+export function percentFromRatio(
+  ratio: number | null | undefined,
+  digits = 1,
+): string {
+  if (ratio === null || ratio === undefined || Number.isNaN(ratio)) return '—';
+  return pct(ratio * 100, digits);
+}
+
 /** `1_234_567_890` → `12.35 亿`. Keeps the magnitude readable at a glance. */
 export function compact(value: number | null | undefined, digits = 2): string {
   if (value === null || value === undefined || Number.isNaN(value)) return '—';
