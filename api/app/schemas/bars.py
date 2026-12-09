@@ -234,6 +234,20 @@ class ChartDetailsOut(BaseModel):
         return self
 
 
+class ProviderIssueOut(BaseModel):
+    """一个被跳过的数据源，机器可读、原文不截断。
+
+    `warnings` 只承载用户语言；provider id、错误分类与上游原文一律走这里，
+    界面放进「技术详情」折叠区（analysis.md §8.5-D′）。
+    """
+
+    model_config = ConfigDict(extra="forbid")
+    provider: str
+    kind: str
+    detail: str = ""
+    retryable: bool = False
+
+
 class BarsMeta(BaseModel):
     source: str
     barsCount: int
@@ -252,7 +266,12 @@ class BarsMeta(BaseModel):
     #: from "the series had two producers" from "the quote came from elsewhere"
     #: without matching Chinese prose.
     reasonCode: str = "ok"
+    #: 用户语言。**不接受** provider id、错误分类枚举或上游原始报错——
+    #: 那些在 `providerIssues` 里，由界面折叠成「技术详情」。
     warnings: list[str] = []
+    #: 被跳过的数据源：谁、为什么、原文多长都不截。UI 只放进折叠区。
+    #: 带默认值是为了让变更前的历史响应仍能通过校验（§8.6-R4）。
+    providerIssues: list[ProviderIssueOut] = []
 
 
 class BarsResponse(BaseModel):

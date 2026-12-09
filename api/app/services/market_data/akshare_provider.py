@@ -286,7 +286,10 @@ class AkshareProvider:
         try:
             frame = ak.stock_info_a_code_name()
         except Exception as exc:
-            raise ProviderError(ProviderErrorKind.network, str(exc)[:200], provider=self.name) from exc
+            raise ProviderError(
+                ProviderErrorKind.network, str(exc)[:200],
+                provider=self.name, detail=str(exc),
+            ) from exc
         needle = query.strip().lower()
         hits: list[SymbolHit] = []
         for _, row in frame.iterrows():
@@ -319,7 +322,10 @@ class AkshareProvider:
                 adjust="" if adjust == "none" else adjust,
             )
         except Exception as exc:
-            raise ProviderError(ProviderErrorKind.network, str(exc)[:200], provider=self.name) from exc
+            raise ProviderError(
+                ProviderErrorKind.network, str(exc)[:200],
+                provider=self.name, detail=str(exc),
+            ) from exc
         if frame is None or len(frame) == 0:
             raise ProviderError(ProviderErrorKind.notfound, f"no bars for {symbol}", provider=self.name)
         # 逐列核对：改名往往连带改列名，静默读 `item.get(..., 0)` 会把整张表变成 0 价。
@@ -373,7 +379,10 @@ class AkshareProvider:
         try:
             frame = ak.stock_financial_abstract(symbol=f"{prefix}{code}")
         except Exception as exc:
-            raise ProviderError(ProviderErrorKind.network, str(exc)[:200], provider=self.name) from exc
+            raise ProviderError(
+                ProviderErrorKind.network, str(exc)[:200],
+                provider=self.name, detail=str(exc),
+            ) from exc
         if frame is None or len(frame) == 0:
             return []
         out: list[FundamentalPeriod] = []

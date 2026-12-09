@@ -28,7 +28,15 @@ from . import depth_runtime, indicators
 from .indicator_studio import STUDIO_SOURCE_ID, studio_observations
 from .indicator_studio import VERSION as STUDIO_VERSION
 from .market_data import cache, series_validation
-from .market_data.base import BarRow, FundamentalPeriod, ProviderError, QuoteRow, SourceRef, _session_date
+from .market_data.base import (
+    BarRow,
+    FundamentalPeriod,
+    ProviderError,
+    ProviderIssue,
+    QuoteRow,
+    SourceRef,
+    _session_date,
+)
 from .market_data.registry import get_registry
 from .market_signals import VERSION as MARKET_SIGNALS_VERSION
 from .market_signals import build_market_snapshot
@@ -54,12 +62,15 @@ class SnapshotBundle:
     sources: list[SourceRef]
     warnings: list[str] = field(default_factory=list)
     source: str = "synthetic"
+    #: 「最新一根行情落后于应有交易日」。取数层直接给出，**不从 `warnings`
+    #: 文案反推**——一旦 warnings 改成用户语言，匹配「陈旧」的判定会静默
+    #: 失效，而 `run_manager` 的资料自检依赖它（analysis.md §8.5-C6）。
+    stale: bool = False
     #: research-report-depth：资讯与量化产物（`QUANT_ENABLED=0` 时为 `None`）。
     depth: depth_runtime.DepthArtifacts | None = None
 
-    @property
-    def stale(self) -> bool:
-        return any("陈旧" in warning or "stale" in warning.lower() for warning in self.warnings)
+    # `stale` 曾是从 `warnings` 文本匹配「陈旧」推出的 property：文案一变
+    # 判定就静默失效。现在它是上面那个显式字段，见 `_bars_are_stale()`。
 
 
 def _iso(moment: datetime | None = None) -> str:
@@ -86,6 +97,25 @@ def _build_sources(
     return sources
 
 
+#: 报告取数请求的复权口径。报告与图表各走一次 provider 链，但两边**请求**的
+#: 都是前复权；差异只在数据源能把 qfq 兑现成什么（yfinance 一律回 auto），那部分
+#: 由 `effective_adjust` 如实说出，不再由调用方各自写死一个字面量。
+REPORT_ADJUST = "qfq"
+
+
+#: 「最新一根行情落后于应有交易日」的容忍天数。`_bars_warnings` 的文案与
+#: `_bars_are_stale` 的布尔必须由同一个常量派生，否则两者会打架。
+STALE_LAG_DAYS = 3
+
+
+def _bars_are_stale(bars: list[BarRow]) -> bool:
+    """最新一根行情是否已落后到该提示的程度（空包不算陈旧，另有其提示）。"""
+    if not bars:
+        return False
+    last_ts = datetime.fromtimestamp(bars[-1].ts, tz=UTC)
+    return (datetime.now(UTC) - last_ts).days > STALE_LAG_DAYS
+
+
 def _bars_warnings(bars: list[BarRow], instrument: Instrument) -> list[str]:
     warnings: list[str] = []
     if not bars:
@@ -93,7 +123,7 @@ def _bars_warnings(bars: list[BarRow], instrument: Instrument) -> list[str]:
         return warnings
     last_ts = datetime.fromtimestamp(bars[-1].ts, tz=UTC)
     lag_days = (datetime.now(UTC) - last_ts).days
-    if lag_days > 3:
+    if lag_days > STALE_LAG_DAYS:
         warnings.append(f"bars 最后交易日距 asOf 已 {lag_days} 天，数据可能陈旧，请在报告中说明数据时点。")
     if len(bars) < 60:
         warnings.append(f"bars 仅 {len(bars)} 根，不足 60 根，MA60 与部分指标可能不可用。")
@@ -110,8 +140,10 @@ async def _load_daily_history(
     session: Session, instrument: Instrument, force: bool, bounds: tuple[int, datetime],
 ) -> series_validation.DailyHistory:
     start, now = bounds
-    candidate = series_validation.read_cache_candidate(session, instrument, "qfq", bounds)
-    key = (instrument.id, "1d", "qfq")
+    candidate = series_validation.read_cache_candidate(
+        session, instrument, REPORT_ADJUST, bounds,
+    )
+    key = (instrument.id, "1d", REPORT_ADJUST)
     if (
         candidate.rows and not force and cache.bars_cover(candidate.rows, start)
         and cache.is_bars_cache_fresh(candidate.rows, instrument.market, now, key=key)
@@ -119,12 +151,20 @@ async def _load_daily_history(
         return candidate
     try:
         result = await get_registry().bars(
-            instrument.symbol, timeframe="1d", start_ts=start, adjust="qfq",
+            instrument.symbol, timeframe="1d", start_ts=start,
+            adjust=REPORT_ADJUST,
         )
     except ProviderError as exc:
         if not candidate.rows:
             raise
-        candidate.warnings.append(f"行情获取失败，沿用 {candidate.source} 缓存：{exc}")
+        # 报告侧同一条纪律：`warnings` 进 prompt，不能带 `akshare: network …`
+        # 这类内部标识与上游原文；结构化诊断只落到 `issues`
+        # （与 `chart_history._fetch_history` 的降级分支同形）。
+        candidate.issues = [ProviderIssue(
+            provider=exc.provider or "chain", kind=exc.kind.value,
+            detail=exc.detail, retryable=exc.retryable,
+        )]
+        candidate.warnings.append("行情数据源暂时不可用，沿用缓存数据，请在报告中说明数据时点。")
         return candidate
     except (TypeError, ValueError, OverflowError) as exc:
         # ★评审修正：图表入口对同一段异常已给出可定位的 `provider_sort`
@@ -179,8 +219,8 @@ async def _build_core_snapshot(
             quote_row = chain_quote.value
             cache.write_quote(session, instrument.id, quote_row)
             session.commit()
-        except ProviderError as exc:
-            warnings.append(f"报价获取失败：{exc}")
+        except ProviderError:
+            warnings.append("实时报价暂时不可用，已用最近收盘价替代。")
     if quote_row is None:
         close = bars[-1].close if bars else None
         quote_row = QuoteRow(last=close, prev_close=close, updated_at=_iso(), source=source)
@@ -201,9 +241,11 @@ async def _build_core_snapshot(
         fundamentals = chain_fund.value
         if chain_fund.source != source:
             warnings.append(f"财务数据来源为 {chain_fund.source}，与行情来源 {source} 不同，请注意口径。")
-    except ProviderError as exc:
+    except ProviderError:
         fundamentals = []
-        warnings.append(f"财务数据获取失败：{exc}，报告中不应出现财务数字。")
+        # 与行情 / 报价两处同一条纪律：`warnings` 进 prompt，不带 provider 名
+        # 与上游原文；`{exc}` 会把 `akshare: network …` 整串抄给读者。
+        warnings.append("财务数据暂时不可用，报告中不应出现财务数字。")
 
     warnings.extend(_bars_warnings(bars, instrument))
 
@@ -229,6 +271,13 @@ async def _build_core_snapshot(
 
     data_quality = {
         "source": source,
+        #: 报告取数时**请求**的口径与数据源**实际**给的口径。两者分开是这个
+        #: 项目既有契约（`BarsMeta.adjust` vs `ChartDetails.effectiveAdjust`）；
+        #: 报告过去无条件自称 `qfq`，yfinance 回退时便与图表口径自相矛盾。
+        "adjust": REPORT_ADJUST,
+        "effectiveAdjust": series_validation.effective_adjust(
+            source, REPORT_ADJUST,
+        ),
         # ★PCD-2: the quote may come from a different provider than the bars, and the
         # reader (and the model) needs to be able to see that without diffing prose.
         "quoteSource": quote_row.source or source,
@@ -279,9 +328,13 @@ async def _build_core_snapshot(
             for item in fundamentals
         ],
         "technicals": technicals,
-        "marketSignals": build_market_snapshot(bars, source, instrument.market),
+        "marketSignals": build_market_snapshot(
+            bars, source, instrument.market, REPORT_ADJUST,
+        ),
         # indicator-studio §4.3：只把末 200 根用于内存计算，`bars.csv` 仍是全量近 3 年。
-        "indicatorStudio": studio_observations(bars, source, instrument.market),
+        "indicatorStudio": studio_observations(
+            bars, source, instrument.market, REPORT_ADJUST,
+        ),
         # §8.4 does not define a series, but a chart block needs plottable data
         # and `bars.csv` (3 years, ~750 rows) is not something a model can chart
         # reliably. The last 60 closes are a fact like any other, so they belong
@@ -294,7 +347,9 @@ async def _build_core_snapshot(
 
     if bars and not history.cached:
         # 旧技术指标的计算亦可能失败；完整事实底座就绪后才替换日线缓存。
-        series_validation.write_history(session, instrument, "qfq", history, bounds)
+        series_validation.write_history(
+            session, instrument, REPORT_ADJUST, history, bounds,
+        )
 
     logger.info(
         "snapshot built instrument=%s source=%s bars=%s cached=%s warnings=%s",
@@ -311,6 +366,7 @@ async def _build_core_snapshot(
         sources=sources,
         warnings=warnings,
         source=source,
+        stale=_bars_are_stale(bars),
     )
 
 

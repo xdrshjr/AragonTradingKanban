@@ -63,6 +63,8 @@ export interface SegmentedProps<T extends string> {
   value: T;
   onChange: (value: T) => void;
   ariaLabel: string;
+  /** Points at the element explaining a value that is not what it says. */
+  describedBy?: string;
   size?: 'sm' | 'md';
   className?: string;
 }
@@ -70,12 +72,17 @@ export interface SegmentedProps<T extends string> {
 /**
  * A segmented control with `aria-pressed` (spec §5.5 "关键交互细节"), used for
  * timeframe / range / adjust.
+ *
+ * `aria-pressed` reports the **intent** the user picked, not the value the data
+ * source ended up using. Callers whose effective value can diverge from the
+ * request must pass `describedBy` so the divergence is announced too.
  */
 export function Segmented<T extends string>({
   options,
   value,
   onChange,
   ariaLabel,
+  describedBy,
   size = 'sm',
   className,
 }: SegmentedProps<T>) {
@@ -83,6 +90,7 @@ export function Segmented<T extends string>({
     <div
       role="group"
       aria-label={ariaLabel}
+      aria-describedby={describedBy}
       className={cn(
         'inline-flex items-center gap-px rounded-[var(--radius-sm)] border border-[var(--border-strong)]',
         'bg-[var(--bg-surface-1)] p-px',

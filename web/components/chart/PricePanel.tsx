@@ -7,6 +7,9 @@ import { useQuery } from '@tanstack/react-query';
 
 import { cn } from '@/lib/cn';
 import { copy } from '@/lib/copy';
+import {
+  adjustNoticeText, adjustPairText, chartCopy,
+} from '@/lib/copy.chart';
 import { deltaArrow, epochToDate } from '@/lib/format';
 import { chartBarsQuery } from '@/lib/chartQuery';
 import { isMarketSignal } from '@/lib/marketSignals';
@@ -68,6 +71,13 @@ export interface PricePanelProps {
 }
 
 const LATEST: ChartSelection = { index: null, origin: 'latest' };
+
+/**
+ * 口径不一致那句解释的锚点。`ChartToolbar` 的复权分组用 `aria-describedby`
+ * 指向它——否则屏幕阅读器只会念「前复权，已选中」，比看不见的用户更难发现
+ * 图上其实是另一个口径。
+ */
+const ADJUST_NOTE_ID = 'chart-adjust-note';
 
 /**
  * ★BUG chart-bars-profile-invalid-series / 问题 2：后端文案曾以「请重试」结尾，
@@ -255,8 +265,8 @@ function pngCapture(state: PanelState, dataset: ChartDataset,
   const css = getComputedStyle(document.documentElement);
   return { panes: handle.capturePanes(),
     title: `${props.name} ${props.symbol} · ${props.currency}`,
-    subtitle: `${getVisibleDates(dataset, runtime)} · ${view.timeframe} `
-      + `请求${view.adjust}/实际${dataset.chart.effectiveAdjust} · `
+    subtitle: `${getVisibleDates(dataset, runtime)} · ${view.timeframe} · `
+      + `${adjustPairText(view.adjust, dataset.chart.effectiveAdjust)} · `
       + `${volumeUnitLabel(dataset.chart.volumeUnit)} · 当前图形与图例`,
     source: dataset.meta.source,
     watermark: [dataset.meta.source === 'synthetic' ? '合成行情 · 仅供演示' : '',
@@ -361,9 +371,16 @@ function PanelHeader({ state }: { state: Workbench }) {
 }
 
 function PanelToolbar({ state: s }: { state: Workbench }) {
+  const effective = s.dataset?.chart.effectiveAdjust;
+  // 解释节点只在页脚真的渲染时才存在：请求彻底失败时页脚整段不画
+  // （见 `PanelFooter.isFailed`），此时不能悬空指向一个不存在的 id。
+  const footerRenders = !(s.barsQuery.isError && !s.response);
+  const describedBy = footerRenders && effective
+    && adjustNoticeText(s.view.adjust, effective) ? ADJUST_NOTE_ID : undefined;
   return <ChartToolbar view={s.view} onViewChange={next => {
     s.setLocalView(next); s.props.onChartViewChange?.(next);
   }} tool={s.tool} onToolChange={s.setTool} disabled={!s.enabled}
+    adjustDescribedBy={describedBy}
     rangeQueryEnabled={s.props.rangeQueryEnabled}
     onZoomIn={() => s.chart.current?.controller?.zoom(.8)}
     onZoomOut={() => s.chart.current?.controller?.zoom(1.25)}
@@ -384,11 +401,20 @@ function PanelToolbar({ state: s }: { state: Workbench }) {
 }
 
 function PanelNotices({ state: s }: { state: Workbench }) {
+  // 降级（`provider_fallback`）返回的是 **HTTP 200**，`isError` 永远是 false，
+  // 只挂 `isError` 的「重试」因此在最需要它的时候永远不出现（analysis.md §8.5-D4）。
+  const degraded = Boolean(s.response?.meta.providerIssues?.length)
+    && !s.barsQuery.isError;
   return <>
     {s.barsQuery.isError ? <div role="status" className="chart-notice">
       {s.response ? '刷新失败，保留旧数据' : copy.chart.error}：
       {s.barsQuery.error instanceof Error
         ? withoutRetryTail(s.barsQuery.error.message) : ''}
+      <button type="button" onClick={() => void s.barsQuery.refetch()}>
+        {copy.chart.retry}</button>
+    </div> : null}
+    {degraded ? <div role="status" className="chart-notice">
+      主数据源暂不可用，当前图表使用备用来源；数字口径见页脚。
       <button type="button" onClick={() => void s.barsQuery.refetch()}>
         {copy.chart.retry}</button>
     </div> : null}
@@ -476,6 +502,13 @@ function PanelFooter({ state: s }: { state: Workbench }) {
   // 图表源），后者是 `?? 0` 的伪造值，两者都在编造「这里只是没数据」的印象。
   // 真正的失败已经在 `PanelNotices` 里说清楚了，页脚在这种情况下应当什么都不说。
   const isFailed = s.barsQuery.isError && !response;
+  // ★调整口径：控件选的是**请求**口径，`effectiveAdjust` 才是**生效**口径。
+  // 两者不同时（`qfq → auto` 是最常见的一格）必须把差异说出来，否则用户读
+  // `aria-pressed="true"` 会合理地以为图上就是前复权价。
+  const requested = view.adjust;
+  const effective = dataset?.chart.effectiveAdjust;
+  const notice = effective ? adjustNoticeText(requested, effective) : null;
+  const issues = response?.meta.providerIssues ?? [];
   return <footer className="chart-footer">
     {isFailed ? null : <>
       <span>{copy.chart.dataSource}：{displayedSource ?? '—'}</span>
@@ -487,15 +520,23 @@ function PanelFooter({ state: s }: { state: Workbench }) {
     {response?.meta.stale ? <Badge tone="warn">数据陈旧</Badge> : null}
     {response?.meta.reasonCode === 'divergent_source' ? <Badge tone="warn">
       {copy.chart.sourceDivergent}</Badge> : null}
+    {notice ? <Badge tone="warn">{chartCopy.adjustMismatchBadge}</Badge> : null}
     {date ? <Tag>{date}</Tag> : null}
-    {dataset ? <span>请求{view.adjust} / 实际{dataset.chart.effectiveAdjust}</span>
-      : null}
-    {dataset?.chart.effectiveAdjust === 'auto' && view.adjust === 'hfq'
-      ? <span>请求后复权；数据源返回自动复权，非可验证后复权</span> : null}
+    {effective ? <span>{adjustPairText(requested, effective)}</span> : null}
+    {notice ? <span id={ADJUST_NOTE_ID}>{notice}</span> : null}
     {dataset?.chart.historyLimited ? <span>预热历史不足十年</span> : null}
     {view.timeframe !== '1d' ? <span>末周期可能未结束</span> : null}
     {response?.meta.warnings.map((warning, i) => <span key={i}>
       {warning}</span>)}
+    {issues.length ? <details className="chart-footer-details">
+      <summary>技术详情（{issues.length} 个数据源被跳过）</summary>
+      <ul>
+        {issues.map((issue, i) => <li key={i}>
+          <span>{issue.provider} · {issue.kind}</span>
+          {issue.detail ? <code>{issue.detail}</code> : null}
+        </li>)}
+      </ul>
+    </details> : null}
   </footer>;
 }
 

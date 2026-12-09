@@ -150,6 +150,11 @@ function validateBasics(
   requireCondition(Array.isArray(meta.warnings)
     && meta.warnings.every(warning => typeof warning === 'string'),
   '来源警告无效');
+  // 旧服务不返回 `providerIssues`：缺省合法，出现则必须结构正确。
+  requireCondition(meta.providerIssues == null
+    || (Array.isArray(meta.providerIssues) && meta.providerIssues.every(issue =>
+      typeof issue?.provider === 'string' && typeof issue?.kind === 'string')),
+  '数据源诊断无效');
   requireCondition(response.indicators
     && typeof response.indicators === 'object', '指标结构无效');
   bars.forEach((bar, index) => validateBar(bar, bars[index - 1]));

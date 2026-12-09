@@ -251,7 +251,12 @@ def test_registry_skips_providers_without_news_silently() -> None:
 def test_registry_falls_through_a_failing_provider() -> None:
     bad = _FakeNews(ProviderError(ProviderErrorKind.network, "boom", provider="a"))
     result = asyncio.run(_registry({"a": bad, "synthetic": SyntheticProvider()}).news("600519.SH"))
-    assert result.source == "synthetic" and any("boom" in w for w in result.warnings)
+    assert result.source == "synthetic"
+    # 原文进 `issues`（折叠展示），页脚只留用户语言（analysis.md §8.5-D′）。
+    assert result.issues and result.issues[0].provider == "a"
+    assert result.issues[0].kind == "network"
+    assert "boom" in result.issues[0].detail
+    assert not any("boom" in warning for warning in result.warnings)
 
 
 def test_registry_all_failed_raises_provider_error() -> None:

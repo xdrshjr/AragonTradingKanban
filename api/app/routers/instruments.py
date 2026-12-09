@@ -18,6 +18,7 @@ from ..schemas.bars import (
     BarsProfile,
     BarsResponse,
     IndicatorsOut,
+    ProviderIssueOut,
     Range,
     Timeframe,
     range_to_epoch,
@@ -25,7 +26,13 @@ from ..schemas.bars import (
 from ..schemas.instrument import InstrumentsResponse, QuoteOut
 from ..services import chart_history, indicators
 from ..services.market_data import cache
-from ..services.market_data.base import RESAMPLED_TIMEFRAMES, ProviderError, QuoteRow, resample_daily
+from ..services.market_data.base import (
+    RESAMPLED_TIMEFRAMES,
+    ProviderError,
+    ProviderIssue,
+    QuoteRow,
+    resample_daily,
+)
 from ..services.market_data.registry import get_registry
 from .symbols import to_instrument_out
 
@@ -124,6 +131,7 @@ async def bars(
     )
     source = cached_source or "synthetic"
     warnings: list[str] = []
+    issues: list[ProviderIssue] = []
     # ★PCD-4 / §R-7: why we missed, on its own channel. `stale` may only ever claim
     # "the newest bar lags the session that is due"; conflating the two made a fully
     # current window read as 陈旧 just because a provider had something to say.
@@ -149,6 +157,7 @@ async def bars(
             rows = [bar for bar in chain.value.bars if bar.ts >= start_ts]
             source = chain.value.source
             warnings = chain.value.warnings
+            issues = chain.value.issues
             cache.write_bars(
                 db,
                 instrument.id,
@@ -165,8 +174,19 @@ async def bars(
                 reason_code = cache.REASON_PROVIDER_FALLBACK
         except ProviderError as exc:
             if not rows:
-                raise Unavailable(str(exc)[:300], detail={"provider": "chain"}) from exc
-            warnings = [str(exc)[:200]]
+                # 503 的 message 是用户可见的人话：「所有数据源都失败了: akshare:
+                # network …」是又一次内部字面量直出（provider 名 + 分类枚举）。
+                # 诊断留在 `detail` 的既有形状里，由日志与排障消费。
+                raise Unavailable(
+                    "行情数据暂时不可用，请稍后重试。",
+                    detail={"provider": "chain"},
+                ) from exc
+            # 降级仍是 200：诊断进 `issues`（折叠展示），页脚只留一句人话。
+            issues = [ProviderIssue(
+                provider=exc.provider or "chain", kind=exc.kind.value,
+                detail=exc.detail, retryable=exc.retryable,
+            )]
+            warnings = ["行情数据源暂时不可用，已改用缓存数据。"]
             reason_code = cache.REASON_PROVIDER_FALLBACK
     else:
         # Serve the requested window from cache; refresh in the background is
@@ -214,6 +234,12 @@ async def bars(
             stale=stale,
             reasonCode=reason_code,
             warnings=warnings,
+            providerIssues=[
+                ProviderIssueOut(
+                    provider=issue.provider, kind=issue.kind,
+                    detail=issue.detail, retryable=issue.retryable,
+                ) for issue in issues
+            ],
         ),
     )
 

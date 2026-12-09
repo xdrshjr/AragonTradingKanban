@@ -131,9 +131,14 @@ def format_signal(key: str, value: float | None) -> str | None:
 
 
 def build_market_snapshot(
-    rows: list[BarRow], source: str, market: str,
+    rows: list[BarRow], source: str, market: str, adjust: str = "qfq",
 ) -> dict[str, Any]:
-    """由日线末两期构造可复算的报告证据，保留原始数值和显示读数。"""
+    """由日线末两期构造可复算的报告证据，保留原始数值和显示读数。
+
+    `adjust` 是取数时**请求**的口径，由调用方传入；生效口径仍由
+    `effective_adjust(source, adjust)` 判定。写死 `qfq` 会让报告在 yfinance
+    回退时自称前复权，而图表那侧明明是 `auto`。
+    """
     series = compute_market_signals(rows[-61:])
     observations = {}
     for key, values in series.items():
@@ -158,7 +163,7 @@ def build_market_snapshot(
         "version": VERSION, "source": source, "sourceId": "S2",
         "sessionDate": dates[-1] if dates else None,
         "previousSessionDate": dates[-2] if len(dates) > 1 else None,
-        "timeframe": "1d", "requestedAdjust": "qfq",
-        "effectiveAdjust": effective_adjust(source, "qfq"),
+        "timeframe": "1d", "requestedAdjust": adjust,
+        "effectiveAdjust": effective_adjust(source, adjust),
         "observations": observations,
     }

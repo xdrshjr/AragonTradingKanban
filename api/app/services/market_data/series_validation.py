@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, datetime
 from numbers import Real
 
@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from ...errors import ChartContractError
 from ...models import Bar, Instrument
 from . import cache
-from .base import BarRow, _session_date
+from .base import BarRow, ProviderIssue, _session_date
 
 MAX_DAILY_BARS = 4000
 
@@ -28,6 +28,9 @@ class DailyHistory:
     reason: str
     cached: bool
     invalid_reason: str | None = None
+    #: 链上被跳过的数据源（provider id / 分类 / 未截断原文）。`warnings`
+    #: 只放用户语言，两件事不再共用同一个字符串。
+    issues: list[ProviderIssue] = field(default_factory=list)
 
 
 @dataclass(slots=True)

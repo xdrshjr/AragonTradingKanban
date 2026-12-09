@@ -599,6 +599,11 @@ test('380px容器、yfinance后复权说明及短历史月线', async ({ page })
   });
   await openChart(page);
   expect((await panel(page).boundingBox())!.width).toBeCloseTo(380, 0);
+  // ★analysis.md §8.5-A6：默认视图请求 `qfq`、数据源生效 `auto` 这一格过去
+  // 一句解释都没有（测试只覆盖了 hfq），而这正是用户报的那一格。
+  await expect(panel(page).getByText('请求前复权 / 实际自动复权')).toBeVisible();
+  await expect(panel(page).getByText(/并非前复权价/)).toBeVisible();
+  await page.screenshot({ path: resolve(SHOTS, 'chart-yfinance-qfq-auto-380.png') });
   await more(page);
   await panel(page).getByRole('button', { name: '后复权', exact: true }).click();
   await expect(panel(page).getByText(/非可验证后复权/)).toBeVisible();

@@ -545,6 +545,79 @@ describe('行情展示组件', () => {
   });
 });
 
+describe('PricePanel 复权口径：请求值与生效值必须同时说清', () => {
+  function footer(): HTMLElement {
+    return document.querySelector<HTMLElement>('.chart-footer')!;
+  }
+
+  it('qfq 请求落在 auto 生效上时，页脚给出解释并写明并非前复权价', async () => {
+    // 生产现场就是这一格：`meta.adjust='qfq'`（请求）而
+    // `chart.effectiveAdjust='auto'`（yfinance 按拆分分红回填）。
+    const response = latestResponse();
+    response.meta.source = 'yfinance';
+    response.chart!.effectiveAdjust = 'auto';
+    mocks.bars.mockResolvedValue(response);
+    renderPanel(<PricePanel {...baseProps} />);
+    await screen.findByTestId('candle-chart');
+    expect(within(footer()).getByText('请求前复权 / 实际自动复权'))
+      .toBeInTheDocument();
+    expect(within(footer()).getByText(/并非前复权价/)).toBeInTheDocument();
+    // 协议字面量不许再出现在给人看的页脚里。
+    expect(footer().textContent).not.toMatch(/请求qfq|实际auto/);
+  });
+
+  it('口径不一致时复权控件是「请求」语义，并用 aria-describedby 指向解释', async () => {
+    const response = latestResponse();
+    response.meta.source = 'yfinance';
+    response.chart!.effectiveAdjust = 'auto';
+    mocks.bars.mockResolvedValue(response);
+    renderPanel(<PricePanel {...baseProps} />);
+    await screen.findByTestId('candle-chart');
+    const group = screen.getByRole('group', { name: '复权方式（请求）' });
+    const describedBy = group.getAttribute('aria-describedby')!;
+    expect(describedBy).toBeTruthy();
+    expect(document.getElementById(describedBy)?.textContent).toMatch(/并非前复权价/);
+    // 控件本身仍然反映**请求**（用户点的就是前复权）。
+    expect(screen.getByRole('button', { name: '前复权' }))
+      .toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('请求与生效一致时不制造解释噪音', async () => {
+    const response = latestResponse();
+    response.meta.source = 'akshare';
+    response.chart!.effectiveAdjust = 'qfq';
+    mocks.bars.mockResolvedValue(response);
+    renderPanel(<PricePanel {...baseProps} />);
+    await screen.findByTestId('candle-chart');
+    expect(within(footer()).getByText('请求前复权 / 实际前复权'))
+      .toBeInTheDocument();
+    expect(footer().textContent).not.toMatch(/并非前复权价/);
+    expect(screen.getByRole('group', { name: '复权方式（请求）' }))
+      .not.toHaveAttribute('aria-describedby');
+  });
+
+  it('降级是 200 成功，仍提供重试与技术详情', async () => {
+    const response = latestResponse();
+    response.meta.source = 'yfinance';
+    response.meta.reasonCode = 'provider_fallback';
+    response.meta.warnings = ['备用数据源暂不可用，已改用其他来源。'];
+    response.meta.providerIssues = [{
+      provider: 'akshare', kind: 'ratelimit',
+      detail: '东方财富 push2 行情服务器断开了连接，当前 IP 被临时限流。',
+      retryable: true,
+    }];
+    mocks.bars.mockResolvedValue(response);
+    renderPanel(<PricePanel {...baseProps} />);
+    await screen.findByTestId('candle-chart');
+    // 第一行只有胜者；失败者的原文被关进折叠区，不再与来源并排。
+    const notices = screen.getAllByRole('status');
+    expect(notices.some(node => node.textContent?.includes('重试'))).toBe(true);
+    expect(within(footer()).getByText(/技术详情/)).toBeInTheDocument();
+    expect(within(footer()).getByText(/push2/)).toBeInTheDocument();
+    expect(within(footer()).getByText(/备用数据源暂不可用/)).toBeInTheDocument();
+  });
+});
+
 function toolbarProps(): ChartToolbarProps {
   return {
     view: { timeframe: '1d', range: '1y', adjust: 'qfq' },

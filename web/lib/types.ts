@@ -222,7 +222,21 @@ export interface BarsMeta {
    * 报价在别处"。
    */
   reasonCode?: string;
+  /**
+   * 只放用户语言。provider id、错误分类枚举与上游原文**不在**这里，
+   * 它们走 `providerIssues`（页脚折叠成「技术详情」）。
+   */
   warnings: string[];
+  /** 被跳过的数据源：谁、为什么、原文不截断。旧响应没有这个字段。 */
+  providerIssues?: ProviderIssue[];
+}
+
+/** 链上被跳过的数据源。`detail` 是上游原文，只进折叠区，不进正文。 */
+export interface ProviderIssue {
+  provider: string;
+  kind: string;
+  detail?: string;
+  retryable?: boolean;
 }
 
 /* ── chart view (the window the chart is showing) ─────────────────────────── */

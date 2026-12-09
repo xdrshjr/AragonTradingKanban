@@ -20,6 +20,7 @@ from ..schemas.bars import (
     IndicatorStudioSeriesOut,
     MarketSignalSeriesOut,
     MarketSignalsOut,
+    ProviderIssueOut,
     StudioDefinitionOut,
     range_to_epoch,
 )
@@ -35,6 +36,7 @@ from .market_data.base import (
     RESAMPLED_TIMEFRAMES,
     BarRow,
     ProviderError,
+    ProviderIssue,
     _bucket_key,
     _session_date,
     resample_daily,
@@ -102,11 +104,23 @@ async def _fetch_history(
         if not candidate.rows:
             if candidate.invalid_reason:
                 raise invalid_series(candidate.invalid_reason) from exc
+            # 与 `routers/instruments.bars` 同一条纪律：503 的 message 是
+            # 用户可见的人话，provider 名与分类只进日志。
             raise Unavailable(
-                str(exc)[:300], detail={"provider": "chain"},
+                "行情数据暂时不可用，请稍后重试。",
+                detail={"provider": "chain"},
             ) from exc
         candidate.reason = cache.REASON_PROVIDER_FALLBACK
-        candidate.warnings = [str(exc)[:200]]
+        # 降级是 200 成功，唯一能说明"谁被跳过"的地方就是这里。原文进
+        # `issues`（界面折叠展示），`warnings` 只留一句人话——直接写
+        # `str(exc)` 曾把 `akshare: network … 当前 IP 被临时限流` 印到页脚。
+        candidate.issues = [ProviderIssue(
+            provider=exc.provider or "chain",
+            kind=exc.kind.value,
+            detail=exc.detail,
+            retryable=exc.retryable,
+        )]
+        candidate.warnings = ["行情数据源暂时不可用，已改用缓存数据。"]
         return candidate
     normalized = sanitize_daily(
         result.value.bars, start, now, instrument.market,
@@ -115,13 +129,15 @@ async def _fetch_history(
         # 整包都不合契约：这不是「十年里有一根脏行」，而是 provider 给了坏数据。
         # 此时既不能返回一张空图（伪造「无数据」），也不能写库覆盖旧的好行。
         raise invalid_series(normalized.dropped[0])
+    issues = list(result.value.issues)
     warnings = list(result.value.warnings)
-    if warnings and reason == cache.REASON_UNCOVERED:
+    if issues and reason == cache.REASON_UNCOVERED:
         reason = cache.REASON_PROVIDER_FALLBACK
     if normalized.dropped:
         warnings.append(_purged_warning(normalized.dropped, len(normalized.rows)))
     return DailyHistory(
         normalized.rows, result.value.source, warnings, reason, False,
+        issues=issues,
     )
 
 
@@ -264,6 +280,12 @@ def _bars_meta(
         adjust=request.adjust, timeframe=request.timeframe,
         cached=history.cached, stale=is_stale,
         reasonCode=history.reason, warnings=history.warnings,
+        providerIssues=[
+            ProviderIssueOut(
+                provider=issue.provider, kind=issue.kind,
+                detail=issue.detail, retryable=issue.retryable,
+            ) for issue in history.issues
+        ],
     )
 
 

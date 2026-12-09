@@ -22,9 +22,27 @@ class ProviderErrorKind(StrEnum):
 
 
 class ProviderError(Exception):
-    def __init__(self, kind: ProviderErrorKind, message: str, *, provider: str = "") -> None:
+    """一个数据源的失败，分两个字段承载两种读者。
+
+    ``message`` 是**面向日志**的短句（provider 边界处已截到 200 字符），它只会
+    进入 ``Unavailable`` 响应与日志行；``detail`` 是**未截断**的原始异常文本，
+    只允许进入 ``providerIssues[].detail``，由界面在「技术详情」里展开。
+
+    两者分开是因为「排障要完整原因」与「界面不该出现上游原文」曾经共用同一个
+    字符串，结果任何一次截断都会同时破坏两个目标（analysis.md §8.5-C2）。
+    """
+
+    def __init__(
+        self,
+        kind: ProviderErrorKind,
+        message: str,
+        *,
+        provider: str = "",
+        detail: str = "",
+    ) -> None:
         self.kind = kind
         self.provider = provider
+        self.detail = detail or message
         super().__init__(f"{provider}: {message}" if provider else message)
 
     @property
@@ -33,8 +51,27 @@ class ProviderError(Exception):
 
 
 class ProviderUnavailable(ProviderError):
-    def __init__(self, message: str, *, provider: str = "") -> None:
-        super().__init__(ProviderErrorKind.unavailable, message, provider=provider)
+    def __init__(self, message: str, *, provider: str = "", detail: str = "") -> None:
+        super().__init__(
+            ProviderErrorKind.unavailable, message, provider=provider, detail=detail,
+        )
+
+
+@dataclass(slots=True)
+class ProviderIssue:
+    """链上被跳过的数据源，机器可读。
+
+    ``warnings`` 通道曾被同时当作「给人看的提示」和「给运维看的诊断」，于是
+    provider id、错误分类枚举与上游原文都会漏到产品界面上。从这里开始，
+    诊断只走 ``issues``，人话只走 ``warnings``（analysis.md §8.5-D′）。
+    """
+
+    provider: str
+    #: network / ratelimit / notfound / unavailable / timeout / disabled /
+    #: empty / error —— 与 ``ProviderErrorKind`` 同名，另加链自身的三种状态。
+    kind: str
+    detail: str = ""
+    retryable: bool = False
 
 
 @dataclass(slots=True)
@@ -106,6 +143,8 @@ class BarsResult:
     bars: list[BarRow]
     source: str
     warnings: list[str] = field(default_factory=list)
+    #: 链上被跳过的数据源；`warnings` 只放用户语言。旧构造点不传即为空。
+    issues: list[ProviderIssue] = field(default_factory=list)
 
 
 #: Timeframes that are *derived* from the daily series instead of being asked of a

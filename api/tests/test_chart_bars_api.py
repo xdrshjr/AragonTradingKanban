@@ -16,6 +16,7 @@ from app.services.market_data import cache, registry
 from app.services.market_data.base import (
     BarRow,
     BarsResult,
+    ProviderError,
     ProviderUnavailable,
     QuoteRow,
 )
@@ -457,6 +458,78 @@ def test_provider_exception_falls_back_only_to_valid_single_source_cache(
     with pytest.raises(ChartContractError) as caught:
         load(session, instrument, monkeypatch, force=True)
     assert caught.value.detail["reason"].startswith("volume:")
+
+
+#: 生产现场 akshare 抛出的 push2 限流原话（2026-12-09 实测 134 字符）。
+PUSH2_MESSAGE = (
+    "东方财富 push2 行情服务器断开了连接，通常是短时间内请求过多，"
+    "当前 IP 被临时限流。首次限流一般约 5 分钟后恢复，反复触发后可能需要 40 分钟以上；"
+    "等待期间不要重复调用东方财富的行情接口，否则会延长限流。"
+)
+
+
+#: 一条真的超过 200 字符的上游原文：生产那条 push2 原话只有 108 字符，
+#: 拿它断言「不截断」没有区分度——截到 200 也看不出来。
+LONG_UPSTREAM = PUSH2_MESSAGE * 2
+
+
+def _offline_with_full_detail():
+    """一个带供应商名与超长上游原话的失败：短消息截到 200，原文完整。"""
+    return ProviderUnavailable(
+        LONG_UPSTREAM[:200], provider="akshare", detail=LONG_UPSTREAM,
+    )
+
+
+def test_warnings_speak_user_language_and_issues_keep_the_raw_text(
+    session, instrument, monkeypatch, stub,
+) -> None:
+    """★§8.5-D′ 验收 1/2。
+
+    页脚过去直接渲染 `akshare: network akshare: 东方财富 push2 … 当前 IP 被临时
+    限流`：供应商名两次、分类枚举、上游原话，还在 120 字符处无标记截断。
+    现在 `warnings` 只留人话，诊断进 `providerIssues`，且 `detail` 是**未截断**
+    的原文（provider 边界不再只交出 `str(exc)[:200]`）。
+    """
+    seed(session, instrument, [candle("2026-11-19")])
+    stub.error = _offline_with_full_detail()
+    result = load(session, instrument, monkeypatch, force=True)
+
+    assert result.meta.reasonCode == "provider_fallback"
+    for warning in result.meta.warnings:
+        for token in ("akshare", "network", "push2", "限流"):
+            assert token not in warning, f"warnings 泄漏了内部标识：{warning}"
+
+    assert len(result.meta.providerIssues) == 1
+    issue = result.meta.providerIssues[0]
+    assert issue.provider == "akshare" and issue.kind == "unavailable"
+    assert issue.detail == LONG_UPSTREAM
+    assert len(issue.detail) > 200, "detail 必须是未截断原文，不是 200 字符的残句"
+
+
+def test_provider_issue_detail_is_not_truncated_at_the_provider_boundary(
+    monkeypatch,
+) -> None:
+    """★C2：provider 边界同时交短消息与完整原文，否则 `detail` 只是残句换字段。"""
+    from app.services.market_data.akshare_provider import AkshareProvider
+
+    provider = AkshareProvider()
+
+    def explode(_ak):
+        def fail(*_args, **_kwargs):
+            raise RuntimeError(PUSH2_MESSAGE * 3)
+        return fail
+
+    monkeypatch.setattr(provider, "_ak", lambda: None)
+    monkeypatch.setattr(
+        "app.services.market_data.akshare_provider._hist_bars_func", explode,
+    )
+    with pytest.raises(ProviderError) as caught:
+        provider.bars("600519.SH", timeframe="1d", start_ts=0, adjust="none")
+
+    error = caught.value
+    assert len(str(error)) <= len("akshare: ") + 200
+    assert error.detail == PUSH2_MESSAGE * 3
+    assert len(error.detail) > 200
 
 
 def test_covered_fresh_cache_does_not_call_provider(

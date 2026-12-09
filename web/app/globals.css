@@ -638,6 +638,15 @@ button {
   border-top: 1px solid var(--border-subtle); color: var(--text-tertiary);
   max-height: 110px; overflow: auto; }
 .chart-footer > span { overflow-wrap: anywhere; }
+/* ★analysis.md §8.5-C3：页脚是唯一的降级反馈，但 9px 字号 + 110px 视口曾把
+   134 字符的原因裁成 73 字符。技术详情默认折叠成一行，展开后给足空间——
+   不想看的人不被干扰，想看的人能读全（原文本来就没被后端截断）。 */
+.chart-footer-details { flex-basis: 100%; }
+.chart-footer-details > summary { cursor: pointer; color: var(--text-secondary); }
+.chart-footer-details > ul { margin: 4px 0 0; padding-inline-start: 14px;
+  display: grid; gap: 3px; }
+.chart-footer-details code { display: block; white-space: pre-wrap;
+  overflow-wrap: anywhere; color: var(--text-secondary); }
 .chart-data-table { min-width: 0; padding: 8px 0; }
 .chart-table-navigation { display: flex; flex-wrap: wrap; gap: 6px;
   align-items: center; padding: 0 8px 6px; }

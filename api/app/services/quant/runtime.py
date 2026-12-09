@@ -82,7 +82,11 @@ def _inputs(instrument: Mapping, bars: Sequence[BarRow], snapshot: Mapping) -> d
     quality = snapshot.get("dataQuality") or {}
     return {
         "symbol": instrument.get("symbol"), "name": instrument.get("name"), "bars": len(bars),
-        "lastBar": last, "adjust": "qfq", "source": quality.get("source"),
+        # 报告自称的口径必须是数据源**实际**给的那个：yfinance 一律返回自动
+        # 复权，硬编码 `qfq` 会让报告与图表（`effectiveAdjust`）互相矛盾。
+        "lastBar": last,
+        "adjust": quality.get("effectiveAdjust") or quality.get("adjust") or "qfq",
+        "source": quality.get("source"),
     }
 
 

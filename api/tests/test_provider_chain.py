@@ -266,6 +266,11 @@ def test_provider_warnings_do_not_make_current_data_look_stale(client, instrumen
     chain_swap(_DeadProvider(), SyntheticProvider())
     payload = client.get(f"/api/v1/instruments/{instrument.id}/bars?timeframe=1d&range=1m").json()
     assert payload["meta"]["warnings"], "the dead provider must still be reported"
+    # 报告的是「谁被跳过」，不是「供应商说了什么」：原文进 issues。
+    issues = payload["meta"]["providerIssues"]
+    assert [issue["provider"] for issue in issues] == ["dead"]
+    assert all(issue["provider"] not in warning
+               for issue in issues for warning in payload["meta"]["warnings"])
     assert payload["meta"]["reasonCode"] == "provider_fallback"
     assert payload["meta"]["stale"] is False, "nothing about this window is out of date"
 

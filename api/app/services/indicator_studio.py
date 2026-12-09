@@ -573,9 +573,13 @@ def studio_trend(
 
 
 def studio_observations(
-    rows: list[BarRow], source: str, market: str,
+    rows: list[BarRow], source: str, market: str, adjust: str = "qfq",
 ) -> dict[str, Any]:
-    """冻结当期 / 上一期读数、分位与原因，供报告快照与拼装器消费。"""
+    """冻结当期 / 上一期读数、分位与原因，供报告快照与拼装器消费。
+
+    `adjust` 是取数时**请求**的口径；生效口径由 `effective_adjust` 判定，
+    不再无条件自称前复权（与图表 `effectiveAdjust` 同源）。
+    """
     window = rows[-STUDIO_BARS:]
     series = compute_indicator_studio(window)
     observations: dict[str, Any] = {}
@@ -614,8 +618,8 @@ def studio_observations(
         "sessionDate": dates[-1] if dates else None,
         "previousSessionDate": dates[-2] if len(dates) > 1 else None,
         "timeframe": "1d",
-        "requestedAdjust": "qfq",
-        "effectiveAdjust": effective_adjust(source, "qfq"),
+        "requestedAdjust": adjust,
+        "effectiveAdjust": effective_adjust(source, adjust),
         "barsUsed": len(window),
         "weights": {
             "panicIndex": dict(PANIC_WEIGHTS),

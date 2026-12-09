@@ -29,6 +29,8 @@ export interface ChartToolbarProps {
   isRefreshing?: boolean;
   tableOpen?: boolean;
   exporting?: boolean;
+  /** Set when the effective adjust differs from the requested one. */
+  adjustDescribedBy?: string;
 }
 
 const TIMEFRAMES = [
@@ -68,15 +70,19 @@ function ActionButton({
   );
 }
 
-function WindowControls({ view, onViewChange }: ChartToolbarProps) {
+function WindowControls({ view, onViewChange, adjustDescribedBy }: ChartToolbarProps) {
   return (
     <>
       <Segmented
         options={RANGES} value={view.range} ariaLabel="图表区间"
         onChange={(range) => onViewChange({ ...view, range })}
       />
+      {/* 这是「请求口径」控件：`aria-pressed` 只说用户想按哪套价看，
+          实际生效值可能被数据源改掉（yfinance 一律 auto），所以标题写明
+          「请求」，并在不一致时由 `adjustDescribedBy` 指向那句解释。 */}
       <Segmented
-        options={ADJUSTS} value={view.adjust} ariaLabel="复权方式"
+        options={ADJUSTS} value={view.adjust} ariaLabel="复权方式（请求）"
+        describedBy={adjustDescribedBy}
         onChange={(adjust) => onViewChange({ ...view, adjust })}
       />
     </>

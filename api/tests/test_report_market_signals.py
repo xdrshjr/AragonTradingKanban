@@ -301,7 +301,11 @@ def test_snapshot_cache_candidates_keep_their_own_sources(session, instrument, m
     bounds = (snapshot_service.range_to_epoch("3y", now=now), now)
     result = asyncio.run(load(session, instrument, True, bounds))
     assert result.cached and result.rows == [old] and result.source == "akshare"
-    assert any("akshare" in warning for warning in result.warnings)
+    # 降级只报「谁被跳过」，不报「供应商说了什么」：`断网` 这类原文进 `issues`
+    # （analysis.md §8.6-R2 预告的按设计变红，改判不放宽）。
+    assert result.issues and result.issues[0].provider == "chain"
+    assert any("暂时不可用" in warning for warning in result.warnings)
+    assert not any("akshare" in warning for warning in result.warnings)
     _cache_bar(session, instrument, replace(old, low=100.0))
     with pytest.raises(ProviderUnavailable):
         asyncio.run(load(session, instrument, True, bounds))

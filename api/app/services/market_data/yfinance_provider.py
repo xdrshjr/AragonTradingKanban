@@ -93,7 +93,10 @@ class YFinanceProvider:
         try:
             results = yf.Search(query, max_results=limit).quotes  # type: ignore[attr-defined]
         except Exception as exc:
-            raise ProviderError(ProviderErrorKind.network, str(exc)[:200], provider=self.name) from exc
+            raise ProviderError(
+                ProviderErrorKind.network, str(exc)[:200],
+                provider=self.name, detail=str(exc),
+            ) from exc
         hits: list[SymbolHit] = []
         for item in results or []:
             symbol = str(item.get("symbol", "")).upper()
@@ -121,7 +124,10 @@ class YFinanceProvider:
         try:
             frame = yf.Ticker(to_yahoo_symbol(symbol)).history(start=start, interval="1d", auto_adjust=adjust != "none")
         except Exception as exc:
-            raise ProviderError(ProviderErrorKind.network, str(exc)[:200], provider=self.name) from exc
+            raise ProviderError(
+                ProviderErrorKind.network, str(exc)[:200],
+                provider=self.name, detail=str(exc),
+            ) from exc
         if frame is None or len(frame) == 0:
             raise ProviderError(ProviderErrorKind.notfound, f"no bars for {symbol}", provider=self.name)
         rows: list[BarRow] = []
@@ -184,7 +190,10 @@ class YFinanceProvider:
             ticker = yf.Ticker(to_yahoo_symbol(symbol))
             frame = ticker.quarterly_income_stmt
         except Exception as exc:
-            raise ProviderError(ProviderErrorKind.network, str(exc)[:200], provider=self.name) from exc
+            raise ProviderError(
+                ProviderErrorKind.network, str(exc)[:200],
+                provider=self.name, detail=str(exc),
+            ) from exc
         if frame is None or len(frame.columns) == 0:
             return []
         out: list[FundamentalPeriod] = []
@@ -220,7 +229,10 @@ class YFinanceProvider:
         try:
             raw = yf.Ticker(to_yahoo_symbol(symbol)).news
         except Exception as exc:
-            raise ProviderError(ProviderErrorKind.network, str(exc)[:200], provider=self.name) from exc
+            raise ProviderError(
+                ProviderErrorKind.network, str(exc)[:200],
+                provider=self.name, detail=str(exc),
+            ) from exc
         rows = [row for item in raw or [] if (row := news_row_from_item(item)) is not None]
         rows = [row for row in rows if row.published_at >= since_ts]
         if not rows:
