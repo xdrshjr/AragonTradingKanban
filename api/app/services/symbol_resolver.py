@@ -3,11 +3,19 @@
 
 Resolution order, cheapest first:
 1. exact id (``CN:600519.SH``) — no network, no guess;
-2. normalised alias / name / symbol match inside the DB (``difflib`` fuzzy,
+2. unambiguous exchange code shapes (``600519`` → ``600519.SH``,
+   ``00700`` → ``0700.HK``) — the shape itself carries the venue;
+3. normalised alias / name / **pinyin** match inside the DB (``difflib`` fuzzy,
    ``rapidfuzz`` when installed);
-3. code shape rules (``600519`` → ``600519.SH``, ``00700`` → ``0700.HK``,
-   ``AAPL`` → ``AAPL.US``);
 4. the provider chain's ``search``, which may create the instrument.
+
+★ A bare-alpha shape (``gzmt`` / ``ZZZZQQQQ``) is **not** treated as a US
+ticker on shape alone. The same letters can be pinyin initials (``gzmt`` is
+贵州茅台) or plain gibberish, and shape-only canonicalisation used to mint a
+fabricated ``US:GZMT`` row and alias that outranked the real instrument — a
+fake symbol with synthetic bars behind a 200 page. Alpha input therefore has
+to be *confirmed* by a local match or by a provider hit whose symbol equals
+the canonical ticker; otherwise it is a miss (``InstrumentNotFound``).
 """
 
 from __future__ import annotations
@@ -24,6 +32,7 @@ from sqlalchemy.orm import Session
 from ..errors import InstrumentNotFound, Unavailable
 from ..logging import get_logger
 from ..models import Instrument, SymbolAlias
+from . import search_index
 from .market_data.base import ProviderError, SymbolHit
 from .market_data.registry import get_registry
 from .market_data.synthetic_provider import KNOWN_SYMBOLS, SECTOR_BY_SYMBOL, TZ_BY_MARKET
@@ -38,6 +47,18 @@ _CN_CODE = re.compile(r"^(?P<code>\d{6})(?:\.(?P<suffix>SH|SZ|SS))?$")
 _HK_CODE = re.compile(r"^(?P<code>\d{1,5})(?:\.HK)?$")
 _TICKER = re.compile(r"^[A-Z][A-Z.\-]{0,7}(?:\.US)?$")
 _ID_SHAPE = re.compile(r"^(?P<market>CN|HK|US):(?P<symbol>[A-Z0-9.\-]+)$")
+#: 规范化之后"只有字母"的美股 ticker 形状。它**只**证明输入看起来像 ticker，
+#: 不证明一只这样的股票存在（`gzmt` 是拼音首字母，`zzzzqqqq` 是乱码）。
+_BARE_TICKER = re.compile(r"^[A-Z][A-Z.\-]{0,7}$")
+
+#: 拼音/名称 FTS 命中的固定分。低于"名称前缀/片段"(0.85–0.92)与精确匹配(1.0)，
+#: 高于模糊相似度的噪声区间（`不存在的公司xyz` 对 `xyz` 只有 0.5）——它是一条
+#: 确定的维度命中，不是猜。
+PINYIN_HIT_SCORE = 0.7
+
+#: `resolve()` 接受"本地唯一命中"的最低分。低于它的相似度是噪声，宁可报
+#: `InstrumentNotFound` 也不能把用户带进一只猜出来的标的（0.7 = 拼音/演示表命中）。
+RESOLVE_MIN_SCORE = 0.7
 
 
 def normalize_text(value: str) -> str:
@@ -131,8 +152,6 @@ def _row_to_instrument(session: Session, hit: SymbolHit) -> tuple[Instrument, bo
     # backfill used to call this, so every instrument looked up *after* the upgrade
     # was invisible to the pinyin/name dimension forever.
     try:
-        from . import search_index
-
         search_index.reindex_instrument(session, record)
     except Exception:  # pragma: no cover - search must never block a lookup
         logger.exception("instrument_fts 写入失败 symbol=%s", hit.symbol)
@@ -162,8 +181,41 @@ def _score(query: str, candidate: str) -> float:
     return SequenceMatcher(None, query, candidate).ratio()
 
 
+def _exact_row(session: Session, raw: str) -> Instrument | None:
+    """`CN:600519.SH` / `600519.SH` 这类精确 id 或代码行——不猜，直接认。"""
+    id_match = _ID_SHAPE.match(raw.upper())
+    if id_match:
+        row = session.get(Instrument, f"{id_match['market']}:{id_match['symbol']}")
+        if row is not None:
+            return row
+    return session.execute(select(Instrument).where(func.upper(Instrument.symbol) == raw.upper())).scalar_one_or_none()
+
+
+def _alias_row(session: Session, needle: str) -> Instrument | None:
+    alias = session.get(SymbolAlias, needle)
+    if alias is None:
+        return None
+    return session.get(Instrument, alias.instrument_id)
+
+
+def _pinyin_hits(session: Session, needle: str, limit: int) -> list[SymbolHit]:
+    """`instrument_fts` 的代码 / 名称 / 拼音维度命中（`gzmt` → 贵州茅台）。
+
+    这条维度曾经只在 `/search` 里被读到（`search_service` 的第二段循环），
+    `symbol_resolver.search_local` 看不到它 ⇒ 下拉框与回车各说各话：下拉把
+    `gzmt` 首推给虚构的 `GZMT`，而贵州茅台只在 `/search` 的第二位。
+    """
+    hits: list[SymbolHit] = []
+    for instrument_key in search_index.search_instruments(session, needle, limit=limit):
+        row = session.get(Instrument, instrument_key)
+        if row is None:
+            continue
+        hits.append(SymbolHit(row.symbol, row.name, row.market, row.currency, PINYIN_HIT_SCORE))
+    return hits
+
+
 def search_local(session: Session, query: str, limit: int = 8) -> list[SymbolHit]:
-    """DB-only search over symbol, name and aliases — no provider, never raises."""
+    """DB-only search over symbol, name, aliases and pinyin — no provider, never raises."""
     needle = normalize_text(query)
     if not needle:
         return []
@@ -179,16 +231,23 @@ def search_local(session: Session, query: str, limit: int = 8) -> list[SymbolHit
         if instrument_row is None:
             continue
         score = max(_score(needle, alias.alias), 0.8)
-        current = hits.get(instrument_row.symbol)
-        if current is None or current.score < score:
-            hits[instrument_row.symbol] = SymbolHit(
-                instrument_row.symbol,
-                instrument_row.name,
-                instrument_row.market,
-                instrument_row.currency,
-                round(score, 3),
-            )
+        _keep(hits, SymbolHit(
+            instrument_row.symbol,
+            instrument_row.name,
+            instrument_row.market,
+            instrument_row.currency,
+            round(score, 3),
+        ))
+    for pinyin_hit in _pinyin_hits(session, needle, limit):
+        _keep(hits, pinyin_hit)
     return sorted(hits.values(), key=lambda hit: hit.score, reverse=True)[:limit]
+
+
+def _keep(hits: dict[str, SymbolHit], candidate: SymbolHit) -> None:
+    """同一代码只留最高分的那条（维度之间不互相覆盖成更低分）。"""
+    current = hits.get(candidate.symbol)
+    if current is None or current.score < candidate.score:
+        hits[candidate.symbol] = candidate
 
 
 def _synthetic_search(query: str, limit: int) -> list[SymbolHit]:
@@ -235,13 +294,7 @@ async def resolve(session: Session, query: str) -> Resolution:
         raise InstrumentNotFound("请输入投资标的代码或名称")
 
     # 1. exact row by id or symbol
-    id_match = _ID_SHAPE.match(raw.upper())
-    if id_match:
-        row = session.get(Instrument, f"{id_match['market']}:{id_match['symbol']}")
-        if row is not None:
-            return Resolution(instrument=row)
-    upper = raw.upper()
-    row = session.execute(select(Instrument).where(func.upper(Instrument.symbol) == upper)).scalar_one_or_none()
+    row = _exact_row(session, raw)
     if row is not None:
         return Resolution(instrument=row)
 
@@ -251,7 +304,6 @@ async def resolve(session: Session, query: str) -> Resolution:
         row = session.execute(select(Instrument).where(Instrument.symbol == canonical)).scalar_one_or_none()
         if row is not None:
             return Resolution(instrument=row)
-        market = infer_market_from_symbol(canonical) or "CN"
         # Known-name lookup keeps the pretty Chinese name for demo symbols.
         for symbol, name, known_market, currency, _exchange in KNOWN_SYMBOLS:
             if symbol == canonical:
@@ -259,35 +311,40 @@ async def resolve(session: Session, query: str) -> Resolution:
                 created_row, created = _row_to_instrument(session, hit)
                 add_alias(session, created_row, raw)
                 return Resolution(instrument=created_row, created=created)
-        hit = SymbolHit(
-            canonical,
-            canonical,
-            market,
-            CURRENCY_BY_MARKET.get(market, "CNY"),
-            0.75,
-        )
-        created_row, created = _row_to_instrument(session, hit)
-        add_alias(session, created_row, raw)
-        return Resolution(instrument=created_row, created=created)
+        if not _BARE_TICKER.match(canonical):
+            # 数字代码形状自带交易所（600519 → 600519.SH、00700 → 0700.HK），
+            # 先落一行占位标的再等数据源补全名称，是既有行为。
+            market = infer_market_from_symbol(canonical) or "CN"
+            hit = SymbolHit(
+                canonical,
+                canonical,
+                market,
+                CURRENCY_BY_MARKET.get(market, "CNY"),
+                0.75,
+            )
+            created_row, created = _row_to_instrument(session, hit)
+            add_alias(session, created_row, raw)
+            return Resolution(instrument=created_row, created=created)
+        # ★ 裸字母 ticker 只有形状、没有证据：`gzmt` 是拼音首字母，
+        # `zzzzqqqq` 是乱码，两者都不该被造出一只美股。交给下面本地/数据源确认。
 
-    # 3. alias / name match in the database
+    # 3. alias / pinyin / name match in the database
     needle = normalize_text(raw)
-    alias = session.get(SymbolAlias, needle)
-    if alias is not None:
-        row = session.get(Instrument, alias.instrument_id)
-        if row is not None:
-            return Resolution(instrument=row)
+    row = _alias_row(session, needle)
+    if row is not None:
+        return Resolution(instrument=row)
 
     local = search_local(session, raw, 5)
     if not local:
         local = _synthetic_search(raw, 5)
-    if len(local) == 1 or (local and local[0].score >= 0.9):
+    confirmed = local and local[0].score >= RESOLVE_MIN_SCORE
+    if confirmed and (len(local) == 1 or local[0].score >= 0.9):
         best = local[0]
         created_row, created = _row_to_instrument(session, best)
         add_alias(session, created_row, raw)
         return Resolution(instrument=created_row, created=created, candidates=local[1:])
 
-    # 4. provider chain
+    # 4. provider chain — a hit here is the confirmation a bare ticker needs
     try:
         hits = await search(session, raw, 5)
     except (ProviderError, Unavailable) as exc:
@@ -295,12 +352,6 @@ async def resolve(session: Session, query: str) -> Resolution:
 
     if not hits:
         raise InstrumentNotFound(f"无法解析「{raw}」，试试股票代码或完整名称")
-    if len(hits) > 1 and hits[0].score < 0.9:
-        # Ambiguous: hand the candidate list back for the UI to disambiguate.
-        best = hits[0]
-        created_row, created = _row_to_instrument(session, best)
-        add_alias(session, created_row, raw)
-        return Resolution(instrument=created_row, created=created, candidates=hits[1:])
     best = hits[0]
     created_row, created = _row_to_instrument(session, best)
     add_alias(session, created_row, raw)

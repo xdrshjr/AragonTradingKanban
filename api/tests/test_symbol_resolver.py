@@ -172,3 +172,111 @@ def test_synthetic_search_backs_up_a_cold_database(session) -> None:
 
     hits = asyncio.run(resolver.search(session, "宁德", 5))
     assert any(hit.symbol == "300750.SZ" for hit in hits)
+
+
+# ── 拼音首字母不得被当美股 ticker；无法解析的字符串不得造出可进入的标的 ──────
+
+
+def _index_pinyin(session, instrument) -> None:
+    """让 `600519.SH` 有一条带拼音的 FTS 行（`guizhoumaotai gzmt`）。"""
+    from app.services import search_index
+
+    assert search_index.reindex_instrument(session, instrument) is True
+    session.commit()
+
+
+@pytest.fixture()
+def pinyin_projection(monkeypatch) -> None:
+    """把拼音投影钉成线上实测值，测试不依赖 `pypinyin` 是否安装（缺它时该维度关闭）。"""
+    from app.services import search_index
+
+    monkeypatch.setattr(
+        search_index,
+        "pinyin_text",
+        lambda name: "guizhoumaotai gzmt" if name == "贵州茅台" else "",
+    )
+
+
+def test_a_bare_letter_shape_is_not_resolved_into_a_fabricated_us_ticker(
+    session, instrument, pinyin_projection
+) -> None:
+    """★缺陷：`gzmt` 曾经直接按美股代码造出 `US:GZMT`（合成行情 + 200 页面）。"""
+    import asyncio
+
+    _index_pinyin(session, instrument)
+    resolution = asyncio.run(resolver.resolve(session, "gzmt"))
+
+    assert resolution.instrument.symbol == "600519.SH"
+    assert resolution.instrument.name == "贵州茅台"
+    assert session.execute(select_instrument("GZMT")).scalar_one_or_none() is None
+
+
+def select_instrument(symbol: str):
+    from sqlalchemy import select
+
+    from app.models import Instrument
+
+    return select(Instrument).where(Instrument.symbol == symbol)
+
+
+def test_pinyin_initials_find_the_instrument_by_local_search(
+    session, instrument, pinyin_projection
+) -> None:
+    """`search_local` 一眼看到拼音维度：`search()` 的下拉与 `/search` 同一答案。"""
+    _index_pinyin(session, instrument)
+
+    hits = resolver.search_local(session, "gzmt", 8)
+
+    assert hits and hits[0].symbol == "600519.SH", [hit.symbol for hit in hits]
+
+
+def test_unrecognised_gibberish_is_not_turned_into_a_placeholder_instrument(
+    session, instrument, pinyin_projection
+) -> None:
+    """★`zzzzqqqq` → `US:ZZZZQQQQ` 曾经是 200 页面（合成行情）。必须 404 且不落库。"""
+    import asyncio
+
+    _index_pinyin(session, instrument)
+    with pytest.raises(InstrumentNotFound):
+        asyncio.run(resolver.resolve(session, "zzzzqqqq"))
+
+    assert session.execute(select_instrument("ZZZZQQQQ")).scalar_one_or_none() is None
+
+
+def test_a_real_us_ticker_is_still_accepted_when_the_provider_confirms_it(
+    session, instrument, monkeypatch
+) -> None:
+    """反控：`AAPL` 仍是可解析的美股 ticker（数据源确认后落库），别把功能一起关掉。"""
+    import asyncio
+
+    from app.services.market_data.base import SymbolHit
+    from app.services.market_data.registry import get_registry
+
+    async def confirmed(query, limit=8):
+        return type("Chain", (), {"value": [SymbolHit("AAPL", "Apple Inc.", "US", "USD", 0.95)]})()
+
+    monkeypatch.setattr(get_registry(), "search", confirmed)
+
+    resolution = asyncio.run(resolver.resolve(session, "AAPL"))
+
+    assert resolution.instrument.symbol == "AAPL"
+    assert resolution.instrument.market == "US"
+
+
+def test_a_bare_letter_shape_never_reaches_the_synthetic_catalogue(
+    session, instrument, monkeypatch
+) -> None:
+    """数据源都找不到 `zzzzqqqq` 时，演示目录（`KNOWN_SYMBOLS`）不能凭空补一个。"""
+    import asyncio
+
+    from app.services.market_data.base import ProviderError, ProviderErrorKind
+
+    def fail(*args, **kwargs):
+        raise ProviderError(ProviderErrorKind.unavailable, "chain down", provider="synthetic")
+
+    from app.services.market_data.registry import get_registry
+
+    monkeypatch.setattr(get_registry(), "search", lambda *a, **k: fail())
+
+    with pytest.raises(InstrumentNotFound):
+        asyncio.run(resolver.resolve(session, "zzzzqqqq"))

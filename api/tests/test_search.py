@@ -214,3 +214,76 @@ def test_search_rejects_an_over_long_query(client) -> None:
     """§18.5.3 的 `max_length=200`：超长查询是 4xx，不是 500。"""
     response = client.get("/api/v1/search", params={"q": "毛" * 201})
     assert response.status_code in (400, 422)
+
+
+# ── 拼音首字母不再被当美股 ticker；无法解析的字符串不生成可进入的合成标的 ──
+
+
+@pytest.fixture()
+def pinyin_projection(monkeypatch):
+    """把 `贵州茅台` 的拼音投影钉成线上实测值 `guizhoumaotai gzmt`（不依赖 pypinyin）。"""
+    monkeypatch.setattr(
+        search_index,
+        "pinyin_text",
+        lambda name: "guizhoumaotai gzmt" if name == "贵州茅台" else "",
+    )
+
+
+def test_search_prefers_the_pinyin_instrument_over_any_fabricated_ticker(
+    client, session, instrument, sample_report, pinyin_projection
+) -> None:
+    """★缺陷：`q=gzmt` 曾把 `GZMT`(US, score 1.0) 排到贵州茅台(score 0.7) 之前。"""
+    _prepare(session, instrument, sample_report)
+
+    body = client.get("/api/v1/search", params={"q": "gzmt"}).json()
+
+    symbols = [hit["symbol"] for hit in body["instruments"]]
+    assert symbols and symbols[0] == TARGET_SYMBOL, symbols
+    assert "GZMT" not in symbols
+
+
+def test_symbols_search_prefers_the_pinyin_instrument(
+    client, session, instrument, pinyin_projection
+) -> None:
+    """下拉框（`/symbols/search`）与 `/search` 必须给同一答案。"""
+    assert search_index.reindex_instrument(session, instrument) is True
+    session.commit()
+
+    body = client.get("/api/v1/symbols/search", params={"q": "gzmt"}).json()
+
+    hits = body["hits"]
+    assert hits and hits[0]["symbol"] == TARGET_SYMBOL, hits
+    assert all(hit["symbol"] != "GZMT" for hit in hits)
+
+
+def test_resolve_takes_pinyin_initials_to_the_real_instrument(
+    client, session, instrument, pinyin_projection
+) -> None:
+    """回车（`/symbols/resolve`）走同一个解析：`gzmt` → 600519.SH，不是虚构的美股。"""
+    assert search_index.reindex_instrument(session, instrument) is True
+    session.commit()
+
+    response = client.post("/api/v1/symbols/resolve", json={"query": "gzmt"})
+
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert body["instrument"]["symbol"] == TARGET_SYMBOL
+    assert body["instrument"]["name"] == "贵州茅台"
+
+
+def test_resolve_refuses_to_mint_an_instrument_for_gibberish(client, session, instrument) -> None:
+    """★缺陷：`zzzzqqqq` 曾生成 `US:ZZZZQQQQ` 并带合成行情页（HTTP 200）。必须 404。"""
+    assert search_index.reindex_instrument(session, instrument) is True
+    session.commit()
+
+    response = client.post("/api/v1/symbols/resolve", json={"query": "zzzzqqqq"})
+
+    assert response.status_code == 404, response.text
+    assert response.json()["error"]["code"] == "instrument_not_found"
+
+    from sqlalchemy import select
+
+    from app.models import Instrument
+
+    created = session.execute(select(Instrument).where(Instrument.symbol == "ZZZZQQQQ")).scalar_one_or_none()
+    assert created is None, "无法解析的字符串不得落成一只可进入的标的"
