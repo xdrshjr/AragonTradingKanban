@@ -12,11 +12,14 @@
 
 from __future__ import annotations
 
+import math
+from collections.abc import Mapping
 from typing import Any
 
 from ..block_text import source_ids_in_text
 from .common import (
     DASH,
+    calibration_usable,
     cite,
     exec_summary,
     fmt_pct,
@@ -35,6 +38,8 @@ W_STABILITY = 0.25
 STABILITY_REF = 1.0
 #: 校准覆盖率达到这个值即视为满分（80% 区间的名义覆盖率）。
 CALIBRATION_REF = 0.8
+#: 复盘台账 `calibrationDepth.intervals` 里可用的名义覆盖率层（%）；没有 80% 层（§9.3）。
+CALIBRATION_LAYER = 90.0
 
 STANCE_TEXT = {"buy": "增持", "hold": "中性", "sell": "减持", "watch": "观望"}
 
@@ -42,26 +47,53 @@ STANCE_TEXT = {"buy": "增持", "hold": "中性", "sell": "减持", "watch": "�
 def _finite(value: Any) -> float | None:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         return None
-    return float(value)
+    return float(value) if math.isfinite(value) else None
 
 
 def _ratio(value: Any, ref: float) -> float:
-    """把一个原始指标压到 `[0,1]`；缺值 ⇒ 0（**不猜**，缺值就是不自信）。"""
+    """把一个原始指标压到 `[0,1]`；缺值/非有限 ⇒ 0（**不猜**，缺值就是不自信）。"""
     number = _finite(value)
     if number is None or ref <= 0:
         return 0.0
     return max(0.0, min(1.0, number / ref))
 
 
+def _calibration_coverage(facts: Mapping[str, Any]) -> float:
+    """区间校准覆盖率（0–1）：先过 `calibration_usable` 唯一闸门，再按名义层归一。
+
+    台账 `calibrationDepth.intervals` 只有 50% / 90% 两层（没有 80% 层），所以用 90%
+    层的实际覆盖率 ÷ 90 归一——它代替不了 80% 层，但不会永远取不到值。`intervals`
+    缺该层时回退旧 `calibration.cover80`（只在 `status == "ok"` 时有值）。
+    """
+    if not calibration_usable(facts):
+        return 0.0
+    depth = facts.get("calibrationDepth")
+    intervals = depth.get("intervals") if isinstance(depth, Mapping) else None
+    if isinstance(intervals, list):
+        for row in intervals:
+            if not isinstance(row, Mapping):
+                continue
+            level, actual = _finite(row.get("level")), _finite(row.get("actual"))
+            if level is not None and actual is not None and level == CALIBRATION_LAYER:
+                return _ratio(actual, CALIBRATION_LAYER)
+    legacy = facts.get("calibration")
+    if isinstance(legacy, Mapping) and legacy.get("status") == "ok":
+        return _ratio(legacy.get("cover80"), 100.0 * CALIBRATION_REF)
+    return 0.0
+
+
 def confidence_parts(snapshot: dict[str, Any]) -> dict[str, float]:
-    """三项置信度输入，全部来自系统实算；缺什么就是 0，绝不用平均值兜底。"""
+    """三项置信度输入，全部来自系统实算；缺什么就是 0，绝不用平均值兜底。
+
+    `fusion.coverage` 是 0–100 的百分数（`fusion.py` 乘了 100），必须除以 100 再归一，
+    否则任何正值都会被 `_ratio` 饱和成 1.0 → 「证据覆盖 100.0%」。
+    """
     facts = quant_facts(snapshot)
     fusion = facts.get("fusion") or {}
-    calibration = facts.get("calibration") or {}
     walkforward = facts.get("walkforward") or {}
     oos = walkforward.get("oosConcatenated") or {}
-    coverage = _ratio(fusion.get("coverage"), 1.0)
-    calibration_coverage = _ratio(calibration.get("cover80"), CALIBRATION_REF)
+    coverage = _ratio(fusion.get("coverage"), 100.0)
+    calibration_coverage = _calibration_coverage(facts)
     stability = _ratio(oos.get("sharpe"), STABILITY_REF)
     return {
         "coverage": round(coverage, 4),
@@ -70,22 +102,38 @@ def confidence_parts(snapshot: dict[str, Any]) -> dict[str, float]:
     }
 
 
+def _part(parts: dict[str, float], key: str) -> float:
+    value = _finite(parts.get(key, 0.0))
+    return 0.0 if value is None else max(0.0, min(1.0, value))
+
+
 def compute_confidence(parts: dict[str, float]) -> float:
-    """`0.4*coverage + 0.35*calibration + 0.25*stability`，截断到 `[0,1]`。"""
+    """`0.4*coverage + 0.35*calibration + 0.25*stability`，截断到 `[0,1]`。
+
+    非有限输入（NaN / ±inf）一律按 0 计——不猜，也不让它饱和成满分。
+    """
     total = (
-        W_COVERAGE * float(parts.get("coverage", 0.0))
-        + W_CALIBRATION * float(parts.get("calibrationCoverage", 0.0))
-        + W_STABILITY * float(parts.get("backtestStability", 0.0))
+        W_COVERAGE * _part(parts, "coverage")
+        + W_CALIBRATION * _part(parts, "calibrationCoverage")
+        + W_STABILITY * _part(parts, "backtestStability")
     )
     return round(max(0.0, min(1.0, total)), 4)
 
 
-def confidence_basis(parts: dict[str, float]) -> str:
-    """一句话说清置信度是怎么来的（前端 tooltip 直接显示它）。"""
+def confidence_basis(parts: dict[str, float], *, calibration_available: bool = True) -> str:
+    """一句话说清置信度是怎么来的（前端 tooltip 直接显示它）。
+
+    校准不可得时该项固定写「不可得（未计分）」，不得输出「区间校准 100.0%」。
+    """
+    calibration = (
+        f"区间校准 {fmt_pct(_part(parts, 'calibrationCoverage') * 100)}"
+        if calibration_available
+        else "区间校准 不可得（未计分）"
+    )
     return (
-        f"证据覆盖 {fmt_pct(parts['coverage'] * 100)}"
-        f"、区间校准 {fmt_pct(parts['calibrationCoverage'] * 100)}"
-        f"、样本外稳定 {fmt_pct(parts['backtestStability'] * 100)}；"
+        f"证据覆盖 {fmt_pct(_part(parts, 'coverage') * 100)}"
+        f"、{calibration}"
+        f"、样本外稳定 {fmt_pct(_part(parts, 'backtestStability') * 100)}；"
         f"权重 {W_COVERAGE:.2f}/{W_CALIBRATION:.2f}/{W_STABILITY:.2f}"
     )
 
@@ -228,6 +276,7 @@ def build_exec_summary(
         if candidate not in risks:
             risks.append(candidate)
     parts = confidence_parts(snapshot)
+    calibration_available = calibration_usable(facts)
     try:
         return exec_summary(
             rating=STANCE_TEXT.get(str(rating.get("stance")), str(rating.get("stance") or "观望")),
@@ -235,7 +284,9 @@ def build_exec_summary(
             horizon_days=horizon,
             upside=upside,
             confidence=compute_confidence(parts),
-            confidence_basis=confidence_basis(parts),
+            confidence_basis=confidence_basis(
+                parts, calibration_available=calibration_available
+            ),
             reasons=reasons[:REASONS_NEEDED],
             risks=risks[:RISKS_NEEDED],
             as_of=str(snapshot.get("asOf") or "")[:40],

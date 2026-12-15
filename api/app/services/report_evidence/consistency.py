@@ -22,7 +22,7 @@ import math
 from collections.abc import Mapping, Sequence
 from typing import Any
 
-from .common import sanitize_reason
+from .common import calibration_usable, sanitize_reason
 
 #: 加权收益的判噪阈值：±1% 以内视为噪声，不据此判方向矛盾。
 WEIGHTED_RETURN_NOISE = 0.01
@@ -168,7 +168,7 @@ def _check_confidence(
     """C-4：置信度标为「高」而校准不达标。返回 `(矛盾, 未对照说明)` 两者之一。"""
     if confidence is None or confidence < HIGH_CONFIDENCE:
         return None, None
-    if not isinstance(calibration, Mapping) or not calibration.get("available"):
+    if not isinstance(calibration, Mapping) or not calibration_usable({"calibrationDepth": calibration}):
         return None, _findings(
             "CONFIDENCE_VS_CALIBRATION", "info",
             "置信度未与校准对照（校准数据不可得）",

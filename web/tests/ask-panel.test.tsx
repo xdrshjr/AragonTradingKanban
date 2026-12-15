@@ -11,6 +11,7 @@ import { AssistantLauncher } from '@/components/ask/AssistantLauncher';
 import { initialAskStreamState } from '@/components/ask/useAskStream';
 import type { AskTurnView } from '@/components/ask/useAskConversation';
 import { copy, fill } from '@/lib/copy';
+import { askDeepBlockedCopy } from '@/lib/copy.ask';
 import type { AskHit, AskOut } from '@/lib/types';
 
 /**
@@ -76,6 +77,7 @@ interface HarnessProps {
   onJumpToBlock?: (blockId: string, sectionId: string) => void;
   onJumpToSource?: (sourceId: string) => void;
   deepAvailable?: boolean;
+  deepBlockedReason?: 'engine' | 'account';
   dailyLimit?: number;
   initialOpen?: boolean;
   questionMaxChars?: number;
@@ -83,7 +85,7 @@ interface HarnessProps {
 }
 
 /** 用真的受控父层驱动 `open`/`onOpenChange`，这样才能测到"Esc 之后面板真的关掉了"。 */
-function Harness({ onJumpToBlock, onJumpToSource, deepAvailable = true, dailyLimit = 5, initialOpen = true, questionMaxChars, ungroundedCount }: HarnessProps) {
+function Harness({ onJumpToBlock, onJumpToSource, deepAvailable = true, deepBlockedReason, dailyLimit = 5, initialOpen = true, questionMaxChars, ungroundedCount }: HarnessProps) {
   const [open, setOpen] = useState(initialOpen);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
   useEffect(() => {
@@ -103,6 +105,7 @@ function Harness({ onJumpToBlock, onJumpToSource, deepAvailable = true, dailyLim
     open,
     onOpenChange: setOpen,
     deepAvailable,
+    deepBlockedReason,
     dailyLimit,
     onJumpToBlock: onJumpToBlock ?? (() => {}),
     onJumpToSource,
@@ -649,6 +652,33 @@ describe('AskPanel — 降级是事实，不是禁令（B1′）', () => {
   it('没有未接地数字时那一行不出现（不制造噪音）', () => {
     render(<Harness ungroundedCount={0} />);
     expect(screen.queryByText(fill(copy.ask.degradedLimit, { count: 0 }))).toBeNull();
+  });
+});
+
+describe('AskPanel — 深度分析不可用的原因分叉（Bug A）', () => {
+  it('账号原因（游客）：显示账号文案，不出现「生成引擎未就绪」', () => {
+    render(<Harness deepAvailable={false} deepBlockedReason="account" />);
+    // 面板说真实原因：登录后可用；绝不说「生成引擎未就绪」。
+    expect(screen.getByText(askDeepBlockedCopy.account)).toBeInTheDocument();
+    expect(screen.queryByText(copy.ask.deepUnavailable)).toBeNull();
+    expect(screen.getByRole('radio', { name: copy.ask.modeDeep })).toBeDisabled();
+  });
+
+  it('引擎原因：仍然显示原句「生成引擎未就绪」', () => {
+    render(<Harness deepAvailable={false} deepBlockedReason="engine" />);
+    expect(screen.getByText(copy.ask.deepUnavailable)).toBeInTheDocument();
+    expect(screen.queryByText(askDeepBlockedCopy.account)).toBeNull();
+  });
+
+  it('未传 deepBlockedReason 时按引擎原因处理（向后兼容）', () => {
+    render(<Harness deepAvailable={false} />);
+    expect(screen.getByText(copy.ask.deepUnavailable)).toBeInTheDocument();
+  });
+
+  it('模式选择器 title 也按原因选择文案，不把账号原因说成引擎未就绪', () => {
+    render(<Harness deepAvailable={false} deepBlockedReason="account" />);
+    const deepRadio = screen.getByRole('radio', { name: copy.ask.modeDeep });
+    expect(deepRadio).toHaveAttribute('title', askDeepBlockedCopy.account);
   });
 });
 

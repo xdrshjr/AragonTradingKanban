@@ -73,6 +73,8 @@ export interface ReportPanelProps {
   onExport: (format: 'html' | 'md', reportId?: string) => void;
   /** `capabilities.features.askDeep` — false in mock mode, so `deep` is hidden. */
   deepAvailable?: boolean;
+  /** 深度分析不可用的原因（'engine' / 'account'）；缺省按 'engine' 处理（向后兼容）。 */
+  deepBlockedReason?: 'engine' | 'account';
   /** `capabilities.limits.askDailyLimit` */
   askDailyLimit?: number;
   /** structural changes vs the previous version; undefined hides the badge */
@@ -127,7 +129,7 @@ export function ReportPanel(props: ReportPanelProps) {
   const {
     instrumentName, instrumentSymbol = '', conversationAvailable = false,
     askMaxQuestionChars = 500, timezone, detail, generating, generateDisabled,
-    onGenerate, deepAvailable = false, askDailyLimit = 30, initialSection,
+    onGenerate, deepAvailable = false, deepBlockedReason, askDailyLimit = 30, initialSection,
     initialBlockId, view = 'tabs', range = null, onClearRange,
     groundingEnabled = true, history,
   } = props;
@@ -507,6 +509,7 @@ export function ReportPanel(props: ReportPanelProps) {
           questionMaxChars={askMaxQuestionChars}
           reportLabel={`${instrumentName} · ${instrumentSymbol} · 报告 v${summary.version}${isHistorical ? ' · 基于当前历史版本' : ''}`}
           deepAvailable={deepAvailable}
+          deepBlockedReason={deepBlockedReason}
           dailyLimit={askDailyLimit}
           ungroundedCount={summary.quality.ungroundedCount ?? 0}
           onJumpToBlock={jumpToBlock}

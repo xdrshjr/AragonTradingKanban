@@ -163,6 +163,50 @@ def test_coverage_is_perfect_on_a_full_document() -> None:
     assert coverage["blocksPresent"] == coverage["blocksExpected"]
 
 
+def test_flows_heading_plus_callout_counts_as_missing() -> None:
+    """flows 不可得时是 `[heading, callout]`：旧判据只看 len==1 会漏判（§9.4）。"""
+    doc = _doc(FULL_SECTION_ORDER_V2)
+    snapshot = _snapshot()
+    snapshot["professional"]["flows"] = {}
+    outcome = professional.assemble_professional(doc, snapshot, [])
+    assert "flows" in outcome.missing
+    flow_section = next(s for s in doc["sections"] if s["id"] == "flows")
+    assert [b.get("type") for b in flow_section["blocks"]] == ["heading", "callout"]
+
+
+def test_missing_section_blocks_not_counted_in_coverage() -> None:
+    """缺章已占的槽位（解释性 callout）不计分：missing 非空 ⇒ score < 1。"""
+    doc = _doc(FULL_SECTION_ORDER_V2)
+    for section in doc["sections"]:
+        expected = professional.EXPECTED_REQUIRED[section["id"]]
+        section["blocks"] = [{"type": "paragraph", "text": "x"}] * expected
+    # 复刻线上：macro / peers 只有 callout、flows 只有 heading+callout
+    by_id = {s["id"]: s for s in doc["sections"]}
+    by_id["macro"]["blocks"] = [{"type": "callout", "text": "缺"}]
+    by_id["peers"]["blocks"] = [{"type": "callout", "text": "缺"}]
+    by_id["flows"]["blocks"] = [{"type": "heading", "text": "h"}, {"type": "callout", "text": "缺"}]
+    outcome = professional.ProfessionalOutcome(active=True, missing=["macro", "peers", "flows"])
+    coverage = professional.coverage_payload(doc, outcome)
+    assert coverage["missing"] == ["flows", "macro", "peers"]
+    assert coverage["sectionsPresent"] == 12 - 3
+    # macro(1) + peers(1) + flows(2) 的已占槽位不计分，期望块 24
+    assert coverage["blocksPresent"] == 24 - 1 - 1 - 2
+    assert coverage["score"] == round(20 / 24, 4)
+    assert coverage["score"] < 1.0
+
+
+def test_full_document_still_scores_one_with_empty_missing() -> None:
+    doc = _doc(FULL_SECTION_ORDER_V2)
+    for section in doc["sections"]:
+        expected = professional.EXPECTED_REQUIRED[section["id"]]
+        section["blocks"] = [{"type": "paragraph", "text": "x"}] * expected
+    outcome = professional.ProfessionalOutcome(active=True, missing=[])
+    coverage = professional.coverage_payload(doc, outcome)
+    assert coverage["missing"] == []
+    assert coverage["sectionsPresent"] == 12
+    assert coverage["score"] == 1.0
+
+
 def test_coverage_caps_each_section_at_its_expected_count() -> None:
     """单章写 40 个块也**不能**把缺章的分补回来——否则覆盖度可被堆砌灌水。"""
     doc = _doc(FULL_SECTION_ORDER_V2)

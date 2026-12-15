@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import math
+from collections.abc import Mapping
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -104,6 +105,17 @@ def snapshot_depth_level(snapshot: dict[str, Any] | None) -> int:
 def quant_facts(snapshot: dict[str, Any]) -> dict[str, Any]:
     facts = (snapshot.get("quant") or {}).get("facts")
     return facts if isinstance(facts, dict) else {}
+
+
+def calibration_usable(facts: Mapping[str, Any]) -> bool:
+    """校准可用性的**唯一判据**：复盘台账 `calibrationDepth` 的 `available` 为 `True`。
+
+    `exec_summary` / `soft_checks` 等消费方共用它，避免同一页面里一处说「可得」、
+    另一处说「不可得」。旧 `facts.calibration`（滚动自检）不参与可用性判定——
+    它只在 `calibrationDepth.available` 已为真时作为缺失层的数值回退。
+    """
+    depth = facts.get("calibrationDepth")
+    return isinstance(depth, Mapping) and depth.get("available") is True
 
 
 # ── 格式化（ASCII 负号；缺值为 —）──────────────────────────────────────────

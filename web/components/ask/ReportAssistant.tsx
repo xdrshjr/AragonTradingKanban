@@ -20,6 +20,8 @@ interface ReportAssistantProps {
   reportId: string;
   reportLabel: string;
   deepAvailable: boolean;
+  /** 深度分析不可用的原因；缺省按 'engine' 处理（向后兼容）。 */
+  deepBlockedReason?: 'engine' | 'account';
   conversationAvailable: boolean;
   questionMaxChars: number;
   dailyLimit: number;

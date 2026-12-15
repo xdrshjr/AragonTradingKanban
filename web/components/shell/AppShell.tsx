@@ -113,6 +113,8 @@ export interface AppShellProps {
   /** `capabilities.features` — every A1/A3/A4 entry is gated on a measurement. */
   features?: {
     askDeep?: boolean;
+    /** 深度分析不可用的原因：'engine' 引擎未就绪 / 'account' 账号无 `ask.deep` 权限。 */
+    askDeepBlockedReason?: 'engine' | 'account';
     askConversation?: boolean;
     schedule?: boolean;
     search?: boolean;
@@ -484,6 +486,7 @@ export function AppShell({
             onDelete={onDelete}
             onExport={onExport}
             deepAvailable={features?.askDeep ?? false}
+            deepBlockedReason={features?.askDeepBlockedReason}
             askDailyLimit={askDailyLimit}
             askMaxQuestionChars={askMaxQuestionChars}
             conversationAvailable={features?.askConversation === true}

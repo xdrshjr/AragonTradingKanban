@@ -5,6 +5,7 @@ import { useEffect, useRef } from 'react';
 
 import { cn } from '@/lib/cn';
 import { copy, fill } from '@/lib/copy';
+import { askDeepBlockedCopy } from '@/lib/copy.ask';
 import type { AskMode } from '@/lib/types';
 
 import { Button } from '../ui/Button';
@@ -117,6 +118,8 @@ export function AskComposer(props: AskComposerProps) {
 interface AskModePickerProps {
   mode: AskMode;
   deepAvailable: boolean;
+  /** 深度分析不可用的原因（'engine' / 'account'）；缺省按 'engine' 处理（向后兼容）。 */
+  deepBlockedReason?: 'engine' | 'account';
   disabled: boolean;
   dailyLimit: number;
   onChange: (mode: AskMode) => void;
@@ -134,7 +137,9 @@ export function AskModePicker(props: AskModePickerProps) {
       title={mode === 'cite' ? copy.ask.citeContext
         : props.deepAvailable
           ? fill(copy.ask.deepHint, { limit: props.dailyLimit })
-          : copy.ask.deepUnavailable}
+          : props.deepBlockedReason === 'account'
+            ? askDeepBlockedCopy.account
+            : copy.ask.deepUnavailable}
       onClick={() => props.onChange(mode)}
       className={cn('h-7 rounded-[5px] px-2.5 text-[11px] font-medium',
         'disabled:cursor-not-allowed disabled:opacity-45',

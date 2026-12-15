@@ -174,9 +174,9 @@ function DepthBadge({ depthLevel }: { depthLevel: number | null | undefined }) {
 /**
  * 覆盖度徽标（★机构级 §13.2 / AC-PR-41）。
  *
- * 只显示 `score` 与"实际/应有"两个数：读者能据此判断要不要往下读。
- * `score` 的定义是 `blocksPresent / blocksExpected`（后端），前端**不重算** ——
- * 重算就等于放假消息。缺章列表放进 `title`，悬停可查具体缺哪几章。
+ * 可见文本用**章节口径**（`sectionsPresent/sectionsExpected`），与 `missing` 同源：
+ * 缺章时绝不显示「覆盖 100%」。`title` 再给出块覆盖（`blocksPresent/blocksExpected`）
+ * 与缺章列表——`score` 的定义由后端给，前端**不重算**，重算就等于放假消息。
  *
  * 章级状态点（绿/黄/灰）画在**大纲里每一章右侧**（§15.1），不在这里重复：
  * 报告头是"这份报告多完整"的一句话结论，三态点属于"哪一章有问题"的定位信息。
@@ -190,16 +190,17 @@ function CoverageBadge({
   const percent = Math.round((coverage.score ?? 0) * 100);
   const missing = coverage.missing ?? [];
   const missingTitles = missing.map((id) => sectionTitle(id)).join('、');
+  const chapters = `覆盖 ${coverage.sectionsPresent}/${coverage.sectionsExpected} 章`;
+  const blocks = `块覆盖 ${percent}%（${coverage.blocksPresent}/${coverage.blocksExpected}）`;
+  const title = missing.length > 0
+    ? `${chapters} · ${blocks} · 缺：${missingTitles}`
+    : `${chapters} · ${blocks}`;
   return (
     <Badge
-      tone={percent >= 90 ? 'neutral' : 'warn'}
-      title={
-        missing.length > 0
-          ? `覆盖 ${coverage.sectionsPresent}/${coverage.sectionsExpected} 章 · 缺：${missingTitles}`
-          : `覆盖 ${coverage.sectionsPresent}/${coverage.sectionsExpected} 章`
-      }
+      tone={missing.length > 0 ? 'warn' : 'neutral'}
+      title={title}
     >
-      覆盖 {percent}%
+      {chapters}
     </Badge>
   );
 }

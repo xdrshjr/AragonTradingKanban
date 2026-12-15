@@ -820,6 +820,10 @@ export function WorkspaceClient({
         features={{
           // 深度追问要登录并走额度（`ask.deep`）；游客只剩零成本的引用式检索。
           askDeep: caps.features.askDeep === true && canDeepAsk,
+          // 不可用的**真实原因**：引擎没就绪 → 'engine'；只是账号没有 `ask.deep` → 'account'。
+          // 两者不能共用「生成引擎未就绪」，否则与顶栏「引擎已就绪」同页互斥。
+          askDeepBlockedReason: caps.features.askDeep !== true ? 'engine'
+            : canDeepAsk ? undefined : 'account',
           askConversation: caps.features.askConversation === true,
           schedule: caps.features.schedule !== false && canSchedule,
           search: caps.features.fullTextSearch !== false,

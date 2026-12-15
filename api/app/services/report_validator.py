@@ -27,7 +27,7 @@ import jsonschema
 
 from ..config import get_settings
 from ..logging import get_logger
-from ..schemas.report import BLOCK_TYPES, ReportDoc
+from ..schemas.report import BLOCK_TYPES, CORE_SECTION_IDS, ReportDoc
 from .market_signals import VERSION as MARKET_SIGNALS_VERSION
 from .numeric_claims import (
     GroundingReport,
@@ -988,6 +988,15 @@ def validate_doc(
     # 临时文档（provisional）不是分析结论，两个键都留空（`None` ⇒ 不出现在 quality 里）。
     depth_level = None if provisional else snapshot_depth_level(snapshot)
     coverage = professional_coverage_payload(repaired, stage.professional) if stage.professional.active else None
+    # 装配后的统一缺章口径：核心五章缺失（ensure_sections 顺序判据）∪ 机构级章缺内容
+    # （`professionalCoverage.missing`）。装配前 `ensure_sections` 对 level 2 恒记四章
+    # 「缺」，装配补上之后必须回改，否则 `quality.missingSections` 与
+    # `professionalCoverage.missing` 是两套名单（§3.2 的 2 vs 4）。
+    core_missing = [sid for sid in missing if sid in CORE_SECTION_IDS]
+    if coverage is not None:
+        final_missing = sorted(set(core_missing) | set(coverage.get("missing") or []))
+    else:
+        final_missing = missing
     # ★本轮（R-12）：三类软失败校验（自洽 / 校准 / 复现）只在有量化事实时追加说明块，
     # 永不把「某项不可得」升级成整份失败（上一轮 D-23 的教训）。
     if not provisional:
@@ -1060,7 +1069,7 @@ def validate_doc(
         status = "degraded"
     elif mock:
         status = "ready"
-    elif ratio < GROUNDED_THRESHOLD or missing:
+    elif ratio < GROUNDED_THRESHOLD or final_missing:
         status = "degraded"
     else:
         status = "ready"
@@ -1079,7 +1088,7 @@ def validate_doc(
             clamp=clamp,
             salvaged=salvage is not None and salvage.used,
             ratio=ratio,
-            missing=missing,
+            missing=final_missing,
             coverage=coverage,
         )
         if status == "degraded"
@@ -1090,7 +1099,7 @@ def validate_doc(
     outcome = ValidationOutcome(
         doc=repaired,
         grounded_ratio=ratio,
-        missing_sections=missing,
+        missing_sections=final_missing,
         pruned_blocks=pruned,
         ungrounded_places=ungrounded,
         repairs=repairs,
@@ -1111,7 +1120,7 @@ def validate_doc(
     logger.info(
         "validate grounded=%.3f missing=%s pruned=%s status=%s errors=%s source=%s fact=%s/%s skipped=%s",
         ratio,
-        missing,
+        final_missing,
         pruned,
         status,
         len(errors),

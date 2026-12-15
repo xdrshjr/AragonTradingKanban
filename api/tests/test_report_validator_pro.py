@@ -9,8 +9,10 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
+from quant_gold import gold_model_document, gold_snapshot
 
 from app.schemas.report import FULL_SECTION_ORDER_V2
+from app.services import report_validator as rv
 from app.services.report_evidence import pro_rules
 
 
@@ -233,3 +235,72 @@ def test_exec_summary_needs_three_and_three() -> None:
 def test_exec_summary_confidence_bounds(bad: Any) -> None:
     doc = {"sections": [{"id": "thesis", "blocks": [_exec_block(confidence=bad)]}]}
     assert pro_rules.exec_summary_problems(doc)
+
+
+# ── Bug B：装配后 missingSections 与 professionalCoverage.missing 同口径 ──
+
+
+def _depth_snapshot(*, full_professional: bool) -> dict[str, Any]:
+    """12 章（level 2）快照；`full_professional=False` 让 macro/peers/flows 全部不可得。"""
+    snapshot = gold_snapshot()
+    if full_professional:
+        snapshot["professional"] = {
+            "peers": {
+                "rows": [
+                    {"name": "五粮液", "marketCap": 1.0, "pe": 18.2, "pb": 4.1,
+                     "ps": 6.0, "roe": 0.22},
+                ],
+                "quantiles": {"pe": 0.4, "pb": 0.5, "ps": 0.6, "premium": 0.1},
+                "median": {"marketCap": 9.0, "pe": 19.0, "pb": 4.2, "ps": 6.1, "roe": 0.2},
+                "subject": {"symbol": "600519.SH", "marketCap": 10.0, "pe": 24.1,
+                            "pb": 7.2, "ps": 8.0, "roe": 0.3},
+            },
+            "flows": {
+                "northbound": {
+                    "series": [
+                        {"date": "2026-11-20", "value": 1.0},
+                        {"date": "2026-11-21", "value": 1.2},
+                    ],
+                    "chg20d": 0.3,
+                },
+                "sentiment": {"score": 62.0, "turnoverPct": 1.1},
+                "rotation": {"quadrant": "up"},
+            },
+            "macro": {
+                "relativeStrength": {"value": 0.04, "kind": "pct", "sampleDays": 60},
+                "rateSensitivity": {"value": -0.2, "kind": "corr", "sampleDays": 60},
+                "fxSensitivity": {"value": 0.1, "kind": "corr", "sampleDays": 60},
+                "commodityLink": {"value": 0.3, "kind": "corr", "sampleDays": 60},
+            },
+        }
+    else:
+        snapshot["professional"] = {
+            "peers": {"reason": "no peers"}, "flows": {}, "macro": {},
+        }
+    return snapshot
+
+
+def test_missing_sections_match_professional_coverage_when_chapters_missing() -> None:
+    """NVDA 线上形状：两处 missing 必须是同一个集合（不再是 2 vs 4）。"""
+    snapshot = _depth_snapshot(full_professional=False)
+    outcome = rv.validate_doc(gold_model_document(snapshot), snapshot)
+    quality = outcome.quality
+    coverage = quality["professionalCoverage"]
+    assert quality["missingSections"] == coverage["missing"]
+    assert coverage["missing"] == ["flows", "macro", "peers"]
+    # 缺章 ⇒ score 严格小于 1，且覆盖度徽标不会再宣布 100%
+    assert coverage["score"] < 1.0
+    assert coverage["sectionsPresent"] == 12 - len(coverage["missing"])
+    assert "missing_sections" in quality["degradeReasons"]
+    assert "coverage_gap" in quality["degradeReasons"]
+
+
+def test_complete_twelve_chapters_has_no_missing_sections() -> None:
+    """全部 12 章都有实质内容：不再因装配前恒记 4 章而被误判缺章。"""
+    snapshot = _depth_snapshot(full_professional=True)
+    outcome = rv.validate_doc(gold_model_document(snapshot), snapshot)
+    quality = outcome.quality
+    assert quality["missingSections"] == []
+    assert quality["professionalCoverage"]["missing"] == []
+    assert "missing_sections" not in (quality.get("degradeReasons") or [])
+    assert outcome.status == "ready"

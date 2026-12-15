@@ -24,7 +24,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from .common import callout, quant_facts, sanitize_reason
+from .common import calibration_usable, callout, quant_facts, sanitize_reason
 from .consistency import AUDIT_RULES, audit_consistency
 
 #: 一致性检查通过时展示的标题；读者据此知道系统**确实检查过**。
@@ -78,7 +78,7 @@ def _calibration_blocks(facts: Mapping[str, Any]) -> list[dict[str, Any]]:
     # 门槛缺口是读者最需要的信息（「还差几个样本才有曲线」），因此即便
     # `reason` 已自带 n 与门槛，也把「还差几个」显式补一句。
 
-    if calibration.get("available"):
+    if calibration_usable(facts):
         return []
     reason = sanitize_reason(calibration.get("reason"))
     samples, need = calibration.get("samples"), calibration.get("minSamples")

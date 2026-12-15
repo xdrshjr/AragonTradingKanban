@@ -5,6 +5,7 @@ import { useCallback, useEffect, useId, useRef } from 'react';
 import { createPortal } from 'react-dom';
 
 import { copy, fill } from '@/lib/copy';
+import { askDeepBlockedCopy } from '@/lib/copy.ask';
 import { useReturnFocus } from '@/lib/focus';
 
 import { Button, IconButton } from '../ui/Button';
@@ -18,6 +19,8 @@ export interface AskPanelProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   deepAvailable: boolean;
+  /** 深度分析不可用的原因（'engine' / 'account'）；缺省按 'engine' 处理（向后兼容）。 */
+  deepBlockedReason?: 'engine' | 'account';
   dailyLimit: number;
   onJumpToBlock: (blockId: string, sectionId: string) => void;
   onJumpToSource?: (sourceId: string) => void;
@@ -40,7 +43,7 @@ export interface AskPanelProps {
 /** A non-modal assistant; closing only changes visibility, never the task. */
 export function AskPanel(props: AskPanelProps) {
   const {
-    reportId, open, deepAvailable, dailyLimit,
+    reportId, open, deepAvailable, deepBlockedReason, dailyLimit,
     identityKey = 'open', conversationAvailable = false,
     questionMaxChars = 500, panelId = 'aragon-ai-assistant',
     onOpenChange, onUnreadChange, onActivityChange,
@@ -75,6 +78,7 @@ export function AskPanel(props: AskPanelProps) {
     style={assistantViewportStyle(viewport)}>
     <PanelHeader reportLabel={props.reportLabel} onClose={close} />
     <PanelContext conversation={conversation} deepAvailable={deepAvailable}
+      deepBlockedReason={deepBlockedReason}
       dailyLimit={dailyLimit} conversationAvailable={conversationAvailable}
       ungroundedCount={props.ungroundedCount} />
     <AskConversation turns={conversation.turns}
@@ -135,6 +139,7 @@ function PanelHeader({ reportLabel, onClose }: {
 interface PanelContextProps {
   conversation: ReturnType<typeof useAskConversation>;
   deepAvailable: boolean;
+  deepBlockedReason?: 'engine' | 'account';
   dailyLimit: number;
   conversationAvailable: boolean;
   ungroundedCount?: number;
@@ -147,7 +152,9 @@ function PanelContext(props: PanelContextProps) {
   return <div className="shrink-0 border-b border-[var(--border-subtle)] px-3 py-2">
     <div className="flex flex-wrap items-center justify-between gap-1.5">
       <AskModePicker mode={conversation.mode}
-        deepAvailable={props.deepAvailable} disabled={conversation.isActive}
+        deepAvailable={props.deepAvailable}
+        deepBlockedReason={props.deepBlockedReason}
+        disabled={conversation.isActive}
         dailyLimit={props.dailyLimit} onChange={conversation.setMode} />
       <Button size="sm" variant="ghost" disabled={conversation.isActive}
         onClick={conversation.newTopic} title={copy.ask.newTopicHint}
@@ -166,7 +173,9 @@ function PanelContext(props: PanelContextProps) {
     </p> : null}
     {!props.deepAvailable ? <p
       className="assistant-secondary mt-1 text-[10.5px] text-[var(--warn)]">
-      {copy.ask.deepUnavailable}
+      {props.deepBlockedReason === 'account'
+        ? askDeepBlockedCopy.account
+        : copy.ask.deepUnavailable}
     </p> : null}
     {/* ★B1′：报告头部那个琥珀色徽标与这里说的是同一件事（同一个 `quality`）。 */}
     {ungrounded > 0 ? <p

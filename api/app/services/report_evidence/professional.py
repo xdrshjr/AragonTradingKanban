@@ -286,6 +286,18 @@ def _flow_extras(snapshot: dict[str, Any]) -> dict[str, Any] | None:
     return merged
 
 
+def _is_degraded_section(blocks: list[Any]) -> bool:
+    """判缺谓词：去 heading 后为空或仅剩一条 callout ⇒ 该章没有实质内容。
+
+    `macro` / `peers` 不可得时是单条 `missing_callout`，`flows` 不可得时是
+    `[heading, missing_callout]`——只看 `len(blocks) == 1` 会漏掉后者（§9.4）。
+    """
+    non_heading = [b for b in blocks if isinstance(b, dict) and b.get("type") != "heading"]
+    if not non_heading:
+        return True
+    return len(non_heading) == 1 and non_heading[0].get("type") == "callout"
+
+
 def _install_professional_sections(
     doc: dict[str, Any], snapshot: dict[str, Any], repairs: list[str]
 ) -> list[str]:
@@ -300,7 +312,7 @@ def _install_professional_sections(
         ("flows", flows_blocks.build_flows_section(flows, market=market)),
         ("macro", macro_blocks.build_macro_section(macro if isinstance(macro, dict) else None)),
     ):
-        if not _replace_blocks(doc, section_id, blocks) or len(blocks) == 1 and blocks[0].get("type") == "callout":
+        if not _replace_blocks(doc, section_id, blocks) or _is_degraded_section(blocks):
             missing.append(section_id)
     disclosure_blocks, _status = disclosure_mod.build_disclosure_section(snapshot)
     if not _replace_blocks(doc, "disclosure", disclosure_blocks):
@@ -444,7 +456,13 @@ def _record_modules(outcome: ProfessionalOutcome, snapshot: dict[str, Any]) -> N
 def coverage_payload(
     doc: dict[str, Any], outcome: ProfessionalOutcome
 ) -> dict[str, Any]:
-    """`quality.professionalCoverage`（AC-PR-41）：`score = 实际硬性块 / 期望硬性块`。"""
+    """`quality.professionalCoverage`（AC-PR-41）：`score = 实际计入块 / 期望块`。
+
+    先按 `missing` 定判，再以同一份 `missing` 计算 `sectionsPresent` 与
+    `blocksPresent`：缺章已占的槽位（解释性 callout）不计入 `blocksPresent`，
+    因此只要 `missing` 非空，`score` 必小于 1（「覆盖 100%」只在无缺章时出现）。
+    """
+    missing = sorted(set(outcome.missing) & set(DEPTH_SECTION_IDS_V2))
     present: dict[str, int] = {}
     for section in doc.get("sections") or []:
         if not isinstance(section, dict):
@@ -455,15 +473,17 @@ def coverage_payload(
         blocks = [b for b in section.get("blocks") or [] if isinstance(b, dict)]
         present[section_id] = len(blocks)
     expected_total = sum(EXPECTED_REQUIRED.values())
-    # 只计**已存在章**的硬性块；缺章的期望值照样进分母，于是缺章一定拉低分数。
+    # 缺章的期望值照样进分母，而它在 `blocksPresent` 里一个都不计：缺章一定拉低分数。
     blocks_present = 0
     for section_id, expected in EXPECTED_REQUIRED.items():
+        if section_id in missing:
+            continue
         blocks_present += min(present.get(section_id, 0), expected)
     score = round(blocks_present / expected_total, 4) if expected_total else 0.0
-    missing = sorted(set(outcome.missing) & set(DEPTH_SECTION_IDS_V2))
+    sections_present = len([sid for sid in EXPECTED_REQUIRED if sid not in missing])
     return {
         "sectionsExpected": len(EXPECTED_REQUIRED),
-        "sectionsPresent": len([sid for sid in EXPECTED_REQUIRED if present.get(sid)]),
+        "sectionsPresent": sections_present,
         "missing": missing,
         "blocksExpected": expected_total,
         "blocksPresent": blocks_present,
