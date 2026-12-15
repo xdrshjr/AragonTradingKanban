@@ -96,3 +96,18 @@ def test_flagged_rows_never_reach_markdown_json_or_stats() -> None:
 def test_benign_headlines_are_not_flagged() -> None:
     for title in ("公司披露2026年第三季度报告", "Company reports quarterly results", "拟收购资产的进展公告"):
         assert not sanitize.looks_like_injection(sanitize.detection_text(title))
+
+
+def test_clean_text_keeps_full_width_punctuation_when_fold_width_is_false() -> None:
+    """A1′：自有中文文案走 fold_width=False，全角标点不得被 NFKC 折成半角。"""
+    raw = "无已到期的复盘记录，暂不给出校准结论（距门槛还差 8 个样本）"
+    assert sanitize.clean_text(raw, 120, fold_width=False) == raw
+    # 默认值仍是新闻路径的 NFKC 折叠，行为不变
+    assert sanitize.clean_text(raw, 120) == "无已到期的复盘记录,暂不给出校准结论(距门槛还差 8 个样本)"
+
+
+def test_full_width_angle_tags_are_stripped_without_nfkc() -> None:
+    """E-1：fold_width=False 时去标签强度不下降（全角尖括号同样被剥）。"""
+    raw = "＜script＞alert(1)＜/script＞提示"
+    assert sanitize.clean_text(raw, 120, fold_width=False) == "alert(1)提示"
+    assert sanitize.normalize_text(raw, fold_width=False) == "alert(1)提示"

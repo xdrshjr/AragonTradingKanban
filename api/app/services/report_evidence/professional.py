@@ -379,8 +379,8 @@ def _augment_manifest(doc: dict[str, Any], snapshot: dict[str, Any]) -> bool:
 def _augment_strength(doc: dict[str, Any], snapshot: dict[str, Any]) -> bool:
     """把结论可信度分级追加到论点章（spec §4.6 / R-25）。
 
-    `grade == "anecdotal"` 时并列显示具体缺口（如「事件样本 n=2 < 5」）：只给一个
-    「样本不足」的灰标签，读者无法判断离可用还差多远。
+    `gaps` 非空时并列显示具体缺口（如「事件样本 n=2 < 5」）：只给一个
+    灰标签（如「样本不足」），读者无法判断离可用还差多远。
     """
     section = _section(doc, "thesis")
     if section is None:

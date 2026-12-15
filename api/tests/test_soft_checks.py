@@ -69,3 +69,40 @@ def test_soft_failure_degrades_to_callout_and_keeps_sections():
     assert count >= 1
     assert len(doc["sections"]) == before
     assert all(block["type"] == "callout" for block in doc["sections"][1]["blocks"][1:])
+
+
+def test_repro_callout_uses_chinese_enumeration_comma_and_full_width_punctuation():
+    """A1′：缺项用顿号分隔、整句保留全角括号与逗号，不再出现 `version, paths,本期`。"""
+    snapshot = {
+        "quant": {
+            "inputs": {"symbol": "NVDA", "lastBar": "2026-12-12"},
+            "facts": {"forecast": {"s0": 100.0}},
+        }
+    }
+    text = S._repro_blocks(snapshot, snapshot["quant"]["facts"])[0]["text"]
+    assert text == "复现清单缺少 version、paths，本期无法完整复算量化产物"
+    assert "paths," not in text and "version," not in text
+
+
+def test_calibration_callout_keeps_full_width_comma_and_parentheses():
+    """A1′：`reason` 与「（距门槛还差 N 个样本）」同一句必须同为全角。"""
+    facts = {
+        "calibrationDepth": {
+            "available": False,
+            "reason": "无已到期的复盘记录，暂不给出校准结论",
+            "samples": 0,
+            "minSamples": 8,
+        }
+    }
+    text = S._calibration_blocks(facts)[0]["text"]
+    assert text == "无已到期的复盘记录，暂不给出校准结论（距门槛还差 8 个样本）"
+    assert "," not in text
+
+
+def test_consistency_note_keeps_full_width_parentheses():
+    """A1′：一致性说明「置信度未与校准对照（校准数据不可得）」的括号不得折成半角。"""
+    from app.services.report_evidence.consistency import _check_confidence
+
+    _conflict, note = _check_confidence(0.9, {"available": False})
+    assert note is not None
+    assert note["text"] == "置信度未与校准对照（校准数据不可得）"

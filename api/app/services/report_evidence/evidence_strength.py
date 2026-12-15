@@ -8,7 +8,12 @@
 | 跨源一致性 | 是否有第二个数据域同向支持 | 同向 +1，反向 −1，无第二源 0 |
 | 历史校准 | 所在域覆盖率是否接近名义值（±10pp 内） | 通过 +1，偏离 −1，不可得 0 |
 
-`score >= 2 → strong`；`1 → moderate`；`0 → weak`；`<= -1` 或任一样本量未达标 → `anecdotal`。
+`score = sum(parts)`；任一样本量未达标时 `score = min(sum(parts), 1)`（最高封顶 `moderate`），
+这是设计而非 bug：封顶时 `score != sum(parts)`，`parts` 仍是原始三项的计分。
+`score >= 2 → strong`；`1 → moderate`；`0 → weak`；`<= -1 → anecdotal`。
+
+样本门槛取真实配置值：`eventStudy.minN` / `calibration.minSamples` 缺位或 ≤ 0 时回退
+`report_pro_event_study_min_n`（默认 5）与 `report_min_reviews`（默认 8），杜绝 `n=0 < 0`。
 
 `anecdotal` 的语义是「样本不足，仅供参考」，因此**必须附带具体缺口**（如「事件样本
 n=2 < 5」），不能只是一个灰标签。
@@ -66,8 +71,43 @@ def _calibration_score(calibration: Mapping[str, Any]) -> int:
     return 1 if worst <= COVERAGE_TOLERANCE_PP else -1
 
 
-def _grade(score: int, sample_ok: bool) -> str:
-    if not sample_ok or score <= -1:
+def _positive(value: Any) -> float | None:
+    number = _finite(value)
+    return number if number is not None and number > 0 else None
+
+
+def _threshold(explicit: Any, setting_name: str, module: str, attr: str, hard: int) -> float:
+    """样本门槛的唯一取值链：显式值 → 配置真源 → 模块默认 → 结构兜底，永不返回 0。
+
+    生产 `facts.eventStudy` 恒为 `None`（`build_pro_facts` 未收到 `events`），旧
+    `facts.calibration` 形状也没有 `minSamples`；不补这条回退链，缺口句就会拼出
+    毫无意义的 `n=0 < 0`。
+    """
+    need = _positive(explicit)
+    if need is not None:
+        return need
+    try:
+        from ...config import get_settings
+
+        need = _positive(getattr(get_settings(), setting_name, None))
+        if need is not None:
+            return need
+    except Exception:  # noqa: BLE001 - 配置读不到时回退模块默认，不让分级失败
+        pass
+    try:
+        from importlib import import_module
+
+        need = _positive(getattr(import_module(module), attr, None))
+        if need is not None:
+            return need
+    except Exception:  # noqa: BLE001 - quant 包不在时退结构兜底常量
+        pass
+    return float(hard)
+
+
+def _grade(score: int) -> str:
+    """分数 → 标签的唯一映射（单一真源）；`sample_ok` 不参与，封顶已在计分时完成。"""
+    if score <= -1:
         return "anecdotal"
     if score >= 2:
         return "strong"
@@ -103,9 +143,15 @@ def grade_evidence_strength(snapshot: Mapping[str, Any] | None) -> dict[str, Any
     event_study = facts.get("eventStudy") if isinstance(facts.get("eventStudy"), Mapping) else {}
 
     event_samples = _finite(event_study.get("events"))
-    event_need = _finite(event_study.get("minN"))
     review_samples = _finite(calibration.get("samples"))
-    review_need = _finite(calibration.get("minSamples"))
+    event_need = _threshold(
+        event_study.get("minN"), "report_pro_event_study_min_n",
+        "app.services.quant.event_study", "DEFAULT_MIN_N", 5,
+    )
+    review_need = _threshold(
+        calibration.get("minSamples"), "report_min_reviews",
+        "app.services.quant.calibration", "MIN_REVIEWS", 8,
+    )
     event_ok = _sample_score(event_samples, event_need) == 1
     review_ok = _sample_score(review_samples, review_need) == 1
 
@@ -114,13 +160,16 @@ def grade_evidence_strength(snapshot: Mapping[str, Any] | None) -> dict[str, Any
         "alignment": _alignment_score(tech, fusion),
         "calibration": _calibration_score(calibration),
     }
-    score = sum(parts.values())
+    raw = sum(parts.values())
+    sample_ok = event_ok and review_ok
+    # 样本未达标最高只能到「中」：否则零样本靠 alignment+calibration 会拿到 strong。
+    score = raw if sample_ok else min(raw, 1)
     gaps: list[str] = []
     if not event_ok:
-        gaps.append(f"事件样本 n={int(event_samples or 0)} < {int(event_need or 0)}")
+        gaps.append(f"事件样本 n={int(event_samples or 0)} < {int(event_need)}")
     if not review_ok:
-        gaps.append(f"复盘样本 n={int(review_samples or 0)} < {int(review_need or 0)}")
-    grade = _grade(score, event_ok and review_ok)
+        gaps.append(f"复盘样本 n={int(review_samples or 0)} < {int(review_need)}")
+    grade = _grade(score)
     return {
         "available": True, "grade": grade, "score": score, "gaps": gaps,
         "parts": parts,

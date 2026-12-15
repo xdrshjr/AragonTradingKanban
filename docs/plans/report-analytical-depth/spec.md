@@ -440,7 +440,11 @@ scaled = CostModel(
 > | 跨源一致性 | 是否有第二个数据域同向支持（如技术面与基本面同向） | 同向 +1，反向 −1，无第二源 0 |
 > | 历史校准 | 该结论所在域的覆盖率是否接近名义值（±10pp 内） | 通过 +1，偏离 −1，不可得 0 |
 >
-> `score >= 2 → strong`；`1 → moderate`；`0 → weak`；`<= -1` 或任一样本量未达标 → `anecdotal`。
+> `score = sum(parts)`；任一样本量未达标时 `score = min(sum(parts), 1)`（最高封顶 `moderate`，
+> 避免零样本靠跨源一致性与校准拿到 strong）。
+> `score >= 2 → strong`；`1 → moderate`；`0 → weak`；`<= -1 → anecdotal`。
+> 样本门槛取配置真值：`eventStudy.minN` / `calibration.minSamples` 缺位或 ≤ 0 时回退
+> `report_pro_event_study_min_n`（默认 5）与 `report_min_reviews`（默认 8），不出现 `n=0 < 0`。
 >
 > **`anecdotal` 的语义是"样本不足，仅供参考"，因此它必须附带具体缺口**（例如「事件样本 n=2 < 5」），不能只是一个灰标签。这一点与 §9 第 2 条「不可得态优先设计」同源。
 
@@ -582,7 +586,7 @@ scaled = CostModel(
 | 成本弹性（含盈亏平衡倍数） | `TableBlock` | `factor / cagr / sharpe / maxDd` 四行 + `caption` 写盈亏平衡倍数 |
 | 历史同类事件响应 | `TableBlock` | `eventKey / samples / t1 / t5 / t20 / hitRate` |
 | 一致性审计结果 | `CalloutBlock` | `tone ∈ {info, warn, insight}` |
-| 结论可信度 | `MetricsBlock` + `CalloutBlock` | 指标组：四级计数；callout 列 `anecdotal` 的具体缺口 |
+| 结论可信度 | `MetricsBlock` + `CalloutBlock` | 指标组：四级计数；callout 在 `gaps` 非空时列出具体缺口 |
 | 复现清单 | `TableBlock` | `key / value` 两列 |
 | **任一模块不可得** | `CalloutBlock` | `tone="info"`，文本 = `reason` + 门槛值（须过 sanitize，≤120 字，R-24） |
 
@@ -674,7 +678,7 @@ class ConsistencyFinding(TypedDict):
 class StrengthFacts(TypedDict):           # ★新增，R-25
     level: str                  # strong / moderate / weak / anecdotal
     score: int
-    gap: str | None             # anecdotal 时给出具体缺口，例如「事件样本 n=2 < 5」
+    gap: str | None             # gaps 非空时给出具体缺口，例如「事件样本 n=2 < 5」
 
 class ManifestFacts(TypedDict):           # ★新增，R-17
     as_of: str

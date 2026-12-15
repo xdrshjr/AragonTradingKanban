@@ -105,7 +105,7 @@ def _repro_blocks(snapshot: Mapping[str, Any], facts: Mapping[str, Any]) -> list
     return [
         callout(
             "info", REPRO_TITLE,
-            sanitize_reason(f"复现清单缺少 {', '.join(missing)}，本期无法完整复算量化产物"),
+            sanitize_reason(f"复现清单缺少 {'、'.join(missing)}，本期无法完整复算量化产物"),
         )
     ]
 

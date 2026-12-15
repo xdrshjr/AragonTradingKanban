@@ -24,7 +24,8 @@ MIN_TITLE_CHARS = 4
 
 # 零宽、方向控制与 BOM；其余控制字符由 category == "Cc"/"Cf" 一并剔除。
 _INVISIBLE = re.compile("[​-‏‪-‮⁠-⁤﻿]")
-_TAG = re.compile(r"<[^>]{0,400}>")
+#: 同时认全角尖括号 `＜ ＞`：`fold_width=False` 的调用方不做 NFKC，去标签强度不能因此下降。
+_TAG = re.compile(r"[<\uFF1C][^>\uFF1E]{0,400}[>\uFF1E]")
 _BLOCK_TAG = re.compile(r"<\s*/?\s*(?:br|p|div|li|tr|td|h\d)", re.IGNORECASE)
 _URL = re.compile(r"(?:https?://|www\.)\S+", re.IGNORECASE)
 _SPACE = re.compile(r"\s+")
@@ -37,9 +38,16 @@ def _strip_tags(text: str) -> str:
     return _TAG.sub(lambda m: " " if _BLOCK_TAG.match(m.group(0)) else "", text)
 
 
-def normalize_text(value: object) -> str:
-    """NFKC → 剔控制 / 零宽字符 → 去标签与实体 → 折叠空白。尚未截断、尚未删链接。"""
-    text = unicodedata.normalize("NFKC", str(value or ""))
+def normalize_text(value: object, *, fold_width: bool = True) -> str:
+    """NFKC（可关）→ 剔控制 / 零宽字符 → 去标签与实体 → 折叠空白。尚未截断、尚未删链接。
+
+    `fold_width=False` 供自有中文文案使用：NFKC 会把全角标点（，；：（））折成半角
+    ASCII，报告说明文字必须保留全角。去标签正则已宽度不敏感，关掉 NFKC 不降低清洗强度。
+    第三方文本（资讯 / 去重 / 检索）保持默认 `True`，行为不变。
+    """
+    text = str(value or "")
+    if fold_width:
+        text = unicodedata.normalize("NFKC", text)
     text = _INVISIBLE.sub("", text)
     text = "".join(ch if ch in "\n\t" or unicodedata.category(ch) not in ("Cc", "Cf") else " " for ch in text)
     text = _strip_tags(html.unescape(_strip_tags(text)))
@@ -65,8 +73,8 @@ def finalize_text(text: str, limit: int) -> str:
     return cleaned[: limit - 1].rstrip() + "…"
 
 
-def clean_text(value: object, limit: int) -> str:
-    return finalize_text(normalize_text(value), limit)
+def clean_text(value: object, limit: int, *, fold_width: bool = True) -> str:
+    return finalize_text(normalize_text(value, fold_width=fold_width), limit)
 
 
 def clean_url(value: object) -> str | None:

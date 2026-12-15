@@ -328,8 +328,12 @@ def sanitize_reason(value: Any, limit: int = REASON_LIMIT) -> str:
     只走 `news/sanitize.clean_text`：provider 名、异常文本、URL 都会原样透传到报告里，
     不洗一遍等于把内部细节直接印在研报上。洗成空串时退回中性文案——前端拿到空 `reason`
     会渲染出一条没有文字的告警，比原文更难读。
+
+    `fold_width=False` 是刻意的：这里的说明文案是自有中文（全角标点），不能做 NFKC
+    宽度折叠——否则全角标点会被折成半角 ASCII，与正文标点不一致。控制字符 / 零宽 /
+    URL / 标签清洗与截断照旧。
     """
     from ..news.sanitize import clean_text
 
-    text = clean_text(value, limit) if value is not None else ""
+    text = clean_text(value, limit, fold_width=False) if value is not None else ""
     return text or "该项数据暂不可得"
