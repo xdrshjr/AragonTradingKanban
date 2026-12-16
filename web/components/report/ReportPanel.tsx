@@ -7,7 +7,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { KEY_METRICS_BLOCK_ID, blockIdOf, parseBlockId, sectionIdOf } from '@/lib/blocks';
 import { copy } from '@/lib/copy';
 import { resolveDimensionTarget } from '@/lib/evidence';
-import { dateTime } from '@/lib/format';
+import { asOfText } from '@/lib/format';
 import { useUiStore } from '@/lib/store';
 import type { QuantDigestDim, ReportDetail, ReportSummary, SourceRef } from '@/lib/types';
 
@@ -379,6 +379,7 @@ export function ReportPanel(props: ReportPanelProps) {
             onHighlightClear={() => setHighlightBlockId(null)}
             returnFocusRef={modeButtonRef}
             quality={grounding}
+            timezone={timezone}
           />
         ) : (
         <article
@@ -399,7 +400,7 @@ export function ReportPanel(props: ReportPanelProps) {
               {doc.headline}
             </h1>
             <p className="mt-1 text-[11px] text-[var(--text-tertiary)]">
-              {copy.report.asOf} {dateTime(doc.asOf, timezone)}
+              {copy.report.asOf} {asOfText(doc.asOf, timezone)}
               {summary?.model ? ` · ${summary.model}` : ''}
               {summary?.durationMs ? ` · ${(summary.durationMs / 1000).toFixed(0)}s` : ''}
             </p>
@@ -450,6 +451,7 @@ export function ReportPanel(props: ReportPanelProps) {
                     sources={sources}
                     quality={grounding}
                     onJumpToBlock={jumpToBlockById}
+                    timezone={timezone}
                   />
               </section>
             ))}

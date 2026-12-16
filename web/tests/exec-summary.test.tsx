@@ -27,7 +27,9 @@ const summary = (overrides: Partial<ExecSummaryBlock> = {}): ExecSummaryBlock =>
   confidenceBasis: '证据覆盖 9/12 章，技术面与基本面同向，资金面缺失。',
   reasons: ['直营渠道占比提升到 48%', '批价连续三个月企稳', '技术面中期均线多头发散'],
   risks: ['宏观利率上行压制估值', '竞品降价导致毛利率承压', '数据样本仅 3 年，回测代表性有限'],
-  asOf: '2026-11-24',
+  // ★数据时点统一：夹具用后端真实形态（ISO/UTC 全串），断言时显式给时区，
+  // 结果不随运行机器的本地时区漂移。日期串形态见下方一致性回归。
+  asOf: '2026-11-24T00:00:00Z',
   depthLevel: 2,
   ...overrides,
 });
@@ -53,10 +55,25 @@ describe('ExecSummaryCard', () => {
   });
 
   it('asOf 与 depthLevel 弱化显示（右下角口径信息）', () => {
-    render(<ExecSummaryCard block={summary()} />);
-    const footer = screen.getByText(/数据时点 2026-11-24/);
+    render(<ExecSummaryCard block={summary()} timezone="Asia/Shanghai" />);
+    const footer = screen.getByText(/数据时点 2026\/11\/24 08:00/);
     expect(footer).toBeInTheDocument();
     expect(screen.getByText('深度 L2')).toBeInTheDocument();
+  });
+
+  it('★数据时点统一：asOf 按仪器时区渲染，绝不原样回显 ISO/UTC 串', () => {
+    // 复现缺陷：旧实现直接打印 `block.asOf`，页面出现 `2026-12-11T09:00:49Z`
+    // 与头部的 `2026/12/11 04:00` 两个互不相符的时间。现在必须与头部同一格式。
+    render(
+      <ExecSummaryCard
+        block={summary({ asOf: '2026-12-11T09:00:49Z' })}
+        timezone="America/New_York"
+      />,
+    );
+    const text = screen.getByTestId('exec-summary-card').textContent ?? '';
+    expect(text).toContain('数据时点 2026/12/11 04:00');
+    expect(text).not.toContain('2026-12-11T09:00:49Z');
+    expect(text).not.toContain('09:00:49');
   });
 
   it('缺目标价/上行空间时显示 —，而不是把整格藏起来', () => {

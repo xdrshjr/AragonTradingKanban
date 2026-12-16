@@ -4,7 +4,7 @@ import { AlertTriangle, ArrowUpRight, Target, TrendingDown } from 'lucide-react'
 
 import { cn } from '@/lib/cn';
 import { copyEvidencePro } from '@/lib/copy.evidence.pro';
-import { percentFromRatio, price } from '@/lib/format';
+import { asOfText, percentFromRatio, price } from '@/lib/format';
 import type { ExecSummaryBlock } from '@/lib/types';
 
 import { ConfidenceMeter } from './ConfidenceMeter';
@@ -37,7 +37,14 @@ export function ratingToneClass(rating: string): string {
   return RATING_TONE[rating.toLowerCase()] ?? RATING_TONE.hold!;
 }
 
-export function ExecSummaryCard({ block }: { block: ExecSummaryBlock }) {
+export function ExecSummaryCard({
+  block,
+  timezone,
+}: {
+  block: ExecSummaryBlock;
+  /** 与报告头同源的仪器时区：两处「数据时点」必须同一时区、同一格式。 */
+  timezone?: string;
+}) {
   const horizon = `${block.horizonDays} 天`;
   return (
     <section
@@ -99,7 +106,7 @@ export function ExecSummaryCard({ block }: { block: ExecSummaryBlock }) {
 
       {/* 口径信息：弱化放右下角（不抢目标价的注意力，但也不藏起来）。 */}
       <p className="absolute bottom-1.5 right-2.5 flex items-center gap-1.5 text-[9.5px] text-[var(--text-tertiary)]">
-        <span>{copyEvidencePro.exec.asOf} {block.asOf}</span>
+        <span>{copyEvidencePro.exec.asOf} {asOfText(block.asOf, timezone)}</span>
         <span aria-hidden="true">·</span>
         <span>{copyEvidencePro.exec.depth(block.depthLevel)}</span>
       </p>

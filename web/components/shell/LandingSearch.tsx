@@ -60,9 +60,8 @@ export function LandingSearch() {
         // 由 `instrumentHref` 统一派生 symbol，杜绝这里再手写一份路径模板。
         onSelectInstrument={(instrumentId) => router.push(instrumentHref({ id: instrumentId }))}
         onSelectVersion={() => undefined}
-        onGenerate={() => undefined}
-        onExport={() => undefined}
-        onToggleChart={() => undefined}
+        // 首页没有当前报告与工作台上下文：生成 / 导出 / 切 K 线 / 重置布局
+        // 一律不传 ⇒ 面板里整项不出现（过去传 `() => undefined`，点了静默无效）。
         // ★v14（U1 / 评审 R-2）：首页广告了 ⌘K，所以这里的「报告库」入口也要真的能打开它
         // （入口有、点了没反应，比没有入口更糟）。最近 5 份报告不在这里取：首页已经用
         // `RecentReports` 展示过一次，面板再发一次请求是纯浪费。

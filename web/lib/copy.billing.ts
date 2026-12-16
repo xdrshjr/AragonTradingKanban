@@ -131,6 +131,9 @@ export const copyBilling = {
     retryNew: '重新下单',
     goToBilling: '去订阅中心',
     backToPricing: '返回定价页',
+    /** ★收银台 404：订单号不存在/不属于当前账号，文案必须是订单语境而不是标的语境。 */
+    notFoundTitle: '订单不存在',
+    notFoundBody: '这个订单号不存在、已失效，或者不属于当前账号。请回订阅中心重新下单。',
   },
 
   /**

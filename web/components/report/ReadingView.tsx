@@ -75,6 +75,8 @@ export interface ReadingViewProps {
   navigateRef?: RefObject<((sectionId: string) => void) | null>;
   /** ★v6 G1：`quality.grounding`，透传给 `ReportRenderer` 的块脚注与结构化组件。 */
   quality?: GroundingQuality | null;
+  /** 仪器时区：透传给 ReportRenderer，让块里展示的「数据时点」与报告头同一时区。 */
+  timezone?: string;
   className?: string;
 }
 
@@ -107,6 +109,7 @@ export function ReadingView({
   onHighlightClear,
   returnFocusRef, tocButtonRef, navigateRef,
   quality,
+  timezone,
   className,
 }: ReadingViewProps) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -412,6 +415,7 @@ export function ReadingView({
                     sources={doc.sources}
                     quality={quality}
                     onJumpToBlock={onJumpToBlock}
+                    timezone={timezone}
                   />
                 )}
               </section>

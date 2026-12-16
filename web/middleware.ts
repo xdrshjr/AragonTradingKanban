@@ -20,6 +20,9 @@ import {
  *    Cookie 存在但已失效时标成 `user`——宁可少缓存，不可错缓存。
  * 2. `/admin`、`/account` 在**没有** Cookie 时直接 307 到 `/login?next=`，省一次服务端渲染。
  *    有 Cookie 但无效的情形由页面自己的服务端校验处理（guest → 重定向 / user → 403 视图）。
+ *    **`/arena` 刻意不在这一列**：游客在顶栏看得到「竞技台」，若边缘直接 307 到登录页，
+ *    登录页此前对竞技台一字未提（见 `app/arena/page.tsx` 的未登录空态）。现在由页面
+ *    自己渲染说明 + 登录引导，登录页再按 `?next=` 给出竞技台专用副标题。
  * 3. ★§27：微信内置浏览器 → **rewrite** 到 `/blocked/wechat`（不是 307、不是 403）。
  *    rewrite 保留一次请求、不制造重定向链、也不会触发微信 webview 自家的"违规内容"错误插页。
  *
@@ -33,7 +36,12 @@ import {
 const SESSION_COOKIE_NAME = 'aragon_sid';
 const VIEWER_HEADER = 'X-Aragon-Viewer';
 
-const PROTECTED_PREFIXES = ['/admin', '/account', '/arena'];
+/**
+ * 无 Cookie 时直接 307 的前缀。**不含 `/arena`**：竞技台对游客要给出可读说明与
+ * 登录引导（`/arena` 页面自己的未登录空态），而不是把人丢到没有说明的登录页。
+ * 安全边界不受影响：竞技台 API 全部要求 `arena.read`，游客拿不到任何数据。
+ */
+const PROTECTED_PREFIXES = ['/admin', '/account'];
 
 function isProtected(pathname: string): boolean {
   return PROTECTED_PREFIXES.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`));

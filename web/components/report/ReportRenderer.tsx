@@ -90,6 +90,12 @@ export interface ReportRendererProps {
   quality?: GroundingQuality | null;
   /** 块脚注里点一条样本 → 跳到该块（通常等同于"就在这里"，但读屏与键盘需要它）。 */
   onJumpToBlock?: (blockId: string) => void;
+  /**
+   * 仪器时区（`instrument.tz`）：与报告头同一份取值，传给块渲染器里任何展示
+   * 「数据时点」的地方（当前是 `ExecSummaryCard`）。不传就退回浏览器本地时区，
+   * 但同一页面两处必须拿到同一个值 —— 否则同一 `asOf` 会印出两个时间。
+   */
+  timezone?: string;
 }
 
 /** DOM-safe id for a block: `business#3` → `block-business-3`. */
@@ -140,11 +146,13 @@ function BlockView({
   sources,
   quality,
   blockId,
+  timezone,
 }: {
   block: Block;
   sources: SourceRef[];
   quality?: GroundingQuality | null;
   blockId: string | null;
+  timezone?: string;
 }) {
   switch (block.type) {
     case 'paragraph':
@@ -191,7 +199,8 @@ function BlockView({
       return <MatrixBlock block={block} />;
     case 'execSummary':
       // ★机构级：首屏结论卡（评级 + 目标价 + 上行空间 + 置信度环 + 三理由三风险）。
-      return <ExecSummaryCard block={block} />;
+      // `timezone` 必须与报告头同源：同一个 `asOf` 不能印出两个时间。
+      return <ExecSummaryCard block={block} timezone={timezone} />;
     case 'divider':
       return <hr className="my-4 border-0 border-t border-[var(--border-subtle)]" />;
     default: {
@@ -210,6 +219,7 @@ export const ReportRenderer = memo(function ReportRenderer({
   blockIds,
   quality,
   onJumpToBlock,
+  timezone,
 }: ReportRendererProps) {
   return (
     <div className="report-prose space-y-3">
@@ -222,7 +232,13 @@ export const ReportRenderer = memo(function ReportRenderer({
             data-block-id={blockId ?? undefined}
             className="scroll-mt-4 rounded-[var(--radius-sm)] transition-colors data-[highlighted]:bg-[var(--warn-weak)]"
           >
-            <BlockView block={block} sources={sources} quality={quality} blockId={blockId} />
+            <BlockView
+              block={block}
+              sources={sources}
+              quality={quality}
+              blockId={blockId}
+              timezone={timezone}
+            />
             {/* 包在块**外层**（O-7）：分派表不动，12 种块一个分支都不加。
                 只有该块真的有未接地样本时 `BlockFootnote` 自己返回 null。 */}
             {blockId ? (

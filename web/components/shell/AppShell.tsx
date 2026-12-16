@@ -561,6 +561,8 @@ export function AppShell({
         }}
         onExport={onExport}
         onToggleChart={() => setKlineDrawer(!klineDrawerOpen)}
+        // 工作台才有可重置的栏宽；不传 ⇒ 「重置布局」不出现（与首页同一口径）。
+        onResetLayout={resetLayout}
         onOpenSearch={features?.search === false ? undefined : () => setSearchOpen(true)}
         onOpenCost={costEnabled ? onOpenCost : undefined}
         onSignIn={account?.onSignIn}

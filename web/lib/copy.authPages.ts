@@ -6,6 +6,8 @@
  * （AC-35 / AC-202）。语气沿用既有约定：克制、陈述事实、给下一步动作、不用感叹号。
  */
 
+import { arenaGuestCopy, isArenaNext } from './copy.arenaGuest';
+
 export const copyAuthPages = {
   dialog: {
     title: '登录以继续',
@@ -361,3 +363,13 @@ export const copyAuthPages = {
 } as const;
 
 export type CopyAuthPages = typeof copyAuthPages;
+
+/**
+ * `/login?next=` 的副标题：指向竞技台时改说竞技台是什么、为什么需要登录。
+ *
+ * 放在这里而不是 `copy.arenaGuest.ts`：通用副标题属于本模块，反向引用会把整个
+ * 认证文案表拖进任何 import 了 `copy.arenaGuest` 的首屏模块。
+ */
+export function loginSubtitleFor(next: string): string {
+  return isArenaNext(next) ? arenaGuestCopy.loginSubtitle : copyAuthPages.login.subtitle;
+}

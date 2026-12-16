@@ -172,13 +172,18 @@ export function SymbolRail({
             title={`${item.instrument.name} ${item.instrument.symbol}`}
             onClick={() => onSelect(item.instrument.id)}
             className={cn(
-              'mono size-8 rounded-[var(--radius-sm)] text-[9px] transition-colors',
+              // 6 位 A 股代码在 32px 宽里放不下（6×9px mono ≈ 32px），
+              // 改成 48×32：栏宽 56px，左右各留 4px，代码不再被截断。
+              'mono h-8 w-12 rounded-[var(--radius-sm)] text-[9px] transition-colors',
               item.instrument.id === selectedId
                 ? 'bg-[var(--accent-weak)] text-[var(--accent)]'
                 : 'text-[var(--text-tertiary)] hover:bg-[var(--bg-hover)]',
             )}
           >
-            {shortSymbol(item.instrument.symbol).slice(0, 5)}
+            {/* 这里曾 `.slice(0, 5)` —— 把 600519.SH 截成「60051」这种无意义残码。
+                `shortSymbol` 已经去掉市场后缀得到可辨认的完整代码（600519 / AAPL），
+                再截一次只会毁掉它。 */}
+            {shortSymbol(item.instrument.symbol)}
           </button>
         ))}
       </nav>

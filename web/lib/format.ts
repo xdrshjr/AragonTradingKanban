@@ -123,6 +123,19 @@ export function dateTime(iso: string | null | undefined, timeZone?: string): str
   });
 }
 
+/**
+ * 报告页「数据时点」的唯一格式化入口。
+ *
+ * 为什么必须只有一个入口：报告头（`ReportPanel`）与结论卡（`ExecSummaryCard`）
+ * 展示的是同一个 `asOf`。曾经前者走 `dateTime(iso, timezone)`、后者直接打印原始
+ * ISO/UTC 串，于是同一页出现「2026/12/11 04:00」与「2026-12-11T09:00:49Z」两个
+ * 互不相符的时间。两处都调本函数、并传同一个时区，才谈得上「同一时区、同一格式、
+ * 同一时间值」。无法解析的串由 `dateTime` 统一显示 `—`，绝不原样回显。
+ */
+export function asOfText(iso: string | null | undefined, timeZone?: string): string {
+  return dateTime(iso, timeZone);
+}
+
 export function dateOnly(iso: string | null | undefined, timeZone?: string): string {
   if (!iso) return '—';
   const value = new Date(iso);

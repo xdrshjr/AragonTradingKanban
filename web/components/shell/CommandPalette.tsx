@@ -17,9 +17,18 @@ export interface CommandPaletteProps {
   reports: ReportSummary[];
   onSelectInstrument: (id: string) => void;
   onSelectVersion: (reportId: string) => void;
-  onGenerate: () => void;
-  onExport: (format: 'html' | 'md', reportId?: string) => void;
-  onToggleChart: () => void;
+  /**
+   * 工作台上下文的动作：**不传即不出现**（与 `onOpenLibrary` 同形）。
+   *
+   * 首页没有当前报告、K 线与工作台布局，过去这里传的是 `() => undefined`，
+   * 于是面板列出「生成最新版本 / 导出 HTML / 导出 Markdown / 切换 K 线面板 /
+   * 重置布局」，点了以后静默无效（生产实测，7 项里 4 项是空操作）。
+   */
+  onGenerate?: () => void;
+  onExport?: (format: 'html' | 'md', reportId?: string) => void;
+  onToggleChart?: () => void;
+  /** 重置工作台栏宽。只有工作台有可重置的布局 ⇒ 首页不传即不出现。 */
+  onResetLayout?: () => void;
   /** A2: opens the unified search dialog. Omitted when full-text search is off. */
   onOpenSearch?: () => void;
   /** ★v6 G3: opens the cost panel. Omitted when `features.costLedger` is false. */
@@ -66,6 +75,7 @@ export function CommandPalette({
   onGenerate,
   onExport,
   onToggleChart,
+  onResetLayout,
   onOpenSearch,
   onOpenCost,
   onOpenLibrary,
@@ -80,7 +90,6 @@ export function CommandPalette({
   const toggle = useUiStore((state) => state.toggleCommandPalette);
   const toggleTheme = useUiStore((state) => state.toggleTheme);
   const theme = useUiStore((state) => state.theme);
-  const resetLayout = useUiStore((state) => state.resetLayout);
   const [query, setQuery] = useState('');
   const [index, setIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -180,33 +189,41 @@ export function CommandPalette({
     const actionItems: CommandItem[] = [
       ...searchItem,
       ...libraryItems,
-      {
-        id: 'generate',
-        label: copy.command.actions.generate,
-        group: copy.command.groups.actions,
-        run: () => {
-          onGenerate();
-          toggle(false);
-        },
-      },
-      {
-        id: 'export-html',
-        label: copy.command.actions.exportHtml,
-        group: copy.command.groups.actions,
-        run: () => {
-          onExport('html');
-          toggle(false);
-        },
-      },
-      {
-        id: 'export-md',
-        label: copy.command.actions.exportMarkdown,
-        group: copy.command.groups.actions,
-        run: () => {
-          onExport('md');
-          toggle(false);
-        },
-      },
+      ...(onGenerate
+        ? [
+            {
+              id: 'generate',
+              label: copy.command.actions.generate,
+              group: copy.command.groups.actions,
+              run: () => {
+                onGenerate();
+                toggle(false);
+              },
+            },
+          ]
+        : []),
+      ...(onExport
+        ? [
+            {
+              id: 'export-html',
+              label: copy.command.actions.exportHtml,
+              group: copy.command.groups.actions,
+              run: () => {
+                onExport('html');
+                toggle(false);
+              },
+            },
+            {
+              id: 'export-md',
+              label: copy.command.actions.exportMarkdown,
+              group: copy.command.groups.actions,
+              run: () => {
+                onExport('md');
+                toggle(false);
+              },
+            },
+          ]
+        : []),
       // ★v6 G3：成本是『我这一年花了多少钱』的入口，所以它属于命令面板而不是某个角落。
       // `onOpenCost` 缺席 = `features.costLedger === false`，此时**不出现**该命令（无悬挂分支）。
       ...(onOpenCost
@@ -223,25 +240,33 @@ export function CommandPalette({
             },
           ]
         : []),
-      {
-        id: 'toggle-chart',
-        label: copy.command.actions.toggleChart,
-        group: copy.command.groups.actions,
-        run: () => {
-          onToggleChart();
-          toggle(false);
-        },
-      },
+      ...(onToggleChart
+        ? [
+            {
+              id: 'toggle-chart',
+              label: copy.command.actions.toggleChart,
+              group: copy.command.groups.actions,
+              run: () => {
+                onToggleChart();
+                toggle(false);
+              },
+            },
+          ]
+        : []),
       ...accountItems,
-      {
-        id: 'reset-layout',
-        label: copy.command.actions.resetLayout,
-        group: copy.command.groups.actions,
-        run: () => {
-          resetLayout();
-          toggle(false);
-        },
-      },
+      ...(onResetLayout
+        ? [
+            {
+              id: 'reset-layout',
+              label: copy.command.actions.resetLayout,
+              group: copy.command.groups.actions,
+              run: () => {
+                onResetLayout();
+                toggle(false);
+              },
+            },
+          ]
+        : []),
       {
         id: 'theme',
         label: `${copy.command.actions.toggleTheme}（当前 ${copy.appearance[theme]}）`,
@@ -269,9 +294,9 @@ export function CommandPalette({
     onSelectInstrument,
     onSelectVersion,
     onToggleChart,
+    onResetLayout,
     recentReports,
     reports,
-    resetLayout,
     toggleTheme,
     theme,
     toggle,
