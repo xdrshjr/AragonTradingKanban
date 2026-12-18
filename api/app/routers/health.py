@@ -40,8 +40,7 @@ def _fingerprint() -> dict[str, str | None]:
     """`{commit, build}`：环境变量优先，其次部署期写下的 `VERSION`，都没有就是 `None`。
 
     为什么要它：生产上"线上到底是哪个提交"过去无从回答 —— 没有 `VERSION`、没有
-    git、`web-dist/BUILD_ID` 为空，诊断只能靠 `sha256sum` 反推（diagnoses/
-    arena-prod-unusable D8 / F-12）。宁可回 `None` 也不编造。
+    git、`web-dist/BUILD_ID` 为空，诊断只能靠 `sha256sum` 反推。宁可回 `None` 也不编造。
     """
     global _FINGERPRINT
     if _FINGERPRINT is not None:

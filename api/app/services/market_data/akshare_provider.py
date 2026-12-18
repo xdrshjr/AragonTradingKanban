@@ -90,9 +90,9 @@ def _assert_hist_columns(frame: Any, symbol: str) -> None:
 def _hist_bar_row(item: Any) -> BarRow | None:
     """一行原始记录 → `BarRow`；任一必需格缺失/坏掉就返回 `None`（**不填 0**）。
 
-    填 0 会把"这一天没有数"伪装成"这只股票 0 元成交"：0 价在竞技台是**合法买价**
-    （`is_usable_bar` 才会拒绝 p<=0，可比方不该指望下游兜底），而行情栏会把 0 画成
-    一根贴地的蜡烛。整行丢弃与 `yfinance_provider.bars()` 同一口径。
+    填 0 会把"这一天没有数"伪装成"这只股票 0 元成交"：`is_usable_bar` 会拒绝 p<=0，
+    可比方不该指望下游兜底，而行情栏会把 0 画成一根贴地的蜡烛。整行丢弃与
+    `yfinance_provider.bars()` 同一口径。
     """
     trade_date = _cell(item, "date")
     prices = [_cell(item, key) for key in _HIST_PRICE_COLUMNS]

@@ -1,7 +1,7 @@
 'use client';
 
 import { useQuery } from '@tanstack/react-query';
-import { ArrowLeft, CreditCard, Gauge, History, KeyRound, Settings2, Ticket, Trophy, Users, Workflow } from 'lucide-react';
+import { ArrowLeft, CreditCard, Gauge, History, KeyRound, Settings2, Ticket, Users, Workflow } from 'lucide-react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 
@@ -32,9 +32,6 @@ const ICON = 'size-3.5 shrink-0';
 
 /** 研究流程入口要的权限（§11.3.4）：导航项与页面守卫共用同一个键字面量。 */
 const WORKFLOW_PERMISSION = 'admin.workflow.manage';
-
-/** 竞技台后台要求 `arena.manage`（admin/root 持有，user 无）。 */
-const ARENA_PERMISSION = 'arena.manage';
 
 /** 无权限项的说明文案：一个真源，组件里不内联中文。 */
 function deniedHint(permission: string): string {
@@ -68,11 +65,9 @@ export function AdminShell({ children, fullBleed }: { children: React.ReactNode;
   const pathname = usePathname();
   const canRead = useCan('admin.quota.manage');
   const canWorkflow = useCan(WORKFLOW_PERMISSION);
-  const canArena = useCan(ARENA_PERMISSION);
   // 导航项的权限名 → 是否授予（§11.3.4：无权限的项仍然列出，只是降级为“说明”）。
   const granted: Record<string, boolean> = {
     [WORKFLOW_PERMISSION]: canWorkflow,
-    [ARENA_PERMISSION]: canArena,
   };
   const bleed = fullBleed ?? isFullBleedPath(pathname);
 
@@ -103,13 +98,6 @@ export function AdminShell({ children, fullBleed }: { children: React.ReactNode;
       label: copyAdmin.nav.workflows,
       icon: <Workflow className={ICON} aria-hidden="true" />,
       permission: WORKFLOW_PERMISSION,
-    },
-    // 竞技台与「研究流程」同属功能页签簇（审计/计费/设置属于系统簇），插在两者之间。
-    {
-      href: '/admin/arena',
-      label: copyAdmin.nav.arena,
-      icon: <Trophy className={ICON} aria-hidden="true" />,
-      permission: ARENA_PERMISSION,
     },
     { href: '/admin/audit', label: copyAdmin.nav.audit, icon: <History className={ICON} aria-hidden="true" /> },
     // ★§28（user-subscription-payment）：计费管理入口。`admin` 与 `root` 都进得来

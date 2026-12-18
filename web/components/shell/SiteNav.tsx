@@ -44,9 +44,6 @@ export function SiteNav({ reportLibrary = true, className }: SiteNavProps) {
       <Link href="/pricing" className={LINK_CLASS}>
         {copyBilling.nav.pricing}
       </Link>
-      <Link href="/arena" className={cn(LINK_CLASS, 'inline-flex items-center gap-1')}>
-        {copy.arena.nav}
-      </Link>
       {reportLibrary ? (
         <Link href="/reports" className={LINK_CLASS}>
           {copy.library.open}

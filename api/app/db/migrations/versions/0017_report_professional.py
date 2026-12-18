@@ -1,7 +1,7 @@
 """机构级研报：`market_extra` 统一缓存表（spec §13.1）。
 
 Revision ID: 0017_report_professional
-Revises: 0016_arena_round2
+Revises: 0014_plan_kind
 
 **只建一张表**，且**只有** `market_extra`：
 
@@ -21,7 +21,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "0017_report_professional"
-down_revision: str | None = "0016_arena_round2"
+down_revision: str | None = "0014_plan_kind"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

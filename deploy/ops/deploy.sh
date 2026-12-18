@@ -109,38 +109,6 @@ else
   log "跳过源码（无包或 --no-src）"
 fi
 
-# ── 1b. 第一代竞技台残留模块（仓库里已不存在）────────────────────────────────
-# 过去用 tar 解包覆盖，删掉的文件**不会**被清理 ⇒ 生产上残留 13 个 2026-11-27 的
-# 第一代实现 + `routers/admin_arena.py`。它们与新一代同名概念并存（两代表同时
-# 在库里），任何一次"顺手 import"都会把两代算钱逻辑混到一起。这里按**显式清单**
-# 删除（不做通配 glob：误删一个新模块的代价比留一个死文件大得多）。
-log "清理第一代竞技台残留模块"
-STALE_FILES=(
-  api/app/services/arena/accounting.py
-  api/app/services/arena/context.py
-  api/app/services/arena/decisions.py
-  api/app/services/arena/demo.py
-  api/app/services/arena/events.py
-  api/app/services/arena/market.py
-  api/app/services/arena/queries.py
-  api/app/services/arena/readbacks.py
-  api/app/services/arena/runtime.py
-  api/app/services/arena/seasons.py
-  api/app/services/arena/seasons_draft.py
-  api/app/services/arena/seasons_preflight.py
-  api/app/services/arena/stream.py
-  api/app/routers/admin_arena.py
-)
-REMOVED=0
-for stale in "${STALE_FILES[@]}"; do
-  if [ -f "$DIR/$stale" ]; then
-    rm -f "$DIR/$stale"
-    echo "  removed $stale"
-    REMOVED=$((REMOVED + 1))
-  fi
-done
-echo "  清理 $REMOVED 个残留文件（0 个 = 生产已经干净）"
-
 # ── 1c. 版本指纹（`/api/v1/health` 直接读它）─────────────────────────────────
 log "写入版本指纹 $DIR/VERSION"
 BUILD_ID_TS="$(date -u +%Y%m%dT%H%M%SZ)"
@@ -203,9 +171,6 @@ need = (
     "/api/v1/capabilities",
     "/api/v1/instruments",
     "/api/v1/runs/{run_id}",          # 裸 /runs 的 POST 是 include_in_schema=False
-    # 竞技台后台的开赛前检查（docs/plans/arena-admin-console §3.7）：部署自检顺带
-    # 证明"新路由真的挂上了"。只加只读那一条，避免把写端点也变成上线门槛。
-    "/api/v1/admin/arena/seasons/{season_id}/readiness",
 )
 missing = [p for p in need if p not in paths]
 if missing:

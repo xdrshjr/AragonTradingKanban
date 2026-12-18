@@ -63,7 +63,7 @@ export default async function PricingPage() {
         <div className="flex flex-wrap items-center gap-3">
           {/*
             ★缺陷 3：本页 header 也是页内标题栏，`SiteNav` 只作为导航片段接入。
-            原先这里是 `/billing` + `/` 两条自写链接（第 4 套项集），与「定价 × 竞技台 ×
+            原先这里是 `/billing` + `/` 两条自写链接（第 4 套项集），与「定价 ×
             报告库」完全不同 —— 「定价」页自己反而不出现在导航里。
           */}
           <SiteNav />

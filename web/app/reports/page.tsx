@@ -62,7 +62,7 @@ export default async function ReportsPage({ searchParams }: PageProps) {
           {/*
             ★缺陷 3：本页 header 是**页内标题栏**（h1 + 副标题），所以 `SiteNav` 只作为右侧
             导航片段接入，不替代整个 header。原先这里只有「回到首页」一条锚点，导致
-            「定价 / 竞技台 / 报告库」在本页字节层面完全缺失，跨模块跳转断掉。
+            「定价 / 报告库」在本页字节层面完全缺失，跨模块跳转断掉。
           */}
           <SiteNav />
           <Link

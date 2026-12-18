@@ -1,7 +1,6 @@
 import Link from 'next/link';
 import { ArrowRight, FileText, LineChart, Layers } from 'lucide-react';
 
-import { ArenaGuestIntro } from '@/components/arena/ArenaGuestIntro';
 import { RecentReports } from '@/components/library/RecentReports';
 import { LandingSearch } from '@/components/shell/LandingSearch';
 import { SiteNav } from '@/components/shell/SiteNav';
@@ -140,9 +139,6 @@ export default async function LandingPage() {
         ) : (
           <p className="mt-10 text-center text-[11.5px] text-[var(--text-tertiary)]">{copy.landing.empty}</p>
         )}
-
-        {/* ★游客可见的竞技台说明：顶栏入口对游客可见，落地页必须能读到它是什么。 */}
-        <ArenaGuestIntro />
 
         <section className="mt-12 grid gap-2 sm:grid-cols-3">
           {FEATURES.map((feature) => (

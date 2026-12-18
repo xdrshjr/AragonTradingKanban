@@ -1,35 +1,6 @@
 """Re-export every ORM model so Alembic autogenerate and the test schema see them."""
 
 from .alias import SymbolAlias
-from .arena import (
-    ARENA_MODELS,
-    COMMENTARY_KINDS,
-    DECISION_SOURCES,
-    REJECT_REASONS,
-    SEASON_STATUSES,
-    SETTLEMENT_MARKER,
-    TICK_STATUSES,
-    ArenaAgent,
-    ArenaAgentState,
-    ArenaBenchmarkPoint,
-    ArenaCommentary,
-    ArenaDecision,
-    ArenaEquityPoint,
-    ArenaFill,
-    ArenaLeaderboardSnapshot,
-    ArenaOrder,
-    ArenaPosition,
-    ArenaSeason,
-    ArenaSeasonResult,
-    ArenaSeasonSymbol,
-    ArenaSettlement,
-    ArenaTick,
-)
-
-#: 竞技台的订单状态与支付侧 `ORDER_STATUSES` 是**两组不同的取值域**
-#: （`pending_fill/filled/partial/rejected` vs `created/paid/...`）。
-#: 同名再导出会让后者静默覆盖前者，取到错误的取值域，故这里显式改名。
-from .arena import ORDER_STATUSES as ARENA_ORDER_STATUSES
 from .ask import ASK_ACTIVE_STATUSES, ASK_TERMINAL_STATUSES, AskEvent, ReportAsk
 from .bar import Bar
 from .billing import (
@@ -61,30 +32,7 @@ from .workflow import WorkflowChatMessage, WorkflowRoute, WorkflowTemplate, Work
 
 __all__ = [
     "ACTIVE_STATUSES",
-    "ARENA_MODELS",
-    "ARENA_ORDER_STATUSES",
-    "ArenaAgent",
-    "ArenaAgentState",
-    "ArenaBenchmarkPoint",
-    "ArenaCommentary",
-    "ArenaDecision",
-    "ArenaEquityPoint",
-    "ArenaFill",
-    "ArenaLeaderboardSnapshot",
-    "ArenaOrder",
-    "ArenaPosition",
-    "ArenaSeason",
-    "ArenaSeasonResult",
-    "ArenaSeasonSymbol",
-    "ArenaSettlement",
-    "ArenaTick",
-    "COMMENTARY_KINDS",
-    "DECISION_SOURCES",
     "ORDER_STATUSES",
-    "REJECT_REASONS",
-    "SEASON_STATUSES",
-    "SETTLEMENT_MARKER",
-    "TICK_STATUSES",
     "ASK_ACTIVE_STATUSES",
     "ASK_TERMINAL_STATUSES",
     "IDEMPOTENT_REASONS",

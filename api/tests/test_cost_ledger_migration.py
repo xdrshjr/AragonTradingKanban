@@ -149,13 +149,12 @@ def test_revision_chain_points_at_0002() -> None:
     revision = script.get_revision("0003_cost_ledger")
     assert revision is not None
     assert revision.down_revision == "0002_ask_search_schedule"
+    # 0017 直接接在 0014 之后。
     # ★计费（user-subscription-payment §28.4.1）：0013 接在 0011 之后。
     # ★计费迭代 2（§28.10.5）：0014 接在 0013 之后，链首再次 +1。
-    assert [rev.revision for rev in script.walk_revisions()][:16] == [
+    assert [rev.revision for rev in script.walk_revisions()][:14] == [
         "0018_symbol_placeholder_cleanup",
         "0017_report_professional",
-        "0016_arena_round2",
-        "0015_agent_arena",
         "0014_plan_kind",
         "0013_billing",
         "0011_workflow_trials_routes",

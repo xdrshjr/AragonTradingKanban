@@ -224,52 +224,6 @@ def unlock(username: str) -> str:
         db.close()
 
 
-def seed_arena(slug: str = "demo-arena", name: str = "演示赛季", days: int | None = None) -> str:
-    """Idempotently create the demo arena season (5 symbols × 4 personas) and audit it.
-
-    Why a CLI command and not a startup hook only: a stranded install has no admin UI
-    path to "a usable season" — the manual route was broken at the symbol-pool step
-    (diagnoses/arena-prod-unusable D1), and a fresh deploy has no season at all (D4).
-    The command is safe to re-run: it matches by `slug` and returns the existing row.
-    """
-    from .services.arena import seed as seed_mod
-
-    db = _open()
-    try:
-        # ★R4′（E-10）：只播种 `instruments` 里真实存在的标的；解析不到的代码记进
-        # 审计的 `skippedSymbols`，不再写裸代码（裸代码在后台一保存就 404）。
-        season, created = seed_mod.seed_demo_season(
-            db, slug=slug, name=name, days=days or seed_mod.DEFAULT_DAYS
-        )
-        db.commit()
-        # 同一个解析函数再跑一次（纯读），只为把"被跳过的代码"印出来：播种不能代替
-        # 标的库同步（`instruments` 为空时赛季会是 0 标的），运维必须看到是哪几个。
-        skipped: list[str] = []
-        symbols = seed_mod.resolve_default_universe(db, skipped=skipped)
-        head = "已创建" if created else "已存在（幂等，未改动）"
-        # ★R4′：开场时刻已到的赛季播种后直接开赛，别再让人去点「开赛」（E-9）。
-        if season.status == "running":
-            tail = f"已自动开赛（status=running, nextBarTs={season.next_bar_ts}）。"
-        else:
-            tail = (
-                "在后台 `/admin/arena` 点「开赛」，或直接 "
-                f'POST /api/v1/admin/arena/seasons/{season.id}/actions 传 {{"action":"start"}}。'
-            )
-        skipped_note = (
-            f"\n⚠ 标的名库里查不到 {', '.join(skipped)}，已跳过；"
-            "请先同步标的库（`instruments`），否则这些标的不会进赛季。"
-            if skipped
-            else ""
-        )
-        return (
-            f"演示赛季{head}：{season.name}（slug={season.slug}, id={season.id}）；"
-            f"{len(symbols)} 个标的 × {len(seed_mod.PERSONAS)} 位选手。"
-            f"\n{tail}{skipped_note}"
-        )
-    finally:
-        db.close()
-
-
 def clear_recovery(username: str) -> str:
     """Forget an account's recovery key (spec 25.3.3, AC-223). The ops fallback for "this key
     leaked": the owner can mint a new one from the account page after signing in. Audited as
@@ -318,12 +272,6 @@ def build_parser() -> argparse.ArgumentParser:
     clear = commands.add_parser("clear-recovery", help="清除某账号的恢复码（密钥泄露时的运维兜底）")
     clear.add_argument("username")
 
-    arena = commands.add_parser(
-        "arena-seed", help="播种（或确认）演示赛季：5 标的 × 4 选手，幂等，写审计"
-    )
-    arena.add_argument("--slug", default="demo-arena", help="赛季 slug（幂等键，缺省 demo-arena）")
-    arena.add_argument("--name", default="演示赛季", help="赛季展示名")
-    arena.add_argument("--days", type=int, default=None, help="赛季长度（自然日，缺省 60）")
     return parser
 
 
@@ -336,8 +284,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             message = create_admin(args.username, args.password)
         elif args.command == "clear-recovery":
             message = clear_recovery(args.username)
-        elif args.command == "arena-seed":
-            message = seed_arena(args.slug, args.name, args.days)
         else:
             message = unlock(args.username)
     except CliError as exc:

@@ -4,7 +4,7 @@ import { redirect } from 'next/navigation';
 
 import { AuthShell } from '@/components/auth/AuthShell';
 import { LoginPageClient } from '@/components/auth/AuthPageClients';
-import { copyAuthPages, loginSubtitleFor } from '@/lib/copy.authPages';
+import { copyAuthPages } from '@/lib/copy.authPages';
 import { safeNext } from '@/lib/safeNext';
 import { serverApi } from '@/lib/serverApi';
 
@@ -34,9 +34,7 @@ export default async function LoginPage({ searchParams }: PageProps) {
     redirect(next);
   }
 
-  // ★游客从竞技台入口过来（`?next=/arena`）：副标题必须说明竞技台是什么、为什么需登录，
-  //   而不是通用地写「登录后可生成投研报告」——后者对想看竞技台的人答非所问。
-  const subtitle = loginSubtitleFor(next);
+  const subtitle = copyAuthPages.login.subtitle;
 
   return (
     <AuthShell

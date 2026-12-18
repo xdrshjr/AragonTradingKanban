@@ -19,25 +19,6 @@ const MAX_FUNCTION_LINES = 50;
 
 /** 本轮新建/改写的文件：它们**不得**进基线，必须自身达标。 */
 const NEW_FILES = new Set([
-  'api/app/services/arena/errors.py',
-  'api/app/services/arena/constants.py',
-  'api/app/services/arena/clock.py',
-  'api/app/services/arena/tick_runner.py',
-  'api/app/services/arena/bars.py',
-  'api/app/services/arena/equity_writer.py',
-  'api/app/services/arena/order_router.py',
-  'api/app/services/arena/health_metrics.py',
-  'api/app/services/arena/attribution.py',
-  'api/app/services/arena/sink.py',
-  'api/app/services/arena/pricing.py',
-  'api/app/services/arena/settlement.py',
-  'api/app/services/arena/metrics.py',
-  'api/app/services/arena/portfolio.py',
-  'api/app/services/arena/engine.py',
-  'api/app/services/arena/ledger.py',
-  'api/app/services/arena/commentary.py',
-  'api/app/services/arena/lifecycle.py',
-  'api/app/db/migrations/versions/0016_arena_round2.py',
 ]);
 
 const SOURCE_ROOTS = ['api/app', 'web'];

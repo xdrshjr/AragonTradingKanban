@@ -4,7 +4,7 @@
  * 为什么单独一个文件而不是塞进 `copy.ts`：`web/lib/copy.ts` 实测已 **796 行**，
  * `CLAUDE.md` §二 的阈值是 **800 行**（余量 4 行）。本轮 `copy.ts` 只加两行
  * （`import` + `degrade: trustDegrade`），把码表本体留在这里 —— 与
- * `copy.authPages.ts` / `copy.admin.ts` / `copy.arena.ts` 同一套拆法。
+ * `copy.authPages.ts` / `copy.admin.ts` 同一套拆法。
  *
  * **只放标签**：解释性长句与阈值句在 `copy.trust.panel.ts`（按需加载）。
  * 首屏预算只剩几 kB，这是刻意的分工（评审 R-1「能延后的全都延后了」）。

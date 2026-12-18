@@ -136,7 +136,7 @@ Entry: `web/lib/api.ts`
 
 ### 路由页面（`web/app/`，22 个入口文件）
 Entry: `web/app/layout.tsx`
-- App Router 路由：落地页、工作台、报告库、账号、后台、研究流程、竞技场、微信拦截页、鉴权三件套
+- App Router 路由：落地页、工作台、报告库、账号、后台、研究流程、微信拦截页、鉴权三件套
 - **路由清单：**
   - `/`（落地页 + `LandingSearch`）· `/[symbol]`（工作台，含 `loading.tsx` / `not-found.tsx`）· `/reports`
   - `/account` · `/account/password` · `/login` · `/register` · `/recover`
@@ -472,7 +472,7 @@ Entry: `deploy/deploy.ps1`
 | deploy/remote/*.sh（30） | 一次性远端校验与修复脚本 |
 | scripts/*.mjs · scripts/lib | 本地开发编排（setup / dev / ci / pytest / seed） |
 | start-all.ps1 · stop-all.ps1 | Windows 后台启停（PID + 分文件日志，写 `.run/`） |
-| docs/plans/*/spec.md（12 份） | 设计与验收方案：投研报告、报告库、账号权限、专业 K 线、终端体验、微信拦截、流程图、竞技场等 |
+| docs/plans/*/spec.md（12 份） | 设计与验收方案：投研报告、报告库、账号权限、专业 K 线、终端体验、微信拦截、流程图等 |
 | docs/diagnoses/*/analysis.md（4 份） | 缺陷分析：K 线价格完整性、接地可信度、provider 链分歧、引擎降级横幅与 deep ask 阻塞 |
 
 ## 运行态目录约定

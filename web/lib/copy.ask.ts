@@ -3,7 +3,7 @@
  *
  * 为什么单独一个文件而不塞进 `copy.ts`：`copy.ts` 已 800/800 行
  * （`web/tests/trust-percent.test.ts` 的 AC-SH-9 断言 ≤ 800 行，`CLAUDE.md` §二）。
- * 这与 `copy.arenaGuest.ts` 同一种处理。
+ * 与文案按域拆分同一种处理。
  *
  * 口径：「深度分析」不可用有两种完全不同的原因——
  *   - `engine`：生成引擎确实不可用（`/capabilities.agentMode != 'real'` 或能力缺失）；

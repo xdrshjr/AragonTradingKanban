@@ -261,25 +261,10 @@ def test_pending_routes_are_only_the_me_and_admin_families() -> None:
     # `GET /workflows/effective`（report.generate）、
     # `GET /reports/{report_id}/workflow-outline`（report.manage_own）、
     # `GET /admin/workflows/health`（admin.workflow.manage）。
-    # ★Agent 竞技台（agent-arena §5.1/§5.2）：156 → 181，+25 条 =
-    # 观众侧 19 条（迭代 1 的 15 条 + 迭代 2 的 `attribution` / `replay` / `result` /
-    #   `leaderboard/all-time`）
-    # + 后台 14 条（迭代 1 的 10 条 + 迭代 2 的 `clone` / `symbols:import` /
-    #   `params:validate` / `preview`）。
-    # ★第三轮（docs/diagnoses/arena-prod-deploy-readiness REV-C/C4）：189 → 190，+1 条 =
-    # `POST /admin/arena/seasons/{season_id}/reset-clock`（卡住赛季的**唯一**出口；
-    #   刻意不放宽 `running -> archived`，否则绕过"必须先结算"的 AC-A12）。
-    # ★第四轮（docs/plans/arena-admin-console §3.7）：190 → 192，+2 条 =
-    # `GET /admin/arena/seasons/{season_id}/readiness` 与
-    # `POST /admin/arena/seasons:seed-demo`（后台补齐"从零到能跑"那条链）。
-    #   ★两张计数都要改：下面 `families` 的 `admin` 89 → 91，只改这一处会让
-    #   `-k arena` 选不中的本文件在全量套件里红。
-    assert len(POLICIES) == 192
-    # `/admin` 由 67 → 73（+ 6 条）→ 74（+1 条健康卡）→ 84（+10 条竞技台后台）
-    #   → 88（+4 条竞技台运营四能力）→ 89（+1 条 `reset-clock`）
-    #   → 91（+1 条 `readiness`、+1 条 `seasons:seed-demo`）；
-    # `/billing` 独立一族 16 条（13 用户侧 + 3 回调）；`/arena` 独立一族 19 条。
-    families = {"me": 4, "admin": 91, "auth": 14, "billing": 16, "arena": 19}
+    assert len(POLICIES) == 156
+    # 156 条（153 + 迭代 3 的 3 条）。
+    # `/admin` 74 条；`/billing` 独立一族 16 条（13 用户侧 + 3 回调）。
+    families = {"me": 4, "admin": 74, "auth": 14, "billing": 16}
     for family, expected in families.items():
         assert len([key for key in POLICIES if key[1].startswith(f"/api/v1/{family}/")]) == expected, family
 

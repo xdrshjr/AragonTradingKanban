@@ -12,14 +12,14 @@ import { copyBilling } from '@/lib/copy.billing';
  * 缺陷 3：顶栏导航在不同页面不一致。
  *
  * 实测症状（生产 SSR HTML）：
- * - `/`          → 定价 / 竞技台 / 报告库 / 登录 / 注册
- * - `/{symbol}`  → 竞技台 / 报告库 / 登录 / 注册     （缺「定价」）
- * - `/reports`   → 回到首页 / 登录 / 注册            （缺三项，字节层就没有）
+ * - `/`          → 定价 / 报告库 / 登录 / 注册
+ * - `/{symbol}`  → 报告库 / 登录 / 注册              （缺「定价」）
+ * - `/reports`   → 回到首页 / 登录 / 注册            （缺两项，字节层就没有）
  * - `/pricing`   → 订阅中心 / 返回 / 登录 / 注册      （第 4 套）
  *
  * 根因是**四份手写列表**、没有共享组件。所以断言分两层：
  *
- * 1. `SiteNav` 本身产出完整的「定价 × 竞技台 × 报告库」，且 `reportLibrary`
+ * 1. `SiteNav` 本身产出完整的「定价 × 报告库」，且 `reportLibrary`
  *    能力门是**失败关闭**的（否则会在关掉报告库的部署上重造死链，U1 修过的缺陷）；
  * 2. **四个公开页确实都用它** —— 这一层必须查源码，因为其中两页的 header 是 RSC，
  *    在 jsdom 里整体渲染它们的成本远高于这一条断言的收益，而原 bug 恰好是
@@ -29,19 +29,14 @@ import { copyBilling } from '@/lib/copy.billing';
 const ROOT = process.cwd();
 const source = (relative: string) => readFileSync(resolve(ROOT, relative), 'utf8');
 describe('SiteNav：导航项的唯一真源（缺陷 3）', () => {
-  it('三项齐全，且顺序就是 定价 → 竞技台 → 报告库', () => {
+  it('两项齐全，且顺序就是 定价 → 报告库', () => {
     render(<SiteNav />);
     const links = screen.getAllByRole('link');
     expect(links.map((link) => link.textContent?.trim())).toEqual([
       copyBilling.nav.pricing,
-      copy.arena.nav,
       copy.library.open,
     ]);
-    expect(links.map((link) => link.getAttribute('href'))).toEqual([
-      '/pricing',
-      '/arena',
-      '/reports',
-    ]);
+    expect(links.map((link) => link.getAttribute('href'))).toEqual(['/pricing', '/reports']);
   });
 
   it('reportLibrary=false 时不渲染报告库（失败关闭：不留死链）', () => {
@@ -49,7 +44,6 @@ describe('SiteNav：导航项的唯一真源（缺陷 3）', () => {
     expect(screen.queryByRole('link', { name: copy.library.open })).toBeNull();
     // 关掉报告库不能顺手把「定价」一起关掉 —— 那正是本缺陷的一半。
     expect(screen.getByRole('link', { name: copyBilling.nav.pricing })).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: copy.arena.nav })).toBeInTheDocument();
   });
 
   it('有可朗读的导航名（顶栏是唯一跨模块导航，不能是匿名 nav）', () => {
@@ -71,7 +65,6 @@ describe('四个公开页都接入同一个 SiteNav（缺陷 3 的入口面）',
     expect(text, `${file} 没有接入 SiteNav`).toContain('<SiteNav');
     // 手写的这三条导航链接不该再出现在页面里（`SiteNav` 是唯一产出点）。
     expect(text).not.toMatch(/href="\/pricing"[\s\S]{0,200}?copyBilling\.nav\.pricing/);
-    expect(text).not.toMatch(/href="\/arena"[\s\S]{0,200}?copy\.arena\.nav/);
     expect(text).not.toMatch(/href="\/reports"[\s\S]{0,200}?copy\.library\.open/);
   });
 

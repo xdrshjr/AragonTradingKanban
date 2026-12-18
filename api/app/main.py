@@ -43,10 +43,6 @@ from .routers import (
     admin,
     admin_billing,
     agent,
-    arena,
-    arena_admin,
-    arena_admin_ops,
-    arena_insights,
     asks,
     auth,
     billing,
@@ -84,8 +80,6 @@ from .services import (
     sse_token,
     workflow_service,
 )
-from .services.arena import get_engine as get_arena_engine
-from .services.arena import watchdog as arena_watchdog
 from .services.run_manager import get_manager
 from .services.scheduler_ticker import get_ticker
 
@@ -379,24 +373,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         session.commit()
         # 研究流程图：迁移之后保证"永远有一个可编译的默认"（内置模板，幂等；失败只记日志）。
         workflow_service.ensure_builtin(session)
-        # ★R5：演示赛季播种。**顺序是方案的一部分** —— 价格护栏（撮合带外拒绝 +
-        # 估值层比价 + 禁 synthetic）必须先上线，否则播下去的赛季会把 ×53 的荒谬
-        # 数字直接推给观众（diagnoses/arena-prod-unusable §10.5 第 5 条）。
-        if settings.arena_seed_demo:
-            try:
-                from .services.arena import seed as arena_seed
-
-                seeded, created = arena_seed.seed_demo_season(session)
-                session.commit()
-                logger.info(
-                    "arena seed: %s slug=%s id=%s",
-                    "created" if created else "already-present",
-                    seeded.slug,
-                    seeded.id,
-                )
-            except Exception:  # pragma: no cover - 播种失败不拒绝启动
-                logger.exception("竞技台演示赛季播种失败（不影响启动）")
-                session.rollback()
         recovered = get_manager().recover_interrupted(session)
         if recovered:
             logger.warning("启动恢复：%s 个中断的 run 已标记 failed(interrupted)", recovered)
@@ -432,16 +408,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         except Exception:  # pragma: no cover - 退款失败不拒绝启动
             logger.exception("启动额度退款对账失败（不影响启动）")
             session.rollback()
-        # Agent 竞技台：把上个进程遗留的 `running` tick 判 failed(interrupted)。
-        # 赛季 `next_bar_ts` **不回退**：下一轮扫描会重试同一 bar_ts，靠
-        # `(season_id, bar_ts)` 唯一键 + 已完成检查跳过已完成部分（§3.2 崩溃恢复）。
-        try:
-            stalled_ticks = arena_watchdog.recover_interrupted(session)
-            if stalled_ticks:
-                logger.warning("启动恢复：%s 个中断的竞技 tick 已标记 failed(interrupted)", stalled_ticks)
-        except Exception:  # pragma: no cover - 恢复失败不拒绝启动
-            logger.exception("竞技台启动恢复失败（不影响启动）")
-            session.rollback()
     finally:
         session.close()
 
@@ -472,11 +438,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     capability_refresher = asyncio.create_task(
         _capability_refresh_loop(), name="capability-refresh"
     )
-    # Agent 竞技台的进程内引擎（INV-1：单 worker 才能这么写，§3.2）。
-    # 与 run 编排并列，而不是挂在 ticker 上：`SCHEDULER_ENABLED=0` 不该让赛场停摆。
-    arena_engine = get_arena_engine()
-    await arena_engine.start()
-
     logger.info(
         "startup complete version=%s agent_mode=%s aragon=%s capable=%s loop=%s loopOk=%s",
         __version__,
@@ -499,9 +460,6 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     capability_refresher.cancel()
     with contextlib.suppress(asyncio.CancelledError, Exception):
         await capability_refresher
-    # 竞技台引擎先停（它是唯一写竞技表的地方），再停 ticker 与 run 管理器。
-    with contextlib.suppress(asyncio.CancelledError, Exception):
-        await arena_engine.stop()
     await get_ticker().stop()
     manager = get_manager()
     for run_id in list(manager._tasks):  # noqa: SLF001 - deliberate shutdown sweep
@@ -646,17 +604,6 @@ def create_app() -> FastAPI:
     # 迭代 2：试运行 / 运行记录 / 回放（`/trials/{id}`、`/runs/{id}/trace` 为字面量前缀路径，同样先挂）。
     app.include_router(workflows_trials.router, prefix=api_prefix, dependencies=gated)
     app.include_router(workflows.router, prefix=api_prefix, dependencies=gated)
-    # Agent 竞技台（agent-arena spec §5.1/§5.2）。观众侧 `arena.read`，后台 `arena.manage`。
-    # 两条 router 都只依赖策略表，挂载顺序无字面量冲突（`/arena/...` 与 `/admin/arena/...`）。
-    app.include_router(arena.router, prefix=api_prefix, dependencies=gated)
-    app.include_router(arena_admin.router, prefix=api_prefix, dependencies=gated)
-    # 运营四能力 + `seasons:seed-demo`（spec §3.7）：`arena_admin.py` 补完 readiness 与
-    # 开赛前四列后已越过 800 行阈值（`CLAUDE.md` 二）。只搬不改，前缀与策略表键
-    # (method, path) 都不变；载荷形状另见 `services/arena/admin_payload.py`。
-    app.include_router(arena_admin_ops.router, prefix=api_prefix, dependencies=gated)
-    # 迭代 2 的复盘接口（归因/回放/结算结果/跨赛季榜，spec §15.1）。单独一个 router
-    # 是因为 `arena.py` 已到 830 行：复盘是独立的一族只读语义，不该挤进 SSE 那个文件。
-    app.include_router(arena_insights.router, prefix=api_prefix, dependencies=gated)
     if settings.auth_test_hooks:
         # e2e 钩子：**不进策略表**（`policy.EXEMPT_PREFIXES`），默认配置下该路由 404。
         app.include_router(auth.test_hooks_router, prefix=api_prefix)

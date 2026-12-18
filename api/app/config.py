@@ -150,19 +150,6 @@ class Settings(BaseSettings):
     # ── Market data ──────────────────────────────────────────────────────
     data_providers: str = "akshare,yfinance,synthetic"
     allow_synthetic: bool = True
-    #: 竞技台是否使用 synthetic 行情。默认**关**：合成行的价位与真实价位没有共同
-    #: 量级，跨源跳变会把持仓按 2636.95 重估，权益直接 ×53（ D2 ）。
-    #: 与 `allow_synthetic` 分开是因为全站读路径（K 线兜底）可以接受合成行，
-    #: 而"算钱"不能。`AGENT_MODE=mock` 时自动放行（纯演示）。
-    arena_allow_synthetic: bool = False
-    #: 开机时播种演示赛季（seed.seed_demo_season，幂等 + 写审计）。
-    #: 默认关：真实部署里“是否要一个演示赛季”是运营决定，不能靠默认值把假行情推给观众。
-    arena_seed_demo: bool = False
-    #: 演示赛季的起点回填天数（C6）。为什么必须回填：从墙上时间开赛时 `barset.next`
-    #: 为空，撮合退化成挂单，第一天**结构性零成交**（p31：4 笔全 pending_fill）。
-    #: 回填到"行情末端 − N 天"后，第一个 tick 就有成交与曲线（p32：8 tick / 2 成交）。
-    #: 0 = 关闭回填（回到旧行为），上限 60 与 `params.max_symbols` 同级的手滑护栏。
-    arena_seed_backfill_days: int = Field(default=20, ge=0, le=60)
     bar_cache_ttl_sec: int = 900
     provider_timeout_sec: float = 10.0
 

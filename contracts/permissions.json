@@ -18,8 +18,7 @@
       "report.manage_own",
       "account.self",
       "quota.request",
-      "billing.subscribe",
-      "arena.read"
+      "billing.subscribe"
     ],
     "admin": [
       "@user",
@@ -36,8 +35,7 @@
       "admin.settings.manage",
       "admin.featured.manage",
       "admin.workflow.manage",
-      "admin.billing.manage",
-      "arena.manage"
+      "admin.billing.manage"
     ],
     "root": [
       "@admin",
@@ -62,8 +60,7 @@
       "admin.workflow.manage",
       "billing.subscribe",
       "admin.billing.manage",
-      "billing.gateway.manage",
-      "arena.manage"
+      "billing.gateway.manage"
     ]
   }
 }

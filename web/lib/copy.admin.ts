@@ -29,8 +29,6 @@ export const copyAdmin = {
     audit: '审计日志',
     settings: '系统设置',
     workflows: '研究流程',
-    /** Agent 竞技台后台（`/admin/arena`，需 `arena.manage`）。 */
-    arena: '竞技台',
     /** §28：计费管理（套餐 / 订阅 / 订单 / 网关）。 */
     billing: '计费',
     pendingBadge: '{n} 条待处理',

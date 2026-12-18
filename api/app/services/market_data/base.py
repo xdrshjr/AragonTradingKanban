@@ -110,7 +110,7 @@ def is_usable_bar(bar: BarRow) -> bool:
 
     This is the **single** usability predicate for every consumer that turns a
     provider row into a number: `quant.series.build_series()` drops bad candles
-    with it, and the arena refuses to trade or revalue on a row that fails it.
+    with it, and callers refuse to price on a row that fails it.
 
     Deliberately narrower than `series_validation.row_violation()`: that one also
     checks the OHLC *envelope*, which is a chart contract. A qfq-adjusted row can

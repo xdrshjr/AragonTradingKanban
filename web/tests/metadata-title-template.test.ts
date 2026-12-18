@@ -72,8 +72,8 @@ function braceBlock(source: string, openIndex: number): string {
 /**
  * `export async function generateMetadata(` 之后、**函数体** `{` 之前的全部签名文本。
  *
- * 不能用 `[^{]*\{` 图省事：本仓唯一的 `generateMetadata`
- * （`app/arena/[seasonId]/page.tsx`）签名是解构形参 `{ params }: PageProps`，
+ * 不能用 `[^{]*\{` 图省事：动态段页面的 `generateMetadata`
+ * （如 `app/[symbol]/page.tsx`）签名是解构形参 `{ params }: ...`，
  * 那个 `{` 是**参数**的左花括号，不是函数体的左花括号。按 `[^{]*\{` 抓，
  * `braceBlock()` 会把 `{ params }` 当成整个函数体返回——于是该页面
  * **一次都没有被扫描过**，护栏对它恒真通过。这是 `analysis.md` §缺陷 1
@@ -158,11 +158,11 @@ describe('metadata.title 不得自带品牌名（根模板是唯一责任人）'
   it('generateMetadata 的动态段页面也被扫到（解构形参不得让区域退化成参数表）', () => {
     // 反证记录：修复前 `[^{]*\{` 会把 `{ params }` 当函数体，该文件等于没扫，
     // 于是「删掉 copy.brand」这条断言对它恒真通过。这里直接钉住区域形态。
-    const arenaSeason = readFileSync(join(WEB_ROOT, APP_DIR, 'arena', '[seasonId]', 'page.tsx'), 'utf8');
-    const regions = titleRegions(arenaSeason);
+    const workspace = readFileSync(join(WEB_ROOT, APP_DIR, '[symbol]', 'page.tsx'), 'utf8');
+    const regions = titleRegions(workspace);
     expect(regions).toHaveLength(1);
     // 必须包含函数体里的真实语句，而不是只剩 `{ params }`。
-    expect(regions[0]).toContain('loadArenaBootstrap');
+    expect(regions[0]).toContain('resolveInstrument');
     expect(regions[0]).toContain('return {');
     expect(regions[0]).not.toBe('{ params }');
   });

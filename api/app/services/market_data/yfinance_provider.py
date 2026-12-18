@@ -144,11 +144,11 @@ class YFinanceProvider:
                 volume=float(item.get("Volume", 0) or 0),
             )
             # Yahoo hands back the *session* as a row that is still filling in:
-            # a live or half-published day has `NaN` OHLC. Forwarding it made the
-            # arena read `nan` as the day's close (D4 → 500). Drop it here so the
+            # a live or half-published day has `NaN` OHLC. Forwarding it made
+            # consumers read `nan` as the day's close and crash. Drop it here so the
             # series ends on the last row that is actually a price; the freshness
-            # check in `arena.bars` then reports the symbol as missing for that
-            # day instead of silently trading yesterday's close as today's.
+            # check then reports the symbol as missing for that day instead of
+            # silently trading yesterday's close as today's.
             if not is_usable_bar(row):
                 continue
             rows.append(row)
