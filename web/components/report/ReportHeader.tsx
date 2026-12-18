@@ -2,14 +2,13 @@
 
 import { Clock, Download, ListTree, MessageCircleQuestion, RefreshCw } from 'lucide-react';
 import dynamic from 'next/dynamic';
-import { useCallback, useEffect, useState, type RefObject } from 'react';
+import { useState, type RefObject } from 'react';
 
 import { cn } from '@/lib/cn';
 import { copy } from '@/lib/copy';
 import { costLabel, relativeTime } from '@/lib/format';
 import { sectionTitle } from '@/lib/reportSections';
 import type { ReportDetail } from '@/lib/types';
-import { useScrollEdges } from '@/lib/useScrollEdges';
 import { GenerateButton } from '../generation/GenerateButton';
 import { Badge, Tag } from '../ui/Badge';
 import { IconButton } from '../ui/Button';
@@ -86,7 +85,7 @@ export function ReportHeader(props: ReportHeaderProps) {
           {copy.library.integrityCorruptHint}
         </p>
       ) : null}
-      <SectionNavigation {...props} />
+      <ReportToc {...props} />
     </header>
   );
 }
@@ -292,91 +291,22 @@ function ReportActions({
   );
 }
 
-function SectionNavigation({
-  detail, activeSection, onNavigate, tocButtonRef,
+/**
+ * 页头仅保留「目录」入口（报告栏 <720px 的章节导航退化分支）。
+ *
+ * 为什么不能随横向页签条一起删：`ReadingView.tsx:213-215` 在面板 <900px 时把
+ * 焦点落在这个按钮上，`workspace.spec.ts:181-200` 在 320/844/720 三档都断言它；
+ * 宽容器下竖向菜单已承担导航，由 CSS 容器查询 `.report-toc-button` 隐藏它。
+ */
+function ReportToc({
+  detail, onNavigate, tocButtonRef,
 }: ReportHeaderProps) {
   const sections = detail.doc.sections;
   const [showToc, setShowToc] = useState(false);
-  const { ref: tabsRef, edges } = useScrollEdges<HTMLDivElement>(sections.length);
-
-  // 八章在窄栏里放不下：切换章节（含深链 / 键盘 / 目录跳转）后把激活项滚进视野，
-  // 否则第 7、8 个 Tab 会被切到视口外而读者不自知。
-  useEffect(() => {
-    const target = tabsRef.current?.querySelector<HTMLElement>(`#report-tab-${CSS.escape(activeSection)}`);
-    target?.scrollIntoView?.({ inline: 'center', block: 'nearest' });
-  }, [activeSection, tabsRef]);
-
-  /**
-   * §11.1 / AC-16: the section tabs are reachable and switchable with the
-   * keyboard alone — ←/→ cycle, Home/End jump, and focus follows the selection.
-   */
-  const handleTabKeyDown = useCallback(
-    (event: React.KeyboardEvent<HTMLDivElement>) => {
-      const order = ['all', ...sections.map((section) => section.id)];
-      // 全文滚动会更新选中章，方向键仍从键盘焦点所在的标签起算。
-      const tabs = event.currentTarget.querySelectorAll('[role="tab"]');
-      const index = Array.from(tabs).findIndex(tab => tab === event.target);
-      if (index < 0) return;
-      let next = index;
-      switch (event.key) {
-        case 'ArrowRight':
-          next = (index + 1) % order.length;
-          break;
-        case 'ArrowLeft':
-          next = (index - 1 + order.length) % order.length;
-          break;
-        case 'Home':
-          next = 0;
-          break;
-        case 'End':
-          next = order.length - 1;
-          break;
-        default:
-          return;
-      }
-      event.preventDefault();
-      const target = order[next];
-      if (!target) return;
-      onNavigate(target);
-      tabsRef.current?.querySelector<HTMLElement>(`#report-tab-${CSS.escape(target)}`)?.focus();
-    },
-    [sections, onNavigate, tabsRef],
-  );
 
   return (
     <>
-      <div data-print="hide" className="report-tabs flex items-center gap-2 pb-1.5">
-        <div className="relative min-w-0 flex-1">
-        <div
-          role="tablist"
-          ref={tabsRef}
-          aria-label={copy.report.tabs}
-          onKeyDown={handleTabKeyDown}
-          className="flex min-w-0 items-center gap-0.5 overflow-x-auto"
-        >
-          <SectionTab
-            id="all"
-            active={activeSection === 'all'}
-            onSelect={onNavigate}
-            controls="report-section-all"
-          >
-            全部
-          </SectionTab>
-          {sections.map((section) => (
-            <SectionTab
-              key={section.id}
-              id={section.id}
-              active={activeSection === section.id}
-              onSelect={onNavigate}
-              controls={`report-section-${section.id}`}
-            >
-              {section.title}
-            </SectionTab>
-          ))}
-        </div>
-        {edges.left ? <span aria-hidden="true" data-testid="tabs-fade-left" className="table-fade table-fade-left" /> : null}
-        {edges.right ? <span aria-hidden="true" data-testid="tabs-fade-right" className="table-fade table-fade-right" /> : null}
-        </div>
+      <div data-print="hide" className="report-toc-button flex items-center px-2 pt-1">
         <IconButton
           label={copy.report.toc}
           ref={tocButtonRef}
@@ -389,7 +319,7 @@ function SectionNavigation({
       </div>
 
       {showToc ? (
-        <nav data-print="hide" aria-label={copy.report.toc} className="border-t border-[var(--border-subtle)] px-3 py-1.5">
+        <nav data-print="hide" aria-label={copy.report.toc} className="report-toc-panel border-t border-[var(--border-subtle)] px-3 py-1.5">
           <ol className="flex flex-wrap gap-x-3 gap-y-1 text-[11px]">
             {sections.map((section) => (
               <li key={section.id} className="max-w-full">
@@ -412,6 +342,7 @@ function SectionNavigation({
     </>
   );
 }
+
 /**
  * ★v6 G2b：`章节 | 全文` 分段控件（与 `VersionSwitcher` 同行）。
  *
@@ -459,52 +390,5 @@ function ReadingModeSwitch({
         );
       })}
     </div>
-  );
-}
-
-function SectionTab({
-  id,
-  active,
-  onSelect,
-  controls,
-  children,
-}: {
-  id: string;
-  active: boolean;
-  onSelect: (id: string) => void;
-  controls?: string;
-  children: React.ReactNode;
-}) {
-  return (
-    <button
-      type="button"
-      role="tab"
-      id={`report-tab-${id}`}
-      aria-selected={active}
-      aria-controls={controls}
-      tabIndex={active ? 0 : -1}
-      onClick={() => onSelect(id)}
-      className={cn(
-        'relative shrink-0 select-none rounded-[var(--radius-sm)] px-2 py-1 text-[11.5px] font-medium transition-colors',
-        active
-          ? 'bg-[var(--bg-surface-2)] text-[var(--text-primary)]'
-          : 'text-[var(--text-tertiary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-secondary)]',
-      )}
-    >
-      {/*
-        ★缺陷 3：**只渲染一份文本**。过去这里是 `.tab-full` + `.tab-short` 两段，
-        靠 `@container report (max-width: 520px)` 二选一显示 —— 于是"可见文案正确"
-        只是布局副作用：容器查询不匹配（旧内核 / CSS 未加载 / 容器改名）时两段同时
-        进文本流，就成了「资讯与舆情资讯」。一份文本 + 既有的 `overflow-x-auto`
-        才是结构性保证，且可见文案与可访问名天然恒等（不再需要 aria-label 兜底）。
-      */}
-      {children}
-      {active ? (
-        <span
-          aria-hidden="true"
-          className="absolute inset-x-1.5 -bottom-px h-[2px] rounded-full bg-[var(--accent)]"
-        />
-      ) : null}
-    </button>
   );
 }

@@ -264,13 +264,13 @@ test('定位失败时仍可在报告头内选择版本', async ({ page }) => {
   await expect(versionTrigger(page)).toBeFocused();
 });
 
-test('全文章节快捷键从当前焦点移动', async ({ page }) => {
-  await page.goto(historical + '&view=full');
-  await expect(page.locator('[data-reading-view]')).toBeVisible();
-  const tabs = page.locator('.report-tabs [role="tab"]');
+test('章节菜单快捷键从当前焦点移动', async ({ page }) => {
+  await page.goto(historical);
+  const tabs = page.locator('.report-section-rail [role="tab"]');
+  await expect(tabs.first()).toBeVisible();
   await tabs.last().press('Home');
   await expect(tabs.first()).toBeFocused();
-  await page.keyboard.press('ArrowRight');
+  await page.keyboard.press('ArrowDown');
   await expect(tabs.nth(1)).toBeFocused();
 });
 
@@ -310,6 +310,7 @@ test('调整分栏和窗口保留章节、触发器节点与追问草稿', async
   await page.goto(layoutSymbol);
   const chapter = page.getByRole('tab', { name: '估值', exact: true });
   await chapter.click();
+  await expect(chapter).toHaveAttribute('aria-selected', 'true');
   const trigger = page.getByRole('button', { name: '追问', exact: true });
   const original = await trigger.elementHandle();
   await trigger.click();
@@ -322,7 +323,9 @@ test('调整分栏和窗口保留章节、触发器节点与追问草稿', async
   await page.mouse.down();
   await page.mouse.move(box.x + 230, y, { steps: 8 });
   await page.mouse.up();
-  await expect(chapter).toHaveAttribute('aria-selected', 'true');
+  // 拖拽后报告栏 <720px：左侧 rail 被容器查询隐藏（章节 tab 不在可访问树）。
+  // 章节选择状态仍保持——用始终存在的激活面板 id 校验（analysis.md R6）。
+  await expect(page.locator('#report-section-valuation')).toBeVisible();
   await expect(draft).toHaveValue('本次估值依赖哪些假设？');
   expect(await trigger.evaluate((node, previous) => node === previous, original)).toBe(true);
   await page.locator('#aragon-ai-assistant')

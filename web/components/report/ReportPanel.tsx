@@ -15,6 +15,7 @@ import { Badge } from '../ui/Badge';
 import { EmptyReportState } from './EmptyReportState';
 import { ReportHeader } from './ReportHeader';
 import { ReportRenderer } from './ReportRenderer';
+import { SectionRail } from './SectionRail';
 import { SourceDrawer } from './SourceDrawer';
 import { MetricGrid } from './blocks/MetricsBlock';
 import { ReportAssistant } from '../ask/ReportAssistant';
@@ -333,6 +334,9 @@ export function ReportPanel(props: ReportPanelProps) {
     <section
       aria-label="投研报告"
       data-print="full"
+      // `data-view` 供 CSS 在 tabs 视图 ≥720px 时隐藏页头重复的「目录」入口
+      // （full 视图的焦点契约仍由 900px 断点决定，见 globals.css）。
+      data-view={view}
       className="report-panel relative flex h-full min-w-0 flex-col overflow-hidden bg-[var(--bg-surface-1)]"
     >
       <div className="report-top">
@@ -382,12 +386,18 @@ export function ReportPanel(props: ReportPanelProps) {
             timezone={timezone}
           />
         ) : (
-        <article
-          id="report-body"
-          tabIndex={-1}
-          className="mx-auto max-w-[820px] px-5 py-4 outline-none"
-          data-print="full"
-        >
+        <div className="report-body-layout">
+          <SectionRail
+            sections={sections}
+            activeSection={activeSection}
+            onNavigate={navigateSection}
+          />
+          <article
+            id="report-body"
+            tabIndex={-1}
+            className="min-w-0 flex-1 max-w-[820px] px-5 py-4 outline-none"
+            data-print="full"
+          >
           <div className="mb-4">
             {/* ★A5：`headline` / `summary` 是顶层字段，不是块。它们用**不含 `#`** 的容器 id
                 接入「未接地样本可点」，由 `jumpToBlockById` 的安全分支处理（高亮 + 滚动，
@@ -433,7 +443,9 @@ export function ReportPanel(props: ReportPanelProps) {
 
           <div
             role={activeSection === 'all' ? undefined : 'tabpanel'}
-            id={activeSection === 'all' ? undefined : `report-section-${activeSection}`}
+            // 激活项的 `aria-controls` 恒有真实目标（含 `all`）：原实现 `all` 态没有 id，
+            // 导致「全部」页签与所有非激活页签的 aria-controls 全部悬空。
+            id={`report-section-${activeSection}`}
             aria-labelledby={activeSection === 'all' ? undefined : `report-tab-${activeSection}`}
             tabIndex={activeSection === 'all' ? undefined : 0}
             className="space-y-6 outline-none"
@@ -501,6 +513,7 @@ export function ReportPanel(props: ReportPanelProps) {
             ) : null}
           </footer>
           </article>
+        </div>
         )}
       </div>
 

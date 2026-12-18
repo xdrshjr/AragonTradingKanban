@@ -63,7 +63,7 @@ function measure() {
   const segmentGroup = q('.chart-toolbar [role="group"]');
   const chartButton = q('.chart-toolbar-more > summary') ?? q('.chart-toolbar .chart-tool-button');
   const reportButton = q('.report-actions button[aria-label]') ?? q('.report-actions button');
-  const reportTab = q('.report-tabs [role="tab"]');
+  const reportTab = q('.report-section-rail [role="tab"]');
   const studioClear = q('.chart-studio-clear');
   const rowOver = (container, rows) => {
     if (!container) return null;

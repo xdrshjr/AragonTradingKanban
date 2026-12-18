@@ -799,7 +799,36 @@ button {
 .report-meta > span { white-space: nowrap; }
 .report-meta > .report-time { white-space: normal; }
 .report-time > span { white-space: nowrap; }
-.report-tabs { padding-inline: 8px; }
+/* 正文两栏：左竖向章节菜单 + 右正文（docs/diagnoses/report-section-tabs-layout 方案 A′）。
+   <720px 不显示 rail，由页头「目录」入口承担窄容器退化；不出现横向滚动条。 */
+.report-section-rail { display: none; }
+.report-body-layout { display: block; }
+.report-toc-button { display: flex; }
+@container report (min-width: 720px) {
+  .report-body-layout {
+    display: flex;
+    align-items: flex-start;
+    gap: 4px;
+    padding-left: 12px;
+  }
+  .report-section-rail {
+    display: block;
+    position: sticky;
+    top: 8px;
+    width: 176px;
+    flex: none;
+    max-height: calc(100vh - 96px);
+    margin-top: 16px;
+    overflow-y: auto;
+    border-right: 1px solid var(--border-subtle);
+  }
+  /* tabs 视图 ≥720px 时竖向菜单已承担导航，隐藏页头重复的「目录」图标；
+     同时隐藏已展开的目录面板——否则在窄容器点开目录后再把窗口拉宽，
+     按钮消失但 `<nav>` 仍留在页头，等于又冒出一套重复的分章导航。
+     full 视图仍按 900px 断点（ReadingView.tsx:213-215 的焦点契约）。 */
+  .report-panel[data-view='tabs'] .report-toc-button,
+  .report-panel[data-view='tabs'] .report-toc-panel { display: none; }
+}
 .report-outline { display: none; }
 .report-top [data-testid='salvage-notice'] {
   margin-inline: 8px;
@@ -824,7 +853,6 @@ button {
 }
 @container report (min-width: 520px) {
   .report-toolbar { padding: 8px 12px; }
-  .report-tabs { padding-inline: 12px; }
   .report-time { flex-basis: auto; }
 }
 /* ★A′-1：横排断点从 900px 降到 520px（见下）。900px 报告栏要约 1765px 视口才成立，
@@ -852,6 +880,8 @@ button {
    而那不在 A′-1 的范围内。 */
 @container report (min-width: 900px) {
   .report-outline { display: block; }
+  .report-toc-button,
+  .report-toc-panel { display: none; }
 }
 
 /* ★A′-5 退出口①：横屏平板这类"极窄高"窗口里页头 + 正文仍需要能滚。 */
@@ -873,7 +903,7 @@ button {
     overflow: auto;
   }
 }
-/* 研报深度化：系统事实表的宽表粘性首列 / 横向滚动渐隐，章节 Tab 的短标签（容器宽度驱动，非视口）。 */
+/* 研报深度化：系统事实表的宽表粘性首列 / 横向滚动渐隐（容器宽度驱动，非视口）。 */
 .evidence-wide-table [data-sticky='true'] {
   position: sticky;
   left: 0;
@@ -890,7 +920,7 @@ button {
 .table-fade-right { right: 0; background: linear-gradient(to left, var(--bg-surface-1), transparent); }
 .table-fade-left { left: 0; background: linear-gradient(to right, var(--bg-surface-1), transparent); }
 @media (prefers-reduced-motion: reduce) {
-  .report-tabs [role='tab'], .report-digest * { transition: none !important; }
+  .report-section-rail [role='tab'], .report-digest * { transition: none !important; }
 }
 
 @media print {

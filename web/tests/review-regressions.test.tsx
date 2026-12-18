@@ -135,12 +135,12 @@ describe('report panel', () => {
       />,
     );
 
-    const tabs = screen.getByRole('tablist');
+    const tabs = screen.getByRole('tablist', { name: '章节' });
     const all = within(tabs).getByRole('tab', { name: '全部' });
     all.focus();
-    await user.keyboard('{ArrowRight}');
+    await user.keyboard('{ArrowDown}');
 
-    const thesis = within(screen.getByRole('tablist')).getByRole('tab', { name: '核心逻辑' });
+    const thesis = within(screen.getByRole('tablist', { name: '章节' })).getByRole('tab', { name: '核心逻辑' });
     expect(thesis).toHaveAttribute('aria-selected', 'true');
     expect(thesis).toHaveFocus();
     // The visible body must be the matching tabpanel, not just a restyled div.
@@ -199,7 +199,7 @@ describe('report panel', () => {
       );
 
       // 先切到一个真实章节，这才是会被“空白化”的那种状态。
-      await user.click(within(screen.getByRole('tablist')).getByRole('tab', { name: '核心逻辑' }));
+      await user.click(within(screen.getByRole('tablist', { name: '章节' })).getByRole('tab', { name: '核心逻辑' }));
       expect(screen.getByRole('tabpanel')).toHaveAttribute('id', 'report-section-thesis');
 
       await user.click(screen.getByTestId('trust-badge'));

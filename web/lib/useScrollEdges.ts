@@ -3,8 +3,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 /**
- * 横向滚动容器的"左右还有内容"状态，用于渐隐遮罩（章节 Tab 条、宽表）。
- * `dep` 变化（例如 Tab 数量变了）时重新测量。
+ * 横向滚动容器的"左右还有内容"状态，用于渐隐遮罩（宽表）。
+ * （章节导航已改为正文左侧的竖向菜单，不再有横向滚动的页签条。）
+ * `dep` 变化（例如行数变了）时重新测量。
  */
 export function useScrollEdges<T extends HTMLElement>(dep?: unknown) {
   const ref = useRef<T | null>(null);
