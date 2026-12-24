@@ -11,7 +11,7 @@ set -euo pipefail
 DIR=/opt/aragon-trading
 TMP=/root/deploy-tmp
 RUN_USER=aragon
-DO_SRC=1; DO_WEB=1; DO_RESTART=1; SELF_TEST=0
+DO_SRC=1; DO_WEB=1; DO_RESTART=1; SELF_TEST=0; DB_AUDIT=0
 
 for arg in "$@"; do
   case "$arg" in
@@ -19,6 +19,9 @@ for arg in "$@"; do
     --no-web)     DO_WEB=0 ;;
     --no-restart) DO_RESTART=0 ;;
     --self-test)  SELF_TEST=1 ;;
+    --db-audit)   DB_AUDIT=1 ;;
+    --db-audit-from=*) DB_AUDIT_FROM="${arg#--db-audit-from=}" ;;
+    --db-audit-db=*)   DB_AUDIT_DB="${arg#--db-audit-db=}" ;;
     --commit=*)   COMMIT="${arg#--commit=}" ;;
     *) echo "未知参数: $arg"; exit 2 ;;
   esac
@@ -101,6 +104,194 @@ print('  发版前后快照一致（增长 = 发版窗口内的真实用户活�
 PY
 }
 
+# ── 数据基线审计（`--db-audit`，只读）─────────────────────────────────────────
+#: 验收条款「生产 DB 计数 instruments=10 watchlist=3 reports=30 runs=34
+#: cost_ledger=39 users=3 plans=7 与基线一致」的逐行执行体。
+#:
+#: 判据不是「今天还得数到 30/34/39」——生产库会随真实用户生成正常增长（实测
+#: 2026-12-24 一天内有 3 次真实生成：三个账号在手机端登录后各生成一份报告，
+#: reports/runs/cost_ledger 各 +3，cost_ledger id 40/41/42）。把绝对数钉死只会
+#: 制造假警报，然后被人习惯性忽略；反过来只看总数又查不出「表被改」这种静默
+#: 异常。所以这条审计把「与基线一致」拆成五条可判定的不变量，任一不成立即
+#: exit 1：
+#:   1. 七张表齐全，且没有一张表掉到基线以下（掉行 = 数据丢失）；
+#:   2. 种子表（instruments / watchlist / plans / users）内容与基线逐字节全等
+#:      —— 它们不该被业务写入改变，变了就是被误改；
+#:   3. 活动表（reports / runs / cost_ledger）里基线存在的每一行都还在；
+#:   4. 新增行可归因：owner 非空且指向真实用户，逐行打印 owner 与时间戳；
+#:   5. 引用链自洽：reports↔runs、cost_ledger↔reports/runs、owner↔users 无孤儿。
+#: 参数：$1 生产库路径；$2 发版前基线库路径（可空 —— 缺省时退化为计数级审计，
+#: 只校验七张表计数不低于基线、种子表计数等于基线，并明确告知降级）。
+db_baseline_audit() {
+  "$PY" - "$1" "${2:-}" <<'PY'
+import hashlib
+import sqlite3
+import sys
+
+# Windows 本机（GBK 控制台）跑自检时，✓/→/↔ 这类字符会让 print 直接抛
+# UnicodeEncodeError；统一把 stdout 切到 UTF-8 并容错，远程 UTF-8 主机不受影响。
+try:
+    sys.stdout.reconfigure(encoding='utf-8', errors='replace')
+except (AttributeError, ValueError):
+    pass
+
+BASELINE = {'instruments': 10, 'watchlist': 3, 'reports': 30, 'runs': 34,
+            'cost_ledger': 39, 'users': 3, 'plans': 7}
+SEED = ('instruments', 'watchlist', 'plans', 'users')
+ACTIVITY = ('reports', 'runs', 'cost_ledger')
+PK = {'instruments': 'id', 'watchlist': 'instrument_id', 'reports': 'id',
+      'runs': 'id', 'cost_ledger': 'id', 'users': 'id', 'plans': 'id'}
+OWNER = {'reports': 'created_by', 'runs': 'created_by', 'cost_ledger': 'user_id'}
+WHEN = {'reports': 'generated_at', 'runs': 'started_at', 'cost_ledger': 'created_at'}
+INVARIANTS = (
+    ('reports.run_id → runs',
+     'select count(*) from reports r where r.run_id is not null '
+     'and not exists (select 1 from runs u where u.id = r.run_id)'),
+    ('reports.created_by → users',
+     'select count(*) from reports r where r.created_by is not null '
+     'and not exists (select 1 from users p where p.id = r.created_by)'),
+    ('runs.report_id → reports',
+     'select count(*) from runs u where u.report_id is not null '
+     'and not exists (select 1 from reports r where r.id = u.report_id)'),
+    ('runs.created_by → users',
+     'select count(*) from runs u where u.created_by is not null '
+     'and not exists (select 1 from users p where p.id = u.created_by)'),
+    ('cost_ledger.report_id → reports',
+     'select count(*) from cost_ledger l where l.report_id is not null '
+     'and not exists (select 1 from reports r where r.id = l.report_id)'),
+    ('cost_ledger(kind=run).ref_id → runs',
+     "select count(*) from cost_ledger l where l.kind = 'run' "
+     'and (l.ref_id is null or not exists '
+     '(select 1 from runs u where u.id = l.ref_id))'),
+    ('cost_ledger.user_id → users',
+     'select count(*) from cost_ledger l where l.user_id is not null '
+     'and not exists (select 1 from users p where p.id = l.user_id)'),
+)
+
+live_path, from_path = sys.argv[1], sys.argv[2]
+problems = []
+
+
+def connect(path):
+    return sqlite3.connect(f'file:{path}?mode=ro', uri=True)
+
+
+def count(conn, table):
+    return conn.execute(f'select count(*) from "{table}"').fetchone()[0]
+
+
+def digest(conn, table):
+    cols = [r[1] for r in conn.execute(f'pragma table_info("{table}")')]
+    picked = ', '.join(f'"{c}"' for c in cols)
+    rows = conn.execute(
+        f'select {picked} from "{table}" order by "{PK[table]}"').fetchall()
+    return hashlib.sha256(repr(rows).encode()).hexdigest()
+
+
+live = connect(live_path)
+from_db = connect(from_path) if from_path else None
+
+counts, base_counts = {}, {}
+print('  七张验收表（基线 → 生产）：')
+for table in BASELINE:
+    try:
+        counts[table] = count(live, table)
+    except sqlite3.Error as exc:
+        counts[table] = None
+        base_counts[table] = BASELINE[table]
+        print(f'    x {table:12s} 生产库读不到（{exc}）')
+        problems.append(f'表 {table} 读不到：{exc} —— 生产库结构异常')
+        continue
+    if from_db is None:
+        base_counts[table] = BASELINE[table]
+    else:
+        try:
+            base_counts[table] = count(from_db, table)
+        except sqlite3.Error as exc:
+            base_counts[table] = BASELINE[table]
+            problems.append(f'基线库读不到 {table}（{exc}）—— 基线备份损坏')
+    delta = counts[table] - base_counts[table]
+    if delta < 0:
+        print(f'    x {table:12s} 基线={base_counts[table]} 生产={counts[table]}'
+              f'（{delta}）')
+        problems.append(f'{table} 比基线少 {-delta} 行 —— 数据丢失')
+    else:
+        note = '' if delta == 0 else f'（+{delta}，基线之后新增）'
+        print(f'    {"=" if delta == 0 else "+"} {table:12s} '
+              f'基线={base_counts[table]} 生产={counts[table]}{note}')
+
+if from_db is None:
+    # 没有基线库时只能比对计数：种子表必须与基线计数相等，活动表不得低于基线。
+    for table in SEED:
+        if counts[table] is not None and counts[table] != BASELINE[table]:
+            problems.append(f'种子表 {table} 计数 {counts[table]} ≠ 基线 '
+                            f'{BASELINE[table]}（未提供基线库，无法逐行比对）')
+    print('  注意：未提供发版前基线库（--db-audit-from=），本次是计数级审计。')
+else:
+    for table in SEED:
+        if counts[table] is None:
+            continue
+        if digest(live, table) != digest(from_db, table):
+            problems.append(f'种子表 {table} 内容与基线不一致 —— '
+                            '不该被业务写入的表被改了')
+    print('  种子表内容逐字节全等：instruments / watchlist / plans / users ✓')
+    for table in ACTIVITY:
+        if counts[table] is None:
+            continue
+        base_keys = set(r[0] for r in from_db.execute(
+            f'select "{PK[table]}" from "{table}"'))
+        live_keys = set(r[0] for r in live.execute(
+            f'select "{PK[table]}" from "{table}"'))
+        gone = base_keys - live_keys
+        added = live_keys - base_keys
+        if gone:
+            sample = ', '.join(str(k) for k in sorted(gone, key=str)[:5])
+            problems.append(f'{table} 少了基线里的 {len(gone)} 行：{sample}')
+            continue
+        if not added:
+            print(f'    = {table:12s} 与基线逐行一致（{len(live_keys)} 行）')
+            continue
+        print(f'    + {table:12s} 基线之后新增 {len(added)} 行：')
+        for key in sorted(added, key=str)[:20]:
+            row = live.execute(
+                f'select "{OWNER[table]}", "{WHEN[table]}" from "{table}" '
+                f'where "{PK[table]}" = ?', (key,)).fetchone()
+            owner = row[0] if row else None
+            print(f'        {key} owner={owner} at={row[1] if row else "?"}')
+            if not owner:
+                problems.append(f'{table} 新增行 {key} 无 owner —— 无法归因')
+
+chain_ok = True
+for label, sql in INVARIANTS:
+    try:
+        bad = live.execute(sql).fetchone()[0]
+    except sqlite3.Error as exc:
+        bad, chain_ok = 1, False
+        problems.append(f'引用链检查失败（{label}）：{exc}')
+        continue
+    if bad:
+        chain_ok = False
+        problems.append(f'引用链断链 {label}：{bad} 行找不到父记录')
+if chain_ok:
+    print('  引用链自洽：reports↔runs↔cost_ledger↔users 无孤儿 ✓')
+
+if problems:
+    print('  !! 基线审计不通过：')
+    for problem in problems:
+        print(f'     - {problem}')
+    raise SystemExit(1)
+
+if all(counts[t] == base_counts[t] for t in BASELINE):
+    print('  ✓ 生产 DB 计数与基线逐表一致：'
+          + ' '.join(f'{t}={counts[t]}' for t in BASELINE))
+else:
+    moved = ' '.join(f'{t} {base_counts[t]}→{counts[t]}' for t in BASELINE
+                     if counts[t] != base_counts[t])
+    print(f'  ✓ 生产 DB 与基线一致（无掉行、无孤儿、种子表逐字节全等）：{moved}')
+    print('    新增行已归因到真实用户生成，不是发版脚本写入')
+PY
+}
+
 # ── 数据基线自检（`--self-test`，回归测试；不需要生产环境）──────────────────
 #: 验收条款「生产 DB 计数与基线一致」的判据是**快照比较**，所以这份比较器本身
 #: 必须有可重复的护栏：一致放行、增长放行、下降拦住、缺表拦住。
@@ -166,9 +357,115 @@ plans 7'
   echo "  ✓ 数据基线自检通过：一致/增长放行，下降/缺表拦住"
 }
 
+#: 基线审计的回归护栏：构造「基线库 + 生产库」两对真实 sqlite 文件，断言
+#: ①逐行一致放行 ②只增行且可归因放行 ③掉一行拦住 ④种子表被改拦住
+#: ⑤新增行无 owner 拦住 ⑥引用链断链拦住。
+self_test_db_audit() {
+  local dir
+  dir="$(mktemp -d)"
+  "$PY" - "$dir" <<'PY'
+import sqlite3
+import sys
+
+out = sys.argv[1]
+SCHEMA = (
+    'create table instruments (id text primary key, name text)',
+    'create table watchlist (instrument_id text primary key)',
+    'create table users (id text primary key, username text)',
+    'create table plans (id text primary key, name text)',
+    'create table runs (id text primary key, report_id text, created_by text, started_at text)',
+    'create table reports (id text primary key, run_id text, created_by text, generated_at text)',
+    'create table cost_ledger (id integer primary key, kind text, ref_id text, '
+    'report_id text, user_id text, created_at text)',
+)
+
+def seed(path, reports, runs, costs, owner='u1', plan_name='免费版'):
+    c = sqlite3.connect(path)
+    for ddl in SCHEMA:
+        c.execute(ddl)
+    c.execute("insert into instruments values ('US:NVDA','NVIDIA')")
+    c.execute("insert into watchlist values ('US:NVDA')")
+    c.execute("insert into users values ('u1','xdrshjr')")
+    c.execute('insert into plans values (?,?)', ('free', plan_name))
+    for i in range(reports):
+        c.execute('insert into runs values (?,?,?,?)',
+                  (f'r{i}', f'p{i}', owner, f'2026-12-01T00:00:{i:02d}Z'))
+        c.execute('insert into reports values (?,?,?,?)',
+                  (f'p{i}', f'r{i}', owner, f'2026-12-01T01:00:{i:02d}Z'))
+        c.execute('insert into cost_ledger (kind, ref_id, report_id, user_id, created_at) '
+                  'values (?,?,?,?,?)',
+                  ('run', f'r{i}', f'p{i}', owner, f'2026-12-01T02:00:{i:02d}Z'))
+    for i in range(costs):
+        c.execute("insert into cost_ledger (kind, ref_id, report_id, user_id, created_at) "
+                  "values ('ask_deep', ?, null, ?, ?)",
+                  (f'ask{i}', owner, f'2026-12-01T03:00:{i:02d}Z'))
+    c.commit()
+    c.close()
+
+# 小规模真实 sqlite（审计的计数判据来自「基线库 vs 生产库」两份文件本身，
+# 因此这套自检与生产行数无关，可重复、可离线）。
+seed(f'{out}/base.db', reports=3, runs=3, costs=2)
+seed(f'{out}/same.db', reports=3, runs=3, costs=2)
+seed(f'{out}/grown.db', reports=4, runs=4, costs=3)
+seed(f'{out}/shrunk.db', reports=2, runs=3, costs=2)
+seed(f'{out}/mutated.db', reports=3, runs=3, costs=2, plan_name='免费版X')
+seed(f'{out}/orphan.db', reports=4, runs=4, costs=3, owner='ghost')
+seed(f'{out}/nofk.db', reports=4, runs=4, costs=3)
+c = sqlite3.connect(f'{out}/nofk.db')
+c.execute("update reports set run_id='missing' where id='p3'")
+c.commit()
+c.close()
+PY
+  local pair rc name rest expect label
+  for pair in "same:0:逐行一致放行" "grown:0:只增行且可归因放行" \
+              "shrunk:1:掉一行拦住" "mutated:1:种子表被改拦住" \
+              "orphan:1:新增行无 owner 拦住" "nofk:1:引用链断链拦住"; do
+    name="${pair%%:*}"; rest="${pair#*:}"
+    expect="${rest%%:*}"; label="${rest#*:}"
+    set +e
+    db_baseline_audit "$dir/$name.db" "$dir/base.db" > "$dir/$name.out" 2>&1
+    rc=$?
+    set -e
+    if [ "$rc" -ne "$expect" ]; then
+      echo "  x 审计自检失败（$label）：rc=$rc 期望=$expect"
+      sed -n '1,25p' "$dir/$name.out"
+      rm -rf "$dir"
+      exit 1
+    fi
+  done
+  rm -rf "$dir"
+  echo "  ✓ 基线审计自检通过：一致/增长放行，掉行/种子表被改/无归属/断链拦住"
+}
+
+# ── 基线审计入口（`--db-audit`，只读；不重启、不落盘）──────────────────────────
+#: 用法：bash ops/deploy.sh --db-audit [--db-audit-from=<基线app.db>]
+#:                                 [--db-audit-db=<生产app.db>]
+#: 缺省：生产库 $DIR/api/data/app.db；基线库取最近一份含 app.db 的
+#: .deploy-backups/<ts>/app.db（即发版前热备，正是验收条款说的「基线」）。
+run_db_audit() {
+  local live="${DB_AUDIT_DB:-$DIR/api/data/app.db}" base="${DB_AUDIT_FROM:-}"
+  [ -f "$live" ] || die "审计目标库不存在: $live"
+  if [ -z "$base" ]; then
+    base=$(ls -dt "$DIR"/.deploy-backups/*/app.db 2>/dev/null | while read -r f; do
+      [ "$f" != "$live" ] && { echo "$f"; break; }
+    done)
+  fi
+  log "数据基线审计 (--db-audit)：只读，不改数据、不重启服务"
+  echo "  生产库: $live"
+  echo "  基线库: ${base:-（无 —— 退化为计数级审计）}"
+  db_baseline_audit "$live" "$base"
+}
+
+if [ "$DB_AUDIT" = "1" ]; then
+  run_db_audit
+  exit 0
+fi
+
 if [ "$SELF_TEST" = "1" ]; then
   log "数据基线自检 (--self-test)"
   self_test_db_baseline
+  log "数据基线审计自检 (--self-test)"
+  self_test_db_audit
   exit 0
 fi
 
@@ -352,6 +649,14 @@ if [ -f "$BK/db-fingerprint.txt" ] && [ -f "$DIR/api/data/app.db" ]; then
   echo "  发版后: $(tr '\n' ' ' < "$BK/db-fingerprint-after.txt")"
   db_compare "$BK/db-fingerprint.txt" "$BK/db-fingerprint-after.txt" \
     || die "生产数据计数较发版前下降 —— 数据丢失，看 $BK/db-fingerprint*.txt 与 $BK/app.db 备份"
+fi
+# ★ 计数只是第一层：逐行审计（种子表内容全等、活动表逐行未丢、新增行可归因、
+#   引用链无孤儿）。基线就是本次发版前的热备 $BK/app.db —— 这是「生产 DB 计数
+#   与基线一致」这条验收的完整判据，掉一行或引用链断链即 die。
+if [ -f "$BK/app.db" ] && [ -f "$DIR/api/data/app.db" ]; then
+  log "数据基线审计（逐行，基线 $BK/app.db）"
+  db_baseline_audit "$DIR/api/data/app.db" "$BK/app.db" \
+    || die "生产数据基线审计不通过 —— 见上面逐行结论与 $BK/app.db 备份"
 fi
 curl -s -o /dev/null -w '  https://aragontrading.online/          %{http_code}\n' https://aragontrading.online/
 curl -s -o /dev/null -w '  https://aragontrading.online/api/v1/health  %{http_code}\n' https://aragontrading.online/api/v1/health
