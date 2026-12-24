@@ -1,6 +1,7 @@
 import Link from 'next/link';
 
 import { copy } from '@/lib/copy';
+import { SiteFooter } from '../shell/SiteFooter';
 import { BrandMark } from '../ui/BrandMark';
 import { ThemeSelect } from '../ui/ThemeSelect';
 
@@ -75,9 +76,14 @@ export function AuthShell({ title, subtitle, children, below, bare = false }: Au
         </section>
 
         {below ? <div className="mt-4 text-center text-[12px] text-[var(--text-tertiary)]">{below}</div> : null}
-        <p className="mt-8 text-center text-[10.5px] leading-relaxed text-[var(--text-tertiary)]">
-          本产品由 AI 生成研究报告，仅供研究参考，不构成投资建议。
-        </p>
+        {/*
+          页脚统一由 `SiteFooter` 渲染（唯一真源）：法律链接 + AI 免责声明。
+          原先这里是一句硬编码的免责声明，与落地页各写一份；现在两处共用同一组件，
+          文案只存在于 `lib/copy.legal.ts`，不再有第二份可漂移的字面量。
+          `bare`（强制改密页）是"不提供任何出口"的纯净模式，既有的 `theme.test.tsx`
+          钉住此时页面上不得出现链接——所以只保留免责声明，链接由 `links={!bare}` 关掉。
+        */}
+        <SiteFooter className="mt-8" links={!bare} />
       </div>
     </main>
   );

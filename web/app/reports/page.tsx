@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 
 import { ReportLibraryClient } from '@/components/library/ReportLibraryClient';
+import { SiteFooter } from '@/components/shell/SiteFooter';
 import { SiteNav } from '@/components/shell/SiteNav';
 import { UserMenu } from '@/components/auth/UserMenu';
 import { copy } from '@/lib/copy';
@@ -85,6 +86,20 @@ export default async function ReportsPage({ searchParams }: PageProps) {
         initialQuery={initialQuery}
         enabled={enabled}
       />
+
+      {/*
+        迭代二 · 页脚接入：本页主容器是 `h-dvh overflow-hidden`，滚动由列表内部的
+        `min-h-0 flex-1 overflow-y-auto` 列表区自己持有，主容器本身不滚。
+
+        所以页脚必须落在**滚动区之外**：作为主容器的最后一个 flex 子项、`shrink-0`
+        且 `mt-auto`。这样它只占底部一条固定高度带——空间紧张时被压缩的是列表
+        （`flex-shrink` 默认 1 + `min-h-0`），页脚不会被压扁，也不会进入任何滚动容器
+        去跟列表抢滚动条；内容不足一屏时 `mt-auto` 把它压到底部而不是悬在半空。
+
+        `reportLibrary` 传 `enabled`（与 `SiteNav` 同一条失败关闭语义）：关掉报告库
+        能力的部署上，页脚里也不留 `/reports` 这条死链。
+      */}
+      <SiteFooter reportLibrary={enabled} className="mt-auto shrink-0" />
     </main>
   );
 }

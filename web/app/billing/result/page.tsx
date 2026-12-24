@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { UserMenu } from '@/components/auth/UserMenu';
 import { BillingResultClient } from '@/components/billing/BillingResultClient';
 import { RequireAuth } from '@/components/auth/RequireAuth';
+import { SiteNav } from '@/components/shell/SiteNav';
 import { ThemeSelect } from '@/components/ui/ThemeSelect';
 import { copyBilling } from '@/lib/copy.billing';
 
@@ -32,11 +33,16 @@ export default async function BillingResultPage({ searchParams }: PageProps) {
 
   return (
     <main className="mx-auto flex min-h-dvh w-full max-w-[560px] flex-col px-4 py-10">
-      <header className="mb-6 flex items-center justify-between gap-3">
+      <header className="mb-6 flex flex-wrap items-center justify-between gap-3">
         <h1 className="text-[20px] font-semibold tracking-tight text-[var(--text-primary)]">
           {copyBilling.result.title}
         </h1>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          {/*
+            导航项由 `SiteNav` 统一产出（与 /、/pricing、/reports、工作台同一项集）；
+            缺订单号时下方仍有「去订阅中心」出口。
+          */}
+          <SiteNav />
           <ThemeSelect />
           <UserMenu />
         </div>

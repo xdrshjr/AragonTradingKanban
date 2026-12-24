@@ -6,6 +6,7 @@ import { ReportMeta } from '@/components/shell/ReportMeta';
 
 import { WorkspaceClient } from '@/components/shell/WorkspaceClient';
 import { ApiError } from '@/lib/api';
+import { copy } from '@/lib/copy';
 import { resolveInstrument } from '@/lib/instrumentResolution';
 import { toGeneratedRailInstruments } from '@/lib/library';
 import { serverApi } from '@/lib/serverApi';
@@ -21,6 +22,27 @@ import type {
 } from '@/lib/types';
 
 export const dynamic = 'force-dynamic';
+
+/**
+ * 工作台页（`/{symbol}`）分享卡片的站点级字段。工作台是最常被转发的落地页。
+ *
+ * 为什么这里要重复一份根 layout 已有的站点字段：Next 的 `mergeMetadata` 对 `openGraph`
+ * 是**整段替换**（不是逐字段合并）——子段一旦给出 openGraph，根布局的 siteName / locale /
+ * 分享图就全部不再继承。缺了它们，`/AAPL.US` 的分享卡片只剩一行标题。
+ *
+ * 品牌名仍只有 `lib/copy.ts` 一处真源；这些常量刻意放在 `generateMetadata` 函数体
+ * **之外**：`metadata-title-template.test.ts` 的静态守卫禁止 metadata 区域出现
+ * `copy.brand` 引用与品牌字面量，品牌名在首屏标题里只由根布局的 `title.template` 追加。
+ */
+const SHARE_SITE_NAME = `${copy.brand} ${copy.brandSuffix}`;
+const SHARE_LOCALE = 'zh_CN';
+const SHARE_IMAGE = {
+  url: '/brand/aragon-icon-192.png',
+  width: 192,
+  height: 192,
+  type: 'image/png',
+  alt: `${SHARE_SITE_NAME} 投研报告分享图`,
+};
 
 /**
  * ★A1′：`/capabilities` 没取到时的**唯一**兜底值。
@@ -123,7 +145,38 @@ export async function generateMetadata({ params }: { params: Promise<{ symbol: s
   // ★反例 2：超时 / 5xx / 网络错误不是「标的不存在」。这里必须抛给 `app/error.tsx`，
   // 否则真实标的在 API 冷启动窗口（实测 6208–9918 ms > 8000 ms 上限）内会被硬 404。
   if (resolution.kind === 'failed') throw resolution.error;
-  return { title: `${resolution.instrument.name} 投研报告` };
+  const name = resolution.instrument.name;
+  const title = `${name} 投研报告`;
+  const description =
+    `${name} 投研报告：结构化结论、量化图表、证据溯源与版本对比，一次生成、反复查看。`;
+  /**
+   * ★分享卡片（OG / Twitter）：工作台是最常被转发的页面，而 Next 的 `mergeMetadata`
+   * 对 `openGraph` / `twitter` 都是**整段替换**（不是逐字段合并）——子段一旦给了
+   * `openGraph`，根 layout 的 siteName / locale / 分享图就全部不再继承；`twitter`
+   * 同理，父级的 `twitter:title` 不会因为子页改了 `og:title` 而自动更新。只写
+   * `openGraph` 的后果是：微信 / Telegram 拿到标的名，X 的卡片却还是站点通用标题。
+   * 所以两段都要写齐，且都取自同一份 `title` / `description`。
+   *
+   * `title` 沿用既有形态、不拼品牌名：品牌只由根布局的 `title.template` 追加
+   * （`metadata-title-template.test.ts` 静态守卫），这里的 openGraph.title 也不会再套模板。
+   */
+  return {
+    title,
+    openGraph: {
+      type: 'website',
+      siteName: SHARE_SITE_NAME,
+      locale: SHARE_LOCALE,
+      title,
+      description,
+      images: [SHARE_IMAGE],
+    },
+    twitter: {
+      card: 'summary',
+      title,
+      description,
+      images: [SHARE_IMAGE],
+    },
+  };
 }
 
 /**

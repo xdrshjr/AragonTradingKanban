@@ -3,6 +3,7 @@ import { ArrowRight, FileText, LineChart, Layers } from 'lucide-react';
 
 import { RecentReports } from '@/components/library/RecentReports';
 import { LandingSearch } from '@/components/shell/LandingSearch';
+import { SiteFooter } from '@/components/shell/SiteFooter';
 import { SiteNav } from '@/components/shell/SiteNav';
 import { UserMenu } from '@/components/auth/UserMenu';
 import { BrandMark } from '@/components/ui/BrandMark';
@@ -155,9 +156,8 @@ export default async function LandingPage() {
           ))}
         </section>
 
-        <footer className="mt-12 border-t border-[var(--border-subtle)] pt-4 text-[10.5px] leading-relaxed text-[var(--text-tertiary)]">
-          本产品由 AI 生成研究报告，仅供研究参考，不构成投资建议。
-        </footer>
+        {/* 页脚由 `SiteFooter` 唯一产出：法律链接 + 与注册页同一句 AI 免责声明。 */}
+        <SiteFooter className="mt-12" />
       </div>
     </main>
   );

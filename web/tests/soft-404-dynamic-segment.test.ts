@@ -106,7 +106,11 @@ describe('generateMetadata：notFound() 必须真的生效', () => {
 
   it('真实标的 → 标题取自标的，不是兜底标题', async () => {
     instrument.mockResolvedValue({ items: [INSTRUMENT] });
-    await expect(generateMetadata(params('AAPL.US'))).resolves.toEqual({ title: '苹果 投研报告' });
+    // share-seo：generateMetadata 现在还带 openGraph 分享字段（见 share-metadata.test.ts）。
+    // 这里仍然钉住「标题取自标的而非兜底」，所以只断言 title，不锁死整个返回对象的形状。
+    await expect(generateMetadata(params('AAPL.US'))).resolves.toMatchObject({
+      title: '苹果 投研报告',
+    });
   });
 
   it('API 故障 → 抛给 error.tsx，绝不 404', async () => {

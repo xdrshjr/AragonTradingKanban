@@ -3,6 +3,8 @@ import Link from 'next/link';
 
 import { UserMenu } from '@/components/auth/UserMenu';
 import { RechargeClient } from '@/components/billing/RechargeClient';
+import { SiteFooter } from '@/components/shell/SiteFooter';
+import { SiteNav } from '@/components/shell/SiteNav';
 import { ThemeSelect } from '@/components/ui/ThemeSelect';
 import { billingServerApi } from '@/lib/billingServer';
 import { copyBilling } from '@/lib/copy.billing';
@@ -45,12 +47,11 @@ export default async function RechargePage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          <Link
-            href="/pricing"
-            className="text-[11.5px] text-[var(--text-secondary)] underline-offset-2 hover:text-[var(--text-primary)] hover:underline"
-          >
-            {copyBilling.nav.pricing}
-          </Link>
+          {/*
+            导航项由 `SiteNav` 统一产出（与 /、/pricing、/reports、工作台同一项集）；
+            「订阅中心」与「返回」是本页的上下文返回入口，保留不动。
+          */}
+          <SiteNav />
           <Link
             href="/billing"
             className="text-[11.5px] text-[var(--text-secondary)] underline-offset-2 hover:text-[var(--text-primary)] hover:underline"
@@ -75,6 +76,17 @@ export default async function RechargePage() {
         「登录」这道门下沉到 `RechargeClient` 的余额位与购买动作里 —— 见它内部的 guest 分支。
       */}
       <RechargeClient initialPacks={billing.items} authenticated={Boolean(me?.authenticated)} />
+
+      {/*
+        充值页同样落在商业信任面上：用户在这里付款，法律链接（服务条款 / 隐私政策）
+        与 AI 生成内容免责声明必须随手可查，且与 /billing、/pricing 是同一份文案
+        （由 `SiteFooter` 唯一产出，页面不再手写第二份）。
+        主容器是 `min-h-dvh flex-col`（整页滚动），所以页脚只需 `mt-auto` 贴底：
+        额度包目录为空（降级空态）时页脚仍在，不会因为数据读不到就丢掉法律链接。
+      */}
+      <div className="mt-auto pt-8">
+        <SiteFooter />
+      </div>
     </main>
   );
 }

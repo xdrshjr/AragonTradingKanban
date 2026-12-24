@@ -5,6 +5,7 @@ import { notFound } from 'next/navigation';
 import { UserMenu } from '@/components/auth/UserMenu';
 import { CheckoutClient } from '@/components/billing/CheckoutClient';
 import { RequireAuth } from '@/components/auth/RequireAuth';
+import { SiteNav } from '@/components/shell/SiteNav';
 import { ThemeSelect } from '@/components/ui/ThemeSelect';
 import { copyBilling } from '@/lib/copy.billing';
 import { billingServerApi } from '@/lib/billingServer';
@@ -57,6 +58,11 @@ export default async function CheckoutPage({ params }: PageProps) {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
+          {/*
+            导航项由 `SiteNav` 统一产出（与 /、/pricing、/reports、工作台同一项集）；
+            「订阅中心」是收银台唯一的上下文返回入口，保留不动。
+          */}
+          <SiteNav />
           <Link
             href="/billing"
             className="text-[11.5px] text-[var(--text-secondary)] underline-offset-2 hover:text-[var(--text-primary)] hover:underline"

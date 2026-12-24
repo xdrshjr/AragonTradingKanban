@@ -4,6 +4,8 @@ import Link from 'next/link';
 import { UserMenu } from '@/components/auth/UserMenu';
 import { BillingClient } from '@/components/billing/BillingClient';
 import { RequireAuth } from '@/components/auth/RequireAuth';
+import { SiteFooter } from '@/components/shell/SiteFooter';
+import { SiteNav } from '@/components/shell/SiteNav';
 import { ThemeSelect } from '@/components/ui/ThemeSelect';
 import { copyBilling } from '@/lib/copy.billing';
 
@@ -36,12 +38,11 @@ export default function BillingPage() {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-3">
-          <Link
-            href="/pricing"
-            className="text-[11.5px] text-[var(--text-secondary)] underline-offset-2 hover:text-[var(--text-primary)] hover:underline"
-          >
-            {copyBilling.nav.pricing}
-          </Link>
+          {/*
+            导航项由 `SiteNav` 统一产出（与 /、/pricing、/reports、工作台同一项集）。
+            本页 header 是页内标题栏（h1 + 副标题），所以只替换导航片段，不替换整个 header。
+          */}
+          <SiteNav />
           <Link
             href="/"
             className="text-[11.5px] text-[var(--text-secondary)] underline-offset-2 hover:text-[var(--text-primary)] hover:underline"
@@ -56,6 +57,17 @@ export default function BillingPage() {
       <RequireAuth>
         <BillingClient />
       </RequireAuth>
+
+      {/*
+        付费页面的信任底线：法律链接与 AI 免责声明由 `SiteFooter` 唯一产出
+        （与落地页、认证壳、法律页同一份文案，不在这里手写第二句）。
+        本页主容器是 `min-h-dvh flex-col`（随内容长高、整页滚动），所以页脚只要
+        `mt-auto` 贴底即可：内容不足一屏时它落在视口底部，内容变长时它随文档流
+        排在订阅/订单卡片之后，不覆盖任何内容，也不需要额外的滚动容器。
+      */}
+      <div className="mt-auto pt-8">
+        <SiteFooter />
+      </div>
     </main>
   );
 }
