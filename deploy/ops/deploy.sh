@@ -115,16 +115,31 @@ PY
 #: 异常。所以这条审计把「与基线一致」拆成五条可判定的不变量，任一不成立即
 #: exit 1：
 #:   1. 七张表齐全，且没有一张表掉到基线以下（掉行 = 数据丢失）；
-#:   2. 种子表（instruments / watchlist / plans / users）内容与基线逐字节全等
-#:      —— 它们不该被业务写入改变，变了就是被误改；
+#:   2. 四张配置/账号表（instruments / watchlist / plans / users）的**基线行**
+#:      必须都还在，且它们**真正不可变的列**与基线一致；新增行允许并逐行打印；
 #:   3. 活动表（reports / runs / cost_ledger）里基线存在的每一行都还在；
-#:   4. 新增行可归因：owner 非空且指向真实用户，逐行打印 owner 与时间戳；
+#:   4. 新增行可归因：活动表新增行 owner 非空且指向真实用户，逐行打印 owner 与
+#:      时间戳；
 #:   5. 引用链自洽：reports↔runs、cost_ledger↔reports/runs、owner↔users 无孤儿。
+#:
+#: 为什么第 2 条不能拿整表 hash 全等当判据：这四张表**都有正常业务写路径**，
+#: 整表 hash 全等会在正常流量下把发版门变红（已复现三次，rc=1）：
+#:   - users：user_service.record_login_success 每次成功登录都写 last_login_at /
+#:     last_login_ip / failed_logins / locked_until / updated_at；
+#:     record_login_failure / set_password / set_display_name / disable / enable /
+#:     set_role / anonymize 也都改行（都是正常账号运营）；
+#:   - instruments：symbol_resolver._row_to_instrument 在用户解析新标的时 insert，
+#:     routers/symbols.py resolve 随即 commit；
+#:   - watchlist：featured_service.add_featured（routers/admin.py 加精选）insert；
+#:   - plans：routers/admin_billing.py create_plan / PATCH /plans/{plan_id} 增改行。
+#: 所以「不可变」收敛到**列级**：users 只比身份与授权字段，instruments 只比标识/
+#: 名称/市场/币种/创建时间，watchlist 只比 added_at（pinned/sort_order 由管理员
+#: 调整），plans 只比主键还在（管理员可改名/改价/软下架）。新增行一律放行并逐行
+#: 打印归因（列缺字段才算异常）。掉基线行、改不可变列、断引用链仍然 die。
 #: 参数：$1 生产库路径；$2 发版前基线库路径（可空 —— 缺省时退化为计数级审计，
-#: 只校验七张表计数不低于基线、种子表计数等于基线，并明确告知降级）。
+#: 只校验七张表计数不低于基线，并明确告知降级）。
 db_baseline_audit() {
   "$PY" - "$1" "${2:-}" <<'PY'
-import hashlib
 import sqlite3
 import sys
 
@@ -180,12 +195,104 @@ def count(conn, table):
     return conn.execute(f'select count(*) from "{table}"').fetchone()[0]
 
 
-def digest(conn, table):
-    cols = [r[1] for r in conn.execute(f'pragma table_info("{table}")')]
+#: 四张配置/账号表里**真正不可变**的列（第一列必须是主键）。有正常业务写路径的列
+#: 一律不在此列，钉死它们只会在正常流量下把发版门变红：
+#:   users：last_login_at / last_login_ip / failed_logins / locked_until / updated_at
+#:     每次成功登录都写（user_service.record_login_success），record_login_failure /
+#:     set_password / set_display_name / disable / enable / set_role / anonymize 也改行；
+#:     display_name / password_hash / password_changed_at / must_change_password /
+#:     recovery_* / disabled_* 都是账号运营的正常写面，所以只比身份与授权字段；
+#:   instruments：updated_at 随解析刷新，新标的还会 insert（symbol_resolver +
+#:     routers/symbols.py resolve）；
+#:   watchlist：pinned / sort_order 由管理员调整（featured_service.add_featured 还会 insert）；
+#:   plans：整行都能被后台改名 / 改价 / 软下架（admin_billing create_plan / patch_plan），
+#:     所以只钉基线主键还在。
+IMMUTABLE = {
+    'users': ('id', 'username', 'username_lc', 'role', 'status',
+              'quota_daily_limit', 'quota_deep_daily_limit', 'invite_id',
+              'created_by', 'created_at'),
+    'instruments': ('id', 'symbol', 'name', 'market', 'currency', 'created_at'),
+    'watchlist': ('instrument_id', 'added_at'),
+    'plans': ('id',),
+}
+#: 新增行的归因线索（只打印，不参与判定）。
+ATTR_COLS = {
+    'users': ('created_by', 'role', 'status', 'created_at'),
+    'instruments': ('market', 'created_at', 'updated_at'),
+    'watchlist': ('added_at',),
+    'plans': ('kind', 'created_at', 'updated_at'),
+}
+
+
+def columns(conn, table):
+    """表上真实存在的列名；先读出来再比，旧基线缺列也不会误判成「列被改写」。"""
+    return {r[1] for r in conn.execute(f'pragma table_info("{table}")')}
+
+
+def rows_by_key(conn, table, cols):
+    """按主键读指定列 → {pk: {col: value}}。"""
     picked = ', '.join(f'"{c}"' for c in cols)
-    rows = conn.execute(
-        f'select {picked} from "{table}" order by "{PK[table]}"').fetchall()
-    return hashlib.sha256(repr(rows).encode()).hexdigest()
+    out = {}
+    for row in conn.execute(f'select {picked} from "{table}"').fetchall():
+        out[row[0]] = dict(zip(cols, row))
+    return out
+
+
+def audit_config_tables(live, from_db, counts, problems):
+    """四张配置/账号表：基线行必须在、不可变列必须一致、新增行允许并逐行打印。"""
+    for table in SEED:
+        if counts[table] is None:
+            continue
+        pk = IMMUTABLE[table][0]
+        live_cols, base_cols = columns(live, table), columns(from_db, table)
+        shared = [c for c in IMMUTABLE[table] if c in live_cols and c in base_cols]
+        if pk not in shared:
+            problems.append(f'{table} 缺少可比对的主键列 {pk} —— 结构异常')
+            continue
+        base = rows_by_key(from_db, table, shared)
+        now = rows_by_key(live, table, shared)
+        gone = sorted(set(base) - set(now), key=str)
+        if gone:
+            sample = ', '.join(str(k) for k in gone[:5])
+            problems.append(f'{table} 少了基线里的 {len(gone)} 行：{sample}')
+            continue
+        drift = [f'{key}({",".join(c for c in shared if base[key][c] != now[key][c])})'
+                 for key in sorted(base, key=str)
+                 if any(base[key][c] != now[key][c] for c in shared)]
+        if drift:
+            problems.append(f'{table} 基线行的不可变列被改写 {len(drift)} 行：'
+                            + '; '.join(drift[:5]))
+        added = sorted(set(now) - set(base), key=str)
+        mark = '+' if added else '='
+        extra = f'新增 {len(added)} 行' if added else '无新增'
+        print(f'    {mark} {table:12s} 基线 {len(base)} 行全在、不可变列 {len(shared)} 列'
+              f'一致（{extra}）')
+        for key in added[:20]:
+            audit_new_config_row(live, table, key, problems)
+
+
+def audit_new_config_row(live, table, key, problems):
+    """打印一条新增配置行的归因；users 沿用「owner 必须可归因」判据。
+
+    users 的 owner 归因刻意不要求 created_by 非空：自助注册（auth_service.register
+    不传 created_by）与 root 初始化都会落 NULL，钉死非空会在任何一次公开注册后把
+    发版门变红。可判定的是「有创建时间，且 created_by 若填了必须指向真实账号」。
+    """
+    cols = [c for c in ATTR_COLS[table] if c in columns(live, table)]
+    row = live.execute(
+        f'select {", ".join(f"{c}" for c in cols)} from "{table}" '
+        f'where "{IMMUTABLE[table][0]}" = ?',
+        (key,)).fetchone() if cols else None
+    info = dict(zip(cols, row)) if row else {}
+    print(f'        {key} ' + ' '.join(f'{c}={info.get(c)}' for c in cols))
+    if table != 'users':
+        return
+    made_by = info.get('created_by')
+    if made_by and live.execute('select 1 from users where id = ?',
+                               (made_by,)).fetchone() is None:
+        problems.append(f'users 新增行 {key} 的 created_by={made_by} 不存在 —— 无法归因')
+    if not info.get('created_at'):
+        problems.append(f'users 新增行 {key} 没有 created_at —— 无法归因')
 
 
 live = connect(live_path)
@@ -221,20 +328,11 @@ for table in BASELINE:
               f'基线={base_counts[table]} 生产={counts[table]}{note}')
 
 if from_db is None:
-    # 没有基线库时只能比对计数：种子表必须与基线计数相等，活动表不得低于基线。
-    for table in SEED:
-        if counts[table] is not None and counts[table] != BASELINE[table]:
-            problems.append(f'种子表 {table} 计数 {counts[table]} ≠ 基线 '
-                            f'{BASELINE[table]}（未提供基线库，无法逐行比对）')
-    print('  注意：未提供发版前基线库（--db-audit-from=），本次是计数级审计。')
+    # 没有基线库时只能比对计数：七张表都不得低于基线（上面已逐表判过下降）。
+    print('  注意：未提供发版前基线库（--db-audit-from=），本次是计数级审计，'
+          '无法逐行比对不可变列。')
 else:
-    for table in SEED:
-        if counts[table] is None:
-            continue
-        if digest(live, table) != digest(from_db, table):
-            problems.append(f'种子表 {table} 内容与基线不一致 —— '
-                            '不该被业务写入的表被改了')
-    print('  种子表内容逐字节全等：instruments / watchlist / plans / users ✓')
+    audit_config_tables(live, from_db, counts, problems)
     for table in ACTIVITY:
         if counts[table] is None:
             continue
@@ -287,8 +385,9 @@ if all(counts[t] == base_counts[t] for t in BASELINE):
 else:
     moved = ' '.join(f'{t} {base_counts[t]}→{counts[t]}' for t in BASELINE
                      if counts[t] != base_counts[t])
-    print(f'  ✓ 生产 DB 与基线一致（无掉行、无孤儿、种子表逐字节全等）：{moved}')
-    print('    新增行已归因到真实用户生成，不是发版脚本写入')
+    print(f'  ✓ 生产 DB 与基线一致（无掉行、无孤儿、配置/账号表基线行与不可变列'
+          f'一致）：{moved}')
+    print('    新增行已逐行打印归因（用户/标的/后台运营的真实写入），不是发版脚本写入')
 PY
 }
 
@@ -357,9 +456,12 @@ plans 7'
   echo "  ✓ 数据基线自检通过：一致/增长放行，下降/缺表拦住"
 }
 
-#: 基线审计的回归护栏：构造「基线库 + 生产库」两对真实 sqlite 文件，断言
-#: ①逐行一致放行 ②只增行且可归因放行 ③掉一行拦住 ④种子表被改拦住
-#: ⑤新增行无 owner 拦住 ⑥引用链断链拦住。
+#: 基线审计的回归护栏：构造「基线库 + 生产库」两份真实 sqlite 文件，逐条断言
+#: 放行：①逐行一致 ②活动表只增行且可归因 ③用户登录一次（写 last_login_at 等）
+#: ④新增一条 instrument（symbols resolve）⑤管理员加精选 / 新增用户 / 改套餐名；
+#: 拦住：⑥掉一行 ⑦users 身份授权列被改 ⑧instrument 名称被改 ⑨新增行无 owner
+#: ⑩引用链断链。③④正是「整表 hash 全等」判据会把正常流量判红的两个写路径，
+#: 钉在自检里防止下次回归。
 self_test_db_audit() {
   local dir
   dir="$(mktemp -d)"
@@ -369,24 +471,36 @@ import sys
 
 out = sys.argv[1]
 SCHEMA = (
-    'create table instruments (id text primary key, name text)',
-    'create table watchlist (instrument_id text primary key)',
-    'create table users (id text primary key, username text)',
-    'create table plans (id text primary key, name text)',
+    'create table instruments (id text primary key, symbol text, name text, '
+    'market text, currency text, created_at text, updated_at text)',
+    'create table watchlist (instrument_id text primary key, sort_order integer, '
+    'pinned integer, added_at text)',
+    'create table users (id text primary key, username text, username_lc text, '
+    'role text, status text, quota_daily_limit integer, quota_deep_daily_limit integer, '
+    'invite_id text, created_by text, created_at text, display_name text, '
+    'password_hash text, password_changed_at text, must_change_password integer, '
+    'failed_logins integer, locked_until text, last_login_at text, last_login_ip text, '
+    'updated_at text)',
+    'create table plans (id text primary key, name text, updated_at text)',
     'create table runs (id text primary key, report_id text, created_by text, started_at text)',
     'create table reports (id text primary key, run_id text, created_by text, generated_at text)',
     'create table cost_ledger (id integer primary key, kind text, ref_id text, '
     'report_id text, user_id text, created_at text)',
 )
 
-def seed(path, reports, runs, costs, owner='u1', plan_name='免费版'):
+
+def seed(path, reports, runs, costs, owner='u1'):
     c = sqlite3.connect(path)
     for ddl in SCHEMA:
         c.execute(ddl)
-    c.execute("insert into instruments values ('US:NVDA','NVIDIA')")
-    c.execute("insert into watchlist values ('US:NVDA')")
-    c.execute("insert into users values ('u1','xdrshjr')")
-    c.execute('insert into plans values (?,?)', ('free', plan_name))
+    c.execute("insert into instruments values ('US:NVDA','NVDA','NVIDIA','US','USD',"
+              "'2026-11-01T00:00:00Z','2026-11-01T00:00:00Z')")
+    c.execute("insert into watchlist values ('US:NVDA',1,0,'2026-11-01T00:00:00Z')")
+    c.execute("insert into users values ('u1','xdrshjr','xdrshjr','root','active',"
+              "-1,-1,null,null,'2026-11-01T00:00:00Z','老张','scrypt$x',"
+              "'2026-11-01T00:00:00Z',0,0,null,'2026-11-02T00:00:00Z','10.0.0.1',"
+              "'2026-11-02T00:00:00Z')")
+    c.execute("insert into plans values ('free','免费版','2026-11-01T00:00:00Z')")
     for i in range(reports):
         c.execute('insert into runs values (?,?,?,?)',
                   (f'r{i}', f'p{i}', owner, f'2026-12-01T00:00:{i:02d}Z'))
@@ -402,23 +516,67 @@ def seed(path, reports, runs, costs, owner='u1', plan_name='免费版'):
     c.commit()
     c.close()
 
+
+def apply(path, *statements):
+    c = sqlite3.connect(path)
+    for statement in statements:
+        c.execute(statement)
+    c.commit()
+    c.close()
+
+
 # 小规模真实 sqlite（审计的计数判据来自「基线库 vs 生产库」两份文件本身，
 # 因此这套自检与生产行数无关，可重复、可离线）。
 seed(f'{out}/base.db', reports=3, runs=3, costs=2)
 seed(f'{out}/same.db', reports=3, runs=3, costs=2)
 seed(f'{out}/grown.db', reports=4, runs=4, costs=3)
 seed(f'{out}/shrunk.db', reports=2, runs=3, costs=2)
-seed(f'{out}/mutated.db', reports=3, runs=3, costs=2, plan_name='免费版X')
+
+# ③ 用户登录一次：user_service.record_login_success 会写的全部列。
+seed(f'{out}/login.db', reports=3, runs=3, costs=2)
+apply(f'{out}/login.db',
+      "update users set last_login_at='2026-12-25T00:26:32Z', "
+      "last_login_ip='203.0.113.0/24', failed_logins=0, locked_until=null, "
+      "updated_at='2026-12-25T00:26:32Z', display_name='老张2', "
+      "password_hash='scrypt$y', password_changed_at='2026-12-24T00:00:00Z', "
+      "must_change_password=1 where id='u1'")
+
+# ④ 用户解析新标的：symbol_resolver 会 insert 一条 instrument。
+seed(f'{out}/newinst.db', reports=3, runs=3, costs=2)
+apply(f'{out}/newinst.db',
+      "insert into instruments values ('US:SONY','SONY','Sony Group','US','USD',"
+      "'2026-12-24T01:00:00Z','2026-12-24T01:00:00Z')")
+
+# ⑤ 管理员加精选（watchlist insert）+ 新增账号 + 改套餐名（admin_billing PATCH）。
+seed(f'{out}/adminops.db', reports=3, runs=3, costs=2)
+apply(f'{out}/adminops.db',
+      "insert into instruments values ('US:SONY','SONY','Sony Group','US','USD',"
+      "'2026-12-24T01:00:00Z','2026-12-24T01:00:00Z')",
+      "insert into watchlist values ('US:SONY',5,1,'2026-12-24T01:00:00Z')",
+      "update watchlist set pinned=1, sort_order=9 where instrument_id='US:NVDA'",
+      "update plans set name='免费版X', updated_at='2026-12-24T01:00:00Z' where id='free'",
+      "insert into plans values ('pro','专业版','2026-12-24T01:00:00Z')",
+      "insert into users values ('u2','lisi','lisi','user','active',5,1,null,'u1',"
+      "'2026-12-24T01:00:00Z',null,'scrypt$z','2026-12-24T01:00:00Z',0,0,null,"
+      "'2026-12-24T01:00:00Z','203.0.113.0/24','2026-12-24T01:00:00Z')")
+
+# ⑦ users 的身份/授权列被改写 —— 仍然必须拦住。
+seed(f'{out}/rolerow.db', reports=3, runs=3, costs=2)
+apply(f'{out}/rolerow.db', "update users set role='user' where id='u1'")
+# ⑧ instrument 的名称被改写 —— 仍然必须拦住。
+seed(f'{out}/instmut.db', reports=3, runs=3, costs=2)
+apply(f'{out}/instmut.db', "update instruments set name='NVIDIA Corp' where id='US:NVDA'")
+# ⑨ 新增活动行无 owner / ⑩ 引用链断链。
 seed(f'{out}/orphan.db', reports=4, runs=4, costs=3, owner='ghost')
-seed(f'{out}/nofk.db', reports=4, runs=4, costs=3)
-c = sqlite3.connect(f'{out}/nofk.db')
-c.execute("update reports set run_id='missing' where id='p3'")
-c.commit()
-c.close()
+seed(f'{out}/nofk.db', reports=3, runs=3, costs=2)
+apply(f'{out}/nofk.db', "update reports set run_id='missing' where id='p2'")
 PY
   local pair rc name rest expect label
   for pair in "same:0:逐行一致放行" "grown:0:只增行且可归因放行" \
-              "shrunk:1:掉一行拦住" "mutated:1:种子表被改拦住" \
+              "login:0:用户登录一次后仍放行" "newinst:0:新增一条 instrument 后仍放行" \
+              "adminops:0:加精选/新增账号/改套餐后仍放行" \
+              "shrunk:1:掉一行拦住" "rolerow:1:users 授权列被改拦住" \
+              "instmut:1:instrument 名称被改拦住" \
               "orphan:1:新增行无 owner 拦住" "nofk:1:引用链断链拦住"; do
     name="${pair%%:*}"; rest="${pair#*:}"
     expect="${rest%%:*}"; label="${rest#*:}"
@@ -434,7 +592,8 @@ PY
     fi
   done
   rm -rf "$dir"
-  echo "  ✓ 基线审计自检通过：一致/增长放行，掉行/种子表被改/无归属/断链拦住"
+  echo "  ✓ 基线审计自检通过：一致/增长/登录/新增标的/后台运营放行；" \
+       "掉行/授权列被改/名称被改/无归属/断链拦住"
 }
 
 # ── 基线审计入口（`--db-audit`，只读；不重启、不落盘）──────────────────────────
