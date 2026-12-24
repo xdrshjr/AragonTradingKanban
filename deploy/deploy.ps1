@@ -184,7 +184,18 @@ try {
     $r = Invoke-WebRequest -Uri "https://$Domain/" -UseBasicParsing -TimeoutSec 20
     Ok "首页 $($r.StatusCode) ($([math]::Round($r.RawContentLength/1KB,1)) KB)"
     $h = Invoke-RestMethod -Uri "https://$Domain/api/v1/health" -TimeoutSec 20
-    Ok "health status=$($h.status) db=$($h.db)"
+    Ok "health status=$($h.status) db=$($h.db) commit=$($h.commit)"
+    # ★ 验收条款「health 的 commit 为本次新 HEAD 的短 SHA」在这里机器化：
+    #   只看 status/db 会让「VERSION 没写进去 / 写进了上一轮提交号」这类发版事故
+    #   以绿色通过。health 读的是 /opt/aragon-trading/VERSION，而它由本次
+    #   `--commit=$commit` 写入 —— 两者不等就说明线上跑的不是本次提交。
+    if ($h.status -ne 'ok' -or $h.db -ne 'ok') {
+        throw "health 不健康: status=$($h.status) db=$($h.db)"
+    }
+    if ("$($h.commit)" -ne "$commit") {
+        throw "health commit=$($h.commit) 与本次 HEAD $commit 不一致（VERSION 未落盘或线上跑的是旧版）"
+    }
+    Ok "commit 校验通过: $($h.commit)"
     $c = Invoke-RestMethod -Uri "https://$Domain/api/v1/capabilities" -TimeoutSec 30
     Ok "agentMode=$($c.agentMode) canStructured=$($c.aragon.canStructured) degraded=$($c.aragon.degradedReason)"
     if ($r.Content -notmatch 'Aragon Research Terminal') { Warn '页面标题没匹配到，检查 web 产物' }
