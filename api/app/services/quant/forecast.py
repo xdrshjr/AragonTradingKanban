@@ -4,13 +4,19 @@
 抽样只用 `random.Random.random()`（Mersenne Twister 的稳定序列），所以同一份行情逐字节
 得到同一份 `facts.forecast`；这也是 `create_or_reuse_version` 内容去重仍然有效的前提。
 
-引擎是**中性漂移**（对数收益期望为 0）：它回答“分布在哪、到某价的概率多大”，不带方向观点；
+引擎默认是**中性漂移**（对数收益期望为 0）：它回答“分布在哪、到某价的概率多大”，不带方向观点；
 方向性只通过融合层的情景倾斜表达（`fusion.py`），且那里不改写目标价。
+
+`build_forecast(..., drift=...)` 允许调用方注入一个**受限**的年化对数漂移（默认 `0.0`，
+绝对值封顶 `DRIFT_CAP = 0.25`）。漂移把同一批模拟路径整体平移，使上涨概率不再恒落在
+50% 附近；它**不是**方向承诺，也**不改写** `rating.targetPrice`（RV-1）。`drift == 0.0`
+时抽样序列与历史中性行为逐位一致（确定性不受影响）。
 """
 
 from __future__ import annotations
 
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 from hashlib import blake2b
 from random import Random
@@ -42,8 +48,151 @@ CALIB_WELL_RANGE = (65.0, 92.0)
 #: 模拟终值的一个分位，绝不另起一条 RNG 路径。
 CALIB_LEVELS = (95, 80, 50)
 
+#: 年化对数漂移的硬封顶：任何融合评分映射出来的漂移都不许越过这个量级（RV-1 的“受限”）。
+DRIFT_CAP = 0.25
+#: 与 `perf_stats.TRADING_DAYS` 同值；本模块是纯 stdlib 单文件，不为一个常数 import 兄弟模块。
+TRADING_DAYS = 252
+#: 非零漂移的说明文字：非承诺、不改写目标价。写进 `facts.forecast.note`，渲染层原样引用
+#: （模板句不含数字，避免成为不可溯源的数字声明）。
+#: 句末**不带句号**：这串文字会被嵌进 quant.md 的句子里（「…，300 路径」）、
+#: 报告的图注与研报 digest 括号里，自带句号会拼出「。，」「。；」这种病句。
+DRIFT_NOTE = (
+    "方向性漂移由证据融合评分映射并封顶，仅用于分布定位，非承诺；"
+    "不构成方向观点，也不改写评级与目标价"
+)
+
 QUANTILES = (("p5", 0.05), ("p10", 0.10), ("p25", 0.25), ("p50", 0.50),
              ("p75", 0.75), ("p90", 0.90), ("p95", 0.95))
+
+#: 名义覆盖率 → `facts.calibration` 里的覆盖字段名（唯一映射，`render_md` 与报告据此取数）。
+#: 顺序即 `CALIB_LEVELS` 的顺序；增删层只改这里 + `CALIB_LEVELS` 两处。
+CALIB_COVER_KEYS: dict[int, str] = {95: "cover95", 80: "cover80", 50: "cover50"}
+#: 各层对应的分位区间文字（95 → P2.5–P97.5 / 80 → P10–P90 / 50 → P25–P75）。
+CALIB_INTERVAL_TEXT: dict[int, str] = {
+    95: "P2.5 至 P97.5", 80: "P10 至 P90", 50: "P25 至 P75",
+}
+#: 各层的理论覆盖率文字（报告校准表用；与 `CALIB_LEVELS` 一一对应）。
+CALIB_NOMINAL_TEXT: dict[int, str] = {
+    95: "理论值约九成五", 80: "理论值约八成", 50: "理论值约五成",
+}
+#: 新口径之前的层集合：老报告（及测试夹具）只有两层，渲染时**不许**补出 95% 层，
+#: 否则读者会看到一个从未被检验过的分层覆盖率。
+LEGACY_CALIB_LEVELS: tuple[int, ...] = (80, 50)
+#: 覆盖率低于这个权重覆盖率（%）时，融合评分不足以支撑方向性漂移，一律按中性处理
+#: （与 `fusion.build_scenario` 的 `WATCH_COVERAGE` 同口径）。
+MIN_DRIFT_COVERAGE = 50.0
+#: 校准层映射的自检哨兵：`CALIB_LEVELS` 与三个字段名必须一一对应（`test_quality_v2` 守着）。
+CALIB_LAYER_KEYS: tuple[str, ...] = tuple(CALIB_COVER_KEYS[level] for level in CALIB_LEVELS)
+
+
+def _is_consumable_layer(row: object) -> bool:
+    """`calibrate()` 存下的 `layers` 行能不能被两个渲染器直接消费。
+
+    两个消费方（`render_md._calibration_part` 读 `coverKey`，`outlook_blocks.
+    _calibration_rows` 读 `interval` / `nominal`）都是**按名索引**的，所以缺键或缺
+    关系的行会抛 `KeyError`。存下来的行因此必须自洽：层是登记过的、`coverKey` 与层
+    一致、两条文字都是字符串。任一不满足就退回按 `levels` 现算，而不是让渲染崩掉。
+    """
+    if not isinstance(row, Mapping):
+        return False
+    level = row.get("level")
+    if isinstance(level, bool) or not isinstance(level, int) or level not in CALIB_COVER_KEYS:
+        return False
+    return (
+        row.get("coverKey") == CALIB_COVER_KEYS[level]
+        and isinstance(row.get("interval"), str)
+        and isinstance(row.get("nominal"), str)
+    )
+
+
+def calib_layers(levels: object = None) -> list[dict[str, object]]:
+    """把 `levels`（名义覆盖率列表）翻译成校准层的描述清单。
+
+    映射是**唯一真源**：`95→cover95 / 80→cover80 / 50→cover50`，与 `CALIB_LEVELS`
+    一一对应。只接受 `CALIB_COVER_KEYS` 里登记过、且**确实被检验过**的层——
+    `levels` 缺省或空（老报告与夹具只有 `cover80/cover50`）时退回 `LEGACY_CALIB_LEVELS`，
+    绝不凭空多出一个从未被检验的 95% 层。未知层级被忽略。
+
+    Args:
+        levels: `facts.calibration.levels`；畸形输入按缺省处理。
+
+    Returns:
+        按 `CALIB_LEVELS` 顺序排列的清单，每项
+        `{"level": 95, "coverKey": "cover95", "interval": "P2.5 至 P97.5",
+        "nominal": "理论值约九成五"}`。
+    """
+    # 畸形输入（标量、字符串、映射）按缺省处理：直接迭代会在 `levels=95` 上抛
+    # `TypeError`，与上面「畸形输入按缺省处理」的契约相悖。
+    items = levels if isinstance(levels, (list, tuple, set, frozenset)) else ()
+    given = [
+        value for value in items
+        if isinstance(value, int) and not isinstance(value, bool)
+    ]
+    wanted = set(given) if given else set(LEGACY_CALIB_LEVELS)
+    return [
+        {
+            "level": level,
+            "coverKey": CALIB_COVER_KEYS[level],
+            "interval": CALIB_INTERVAL_TEXT[level],
+            "nominal": CALIB_NOMINAL_TEXT[level],
+        }
+        for level in CALIB_LEVELS
+        if level in wanted and level in CALIB_COVER_KEYS
+    ]
+
+
+def calibration_layers(calibration: object) -> list[dict[str, object]]:
+    """`facts.calibration` → 校准层清单（图省事的消费入口）。
+
+    优先用 `calibrate()` 写进 facts 的 `layers`（层文字与覆盖键都在那里，数字可溯源），
+    否则按 `levels` 现算。两条路的层集合语义相同：老报告两层、新口径三层。存下来的行
+    必须**逐行自洽**（见 `_is_consumable_layer`）；否则按 `levels` 现算——渲染器按名
+    索引这些键，畸形行会让 quant.md 与报告校准表直接抛 `KeyError`。
+    """
+    if isinstance(calibration, Mapping):
+        layers = calibration.get("layers")
+        if isinstance(layers, list) and layers and all(_is_consumable_layer(row) for row in layers):
+            return [dict(row) for row in layers]
+        return calib_layers(calibration.get("levels"))
+    return calib_layers(None)
+
+
+def _clamp_drift(drift: object) -> float:
+    """把外部传入的年化对数漂移收敛到 `[-DRIFT_CAP, DRIFT_CAP]`；非数值按 0 处理。"""
+    if isinstance(drift, bool) or not isinstance(drift, (int, float)):
+        return 0.0
+    value = float(drift)
+    if not math.isfinite(value):
+        return 0.0
+    return max(-DRIFT_CAP, min(DRIFT_CAP, value))
+
+
+def drift_from_score(score: object, coverage: object = None, *, cap: float = DRIFT_CAP) -> float:
+    """融合评分 → 受限年化对数漂移（`±2` 映射到 `±cap`，权重覆盖不足时归零）。
+
+    这是“让 `pUp` 不再恒 47–50%”的唯一入口：分数越高，分布整体上移得越多，但永远
+    不超过 `cap`（默认为 `DRIFT_CAP`）。**它不产生目标价**，也不写回评级（RV-1）。
+
+    Args:
+        score: `fusion["score"]`，理论区间 `[-2, 2]`；非数值或非有限值返回 0.0。
+        coverage: `fusion["coverage"]`（%）；数值且低于 `MIN_DRIFT_COVERAGE` 时返回 0.0。
+        cap: 允许的绝对上限（年化对数漂移）。
+
+    Returns:
+        年化对数漂移（保留 4 位小数），符号与分数一致。
+    """
+    if isinstance(score, bool) or not isinstance(score, (int, float)):
+        return 0.0
+    value = float(score)
+    if not math.isfinite(value):
+        return 0.0
+    if (
+        isinstance(coverage, (int, float))
+        and not isinstance(coverage, bool)
+        and float(coverage) < MIN_DRIFT_COVERAGE
+    ):
+        return 0.0
+    return round(_clamp_drift(value / 2.0 * cap), 4)
 
 
 @dataclass(slots=True)
@@ -106,11 +255,23 @@ class Simulation:
     trough: dict[int, list[float]]
 
 
-def simulate(state: GarchState, paths: int, steps: list[int], seed: int) -> Simulation:
-    """蒙特卡洛：`steps` 为升序的正整数记录点；每条路径依次消费 `random()`。"""
+def simulate(state: GarchState, paths: int, steps: list[int], seed: int, *,
+             drift: float = 0.0) -> Simulation:
+    """蒙特卡洛：`steps` 为升序的正整数记录点；每条路径依次消费 `random()`。
+
+    Args:
+        state: `fit_state` 得到的 GARCH 状态。
+        paths: 路径条数。
+        steps: 升序正整数记录点。
+        seed: `make_seed` 生成的种子。
+        drift: 年化对数漂移（默认 `0.0` ⇒ 中性）。每日增量是 `drift / TRADING_DAYS`，
+            直接累加进累计对数收益，**不消费额外的随机数** —— 因此同一 seed 下
+            `drift == 0.0` 的路径序列与引入漂移之前逐位相同。
+    """
     rnd = Random(seed).random
     pool_z, pool_gain = state.pool_z, state.pool_gain
     size, cap, omega, sqrt = len(pool_z), state.variance_cap, state.omega, math.sqrt
+    step_drift = drift / TRADING_DAYS if drift else 0.0
     terminal: dict[int, list[float]] = {s: [] for s in steps}
     peak: dict[int, list[float]] = {s: [] for s in steps}
     trough: dict[int, list[float]] = {s: [] for s in steps}
@@ -119,7 +280,7 @@ def simulate(state: GarchState, paths: int, steps: list[int], seed: int) -> Simu
         for step in steps:
             for _k in range(step - done):
                 j = int(rnd() * size)
-                cumulative += sqrt(variance) * pool_z[j]
+                cumulative += sqrt(variance) * pool_z[j] + step_drift
                 variance = omega + variance * pool_gain[j]
                 if variance > cap:
                     variance = cap
@@ -198,18 +359,21 @@ def _sigma_annual(state: GarchState) -> float:
     return round(math.sqrt(252.0 * state.variance_next) * 100.0, 1)
 
 
-def _drift_warning(sim: Simulation) -> bool:
-    """零漂移的实现自检：路径对数收益均值不应偏离 0 超过 3 个标准误。
+def _drift_warning(sim: Simulation, drift: float = 0.0) -> bool:
+    """实现自检：路径对数收益均值不应偏离**预期**（0 或注入的受限漂移）超过 3 个标准误。
 
     spec 写的是“P50 偏离 S0”，但经验残差池有偏度时中位数本来就不在 0（均值为 0 的偏态分布），
-    用它会常态误报；检验均值才等价于“有没有偷偷引入漂移”。
+    用它会常态误报；检验均值才等价于“有没有偷偷引入漂移”。`drift` 非零时预期均值是
+    `drift · step / TRADING_DAYS`，所以这条守卫测的是「实现有没有多推了/少推了」，
+    而不是把**已经声明**的漂移当成 bug。
     """
     for step in sim.steps:
         values = sim.terminal[step]
         n = len(values)
+        expected = drift * (step / TRADING_DAYS)
         mean = sum(values) / n
         sd = math.sqrt(sum((x - mean) ** 2 for x in values) / (n - 1)) if n > 1 else 0.0
-        if sd > 0 and abs(mean) > 3.0 * sd / math.sqrt(n):
+        if sd > 0 and abs(mean - expected) > 3.0 * sd / math.sqrt(n):
             return True
     return False
 
@@ -233,11 +397,28 @@ def _flat_forecast(s0: float, paths: int, seed: int, short: bool) -> dict:
 
 
 def build_forecast(closes: list[float], *, symbol: str, last_date: str,
-                   paths: int, version: str) -> dict | None:
-    """主预测：返回 `{"forecast", "ladder", "fan"}`；收盘价不足 `MIN_CLOSES` 时返回 None。"""
+                   paths: int, version: str, drift: float = 0.0) -> dict | None:
+    """主预测：返回 `{"forecast", "ladder", "fan"}`；收盘价不足 `MIN_CLOSES` 时返回 None。
+
+    Args:
+        closes: 收盘序列（升序）。
+        symbol: 标的代码（进入种子）。
+        last_date: 最后交易日（进入种子）。
+        paths: 模拟路径数。
+        version: 量化包版本（进入种子）。
+        drift: 年化对数漂移，默认 `0.0`（中性）。传入值会被 `_clamp_drift` 封顶到
+            `±DRIFT_CAP`；`0.0` 时所有输出与引入该参数之前逐位一致（内容去重不变）。
+
+    Returns:
+        `{"forecast", "ladder", "fan"}`；非零 `drift` 时 `forecast.drift` 记下实际生效的
+        漂移（便于溯源）、`forecast.note` 写 `DRIFT_NOTE`（非承诺、不改写目标价），
+        `drift == 0.0` 时两者都不出现。**退化为常数分布**（`_flat_forecast`，序列方差为 0）
+        的分支不消费漂移，因此也不写 `drift` / `note`——那里没有任何分布可平移。
+    """
     window = closes[-MAX_WINDOW:]
     if len(window) < MIN_CLOSES:
         return None
+    effective_drift = _clamp_drift(drift)
     s0 = window[-1]
     seed = make_seed(symbol, last_date, version, paths)
     short = len(window) < SHORT_HISTORY
@@ -245,13 +426,18 @@ def build_forecast(closes: list[float], *, symbol: str, last_date: str,
     if state is None:
         return _flat_forecast(s0, paths, seed, short)
     steps = sorted({*FAN_STEPS[1:], *(h for h, _ in HORIZONS)})
-    sim = simulate(state, paths, steps, seed)
-    facts = {
+    sim = simulate(state, paths, steps, seed, drift=effective_drift)
+    facts: dict = {
         "method": "FHS-GARCH(1,1)", "paths": paths, "seed": seed, "s0": round(s0, 2),
         "sigmaAnnual": _sigma_annual(state), "shortHistory": short,
-        "driftWarning": _drift_warning(sim),
+        "driftWarning": _drift_warning(sim, effective_drift),
         "horizons": [_horizon_facts(sim, s0, h, label) for h, label in HORIZONS],
     }
+    # 新字段一律可选且显式给默认值：`drift=0.0` 时不写 `note`，既有消费者的输出逐字节不变；
+    # 只有真正带方向性漂移的包才多这两行。
+    if effective_drift != 0.0:
+        facts["drift"] = effective_drift
+        facts["note"] = DRIFT_NOTE
     return {"forecast": facts, "ladder": _ladder_facts(sim, s0, 126), "fan": _fan_facts(sim, s0)}
 
 
@@ -291,7 +477,16 @@ def _verdict(cover80: float) -> tuple[str, str]:
 
 
 def calibrate(closes: list[float], *, symbol: str, last_date: str, version: str) -> dict:
-    """在该标的自己的历史上滚动检验 P10-P90 / P25-P75 的真实覆盖率。"""
+    """在该标的自己的历史上滚动检验 P2.5-P97.5 / P10-P90 / P25-P75 的真实覆盖率。
+
+    三层共用同一次 `simulate`（`_origin_hits`），只是对同一批终值取不同分位，
+    因此只多花两个分位计算、不增加随机路径。
+
+    Returns:
+        `{status, h, origins, levels, layers, cover95, cover80, cover50, verdict, text}`。
+        `layers` 是 `CALIB_LEVELS → 覆盖字段` 的映射清单（`calib_layers` 生成），渲染层
+        据此逐层写文字，绝不按下标硬取（标签与字段错位正是本轮的 P0）。
+    """
     window = closes[-MAX_WINDOW:]
     results: list[tuple[bool, bool, bool]] = []
     for origin in calibration_origins(len(window)):
@@ -299,7 +494,10 @@ def calibrate(closes: list[float], *, symbol: str, last_date: str, version: str)
         hit = _origin_hits(window, origin, seed)
         if hit is not None:
             results.append(hit)
-    base = {"h": CALIB_H, "origins": len(results), "levels": list(CALIB_LEVELS)}
+    base = {
+        "h": CALIB_H, "origins": len(results), "levels": list(CALIB_LEVELS),
+        "layers": calib_layers(list(CALIB_LEVELS)),
+    }
     if len(results) < CALIB_MIN_ORIGINS:
         return {"status": "insufficient", **base, "cover95": None, "cover80": None,
                 "cover50": None, "verdict": None, "text": "样本不足，不判断"}

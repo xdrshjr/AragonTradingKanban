@@ -53,6 +53,28 @@ const ReportDigest = dynamic(() => import('./ReportDigest').then((module) => mod
   loading: () => null,
 });
 
+/**
+ * WP reading：阅读工具条（查找 + 排版偏好 + 位置记忆）、选中追问入口、批注坞桩。
+ *
+ * 三个都是 `next/dynamic` 懒加载 —— `/[symbol]` 首屏 JS 只剩几 kB 余量
+ * （`scripts/check-bundle.mjs` 250 kB 门禁），而它们只有正在读长文的人才用得到。
+ * 外层 `loading: () => null`：不给首屏加占位骨架，避免「先出现再消失」。
+ */
+const ReadingControls = dynamic(
+  () => import('./ReadingControls').then((module) => module.ReadingControls),
+  { ssr: false, loading: () => null },
+);
+
+const SelectionAsk = dynamic(
+  () => import('./SelectionAsk').then((module) => module.SelectionAsk),
+  { ssr: false, loading: () => null },
+);
+
+const AnnotationDock = dynamic(
+  () => import('./annotations/AnnotationDock').then((module) => module.AnnotationDock),
+  { ssr: false, loading: () => null },
+);
+
 /** `?view=` — `tabs` is the pre-v5 behaviour and stays the default (no regression). */
 export type ReadingMode = 'tabs' | 'full';
 
@@ -196,9 +218,13 @@ export function ReportPanel(props: ReportPanelProps) {
   );
 
   // Reset the section tab when the report changes.
+  //
+  // 滚动位置归零/恢复**不在这里做**：阅读位置记忆住 `lib/readingPrefs`，由
+  // `ReadingControls`（tabs 视图）与 `ReadingView`（full 视图）各自按
+  // `reportId + view` 恢复。这里若再 `scrollTo(0)`，父级 effect 跑在子级之后，
+  // 会把刚恢复的位置清零 —— 这正是"刷新后位置丢了"的成因之一。
   useEffect(() => {
     setActiveSection('all');
-    scrollRef.current?.scrollTo({ top: 0 });
   }, [detail?.report.id]);
 
   const visibleSections =
@@ -264,9 +290,15 @@ export function ReportPanel(props: ReportPanelProps) {
   }, [highlightBlockId, activeSection]);
 
   // Deep link (`?section=&block=`): open the right tab and jump once, on arrival.
+  //
+  // 滚动所有权在这里：先**同步**归零（换报告 / 换深链不能把上一份的位置留下），
+  // 再排 60ms 的 `scrollIntoView` 落到目标块。`ReadingControls` 是懒加载的、常常
+  // 晚于这 60ms 挂载，所以它绝不能再碰 `scrollTop`（否则深链刚落到的位置被清回顶部）。
   useEffect(() => {
     if (!initialSection && !initialBlockId) return;
     if (initialSection) setActiveSection(initialSection);
+    // 归零在这里同步做完：`?section=` 只换 tab，`?block=` 还要等 60ms 落点。
+    if (scrollRef.current) scrollRef.current.scrollTop = 0;
     if (!initialBlockId) return;
     setHighlightBlockId(initialBlockId);
     const timer = setTimeout(() => {
@@ -368,7 +400,18 @@ export function ReportPanel(props: ReportPanelProps) {
         ) : null}
       </div>
 
-      <div data-print="full" ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
+      {/* WP reading：阅读工具条（查找 / 排版偏好 / tabs 阅读位置记忆）。
+          懒加载，所以首屏不付它的字节；放在 `.report-top` 之外，页头高度预算
+          （`workspace.spec.ts` 的 55% 断言）一行不变。 */}
+      <ReadingControls
+        targetRef={scrollRef}
+        reportId={detail.report.id}
+        view={view}
+        deepLinkActive={Boolean(initialSection || initialBlockId)}
+        className="border-b border-[var(--border-subtle)]"
+      />
+
+      <div data-print="full" data-report-scroll="" ref={scrollRef} className="min-h-0 flex-1 overflow-y-auto">
         {view === 'full' && summary ? (
           /* ★v6 G2b：换容器不换渲染器 —— 全文视图复用同一个 `ReportRenderer`（O-7）。 */
           <ReadingView
@@ -392,10 +435,16 @@ export function ReportPanel(props: ReportPanelProps) {
             activeSection={activeSection}
             onNavigate={navigateSection}
           />
+          {/* WP reading ①：正文子树按报告身份整体重新挂载。切换版本时旧 DOM
+              （含查找高亮的 `<mark>` 与拆分出来的文本分段）随旧版本一起卸载、新
+              DOM 干净挂载 —— 不在 React 已就地改写的文本节点上拆/并文本，否则
+              旧正文片段会被拼回新段落。换版本后 `ReadingControls` 的 resetKey
+              effect 会在新 DOM 上重算命中。 */}
           <article
+            key={detail.report.id}
             id="report-body"
             tabIndex={-1}
-            className="min-w-0 flex-1 max-w-[820px] px-5 py-4 outline-none"
+            className="report-measure min-w-0 flex-1 px-5 py-4 outline-none"
             data-print="full"
           >
           <div className="mb-4">
@@ -535,6 +584,21 @@ export function ReportPanel(props: ReportPanelProps) {
       ) : null}
 
       <SourceDrawer sources={sources} />
+
+      {/* WP reading ④：选中正文文字后浮出「追问选中片段」入口（portal 到 body）。 */}
+      {summary ? (
+        <SelectionAsk reportId={summary.id} containerRef={scrollRef} />
+      ) : null}
+
+      {/* `annotation-dock` 契约：WP reading 只挂桩（返回 null），真实实现由
+          annotations 工作包填入；props 名称与类型是契约，不得改动。 */}
+      {summary ? (
+        <AnnotationDock
+          reportId={summary.id}
+          activeBlockId={highlightBlockId}
+          onJumpToBlock={jumpToBlockById}
+        />
+      ) : null}
     </section>
   );
 }

@@ -185,9 +185,11 @@ class Settings(BaseSettings):
     report_pro_event_study_min_n: int = Field(default=5, ge=2, le=30)
     #: 量化增值计算总预算（秒）。超时按优先级裁剪：保留 regime/scenarios，牺牲 sensitivity。
     report_pro_backtest_budget_sec: int = Field(default=45, ge=5, le=600)
-    #: 机构级数据域（资金面/同业/宏观）的总超时（秒）。它们是阻塞网络 IO，
-    #: 实测单域可达 28s；超时即放弃整块载荷并降级为 8 章报告，绝不拖累主链路。
-    report_pro_timeout_sec: int = Field(default=6, ge=1, le=120)
+    #: 机构级数据域（资金面/同业/宏观）**每域**的超时（秒）。它们是阻塞网络 IO，
+    #: 实测单域可达 28s；三个域并发执行、各自独立计时，因此整块载荷的墙钟上限约为
+    #: 这个值而不是它的三倍。默认 25 是为了让 `depthLevel=2` 的 12 章真正可达
+    #: （6s 在实测下必超时 ⇒ 档位永远停在 1）。超时即该域 `None`，对应章出 callout。
+    report_pro_timeout_sec: int = Field(default=25, ge=1, le=120)
 
     # ── ★本轮：分析深度与预测可信度（spec §6.2）─────────────────────
     #: 关闭后不产出校准块（旧实例可关掉噪声）。

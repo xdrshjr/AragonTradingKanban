@@ -39,6 +39,8 @@ RISK_LEVELS = ("P0", "P1")
 #: 六条判定式的 id（顺序即报告里的展示顺序）。文案与接地登记共用这一份真源：
 #: 分叉会让「已通过 N 项」的 N 与真正跑过的检查数对不上。
 AUDIT_RULES: tuple[str, ...] = ("C-1", "C-2", "C-3", "C-4", "C-5", "C-6")
+#: RV-1 的「只标不改」尾注：任何涉及目标价/评级的提示都追加这句，绝不改写评级与目标价。
+MARK_ONLY_SUFFIX = "；仅标注，不改写评级与目标价"
 
 
 def _finite(value: Any) -> float | None:
@@ -107,7 +109,8 @@ def _check_target_range(target: float | None, by_key: Mapping[str, Mapping]) -> 
         return None
     return _findings(
         "TARGET_OUT_OF_RANGE", "P0",
-        f"执行摘要目标价 {target:.2f} 不在基准与乐观目标区间 {low:.2f}～{high:.2f} 之内",
+        f"执行摘要目标价 {target:.2f} 不在基准与乐观目标区间 {low:.2f}～{high:.2f} 之内"
+        + MARK_ONLY_SUFFIX,
     )
 
 

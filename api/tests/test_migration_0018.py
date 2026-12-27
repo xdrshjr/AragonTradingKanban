@@ -137,5 +137,5 @@ def test_downgrade_is_a_documented_noop(migrated) -> None:  # noqa: ANN001
 
 def test_the_chain_has_one_head() -> None:
     script = ScriptDirectory.from_config(_config_for("sqlite://"))
-    assert script.get_heads() == ["0018_symbol_placeholder_cleanup"]
+    assert script.get_heads() == ["0019_report_annotations"]
     assert script.get_revision("0018_symbol_placeholder_cleanup").down_revision == "0017_report_professional"

@@ -257,12 +257,15 @@ def test_pending_routes_are_only_the_me_and_admin_families() -> None:
     #   orders×3、settings×2）。
     # ★§28.10.4（迭代 2）：151 → 153，+2 条 = `GET /billing/orders/{order_id}/pay-params`
     # 与 `GET /billing/balance`。后台**零新路由**（PATCH 只收紧校验、overview 只加字段）。
+    # *WP annotations（§6）：156 → 160，+4 条批注路由（GET/POST
+    # `/reports/{report_id}/annotations`、PATCH/DELETE `/annotations/{id}`），
+    # 全部复用 `report.manage_own`，不新增权限词。
     # ★迭代 3（workflow-entry-visibility §11.5.1）：153 → 156，+3 条 =
     # `GET /workflows/effective`（report.generate）、
     # `GET /reports/{report_id}/workflow-outline`（report.manage_own）、
     # `GET /admin/workflows/health`（admin.workflow.manage）。
-    assert len(POLICIES) == 156
-    # 156 条（153 + 迭代 3 的 3 条）。
+    assert len(POLICIES) == 160
+    # 160 条（153 + 迭代 3 的 3 条 + WP annotations 的 4 条）。
     # `/admin` 74 条；`/billing` 独立一族 16 条（13 用户侧 + 3 回调）。
     families = {"me": 4, "admin": 74, "auth": 14, "billing": 16}
     for family, expected in families.items():

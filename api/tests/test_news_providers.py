@@ -389,8 +389,13 @@ def test_cache_expiry() -> None:
 
 
 def test_synthetic_source_is_flagged_demo_end_to_end(monkeypatch: pytest.MonkeyPatch) -> None:
+    # `SyntheticProvider.news` 的 `published_at` 是相对**真实当前时刻**生成的，写死的
+    # `AS_OF`（2026-11-25）在日期推进后会把合成行整体挤出 30 天窗口 ⇒ 包退化成
+    # `no_data`、`demo` 为 False。这里用真实 as_of，语义（合成源 ⇒ demo、不进融合）不变。
     _install(monkeypatch, _FakeRegistry(SyntheticProvider().news("600519.SH", 60, 0), source="synthetic"))
-    pack = _build()
+    pack = asyncio.run(
+        news_pkg.build_news_pack("600519.SH", market="CN", as_of=datetime.now(UTC)),
+    )
     assert pack.snapshot["demo"] is True and pack.snapshot["fusion"] is False
 
 

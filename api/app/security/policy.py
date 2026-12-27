@@ -98,6 +98,37 @@ _api(
     "report.generate",
     public_note="与生成共用的唯一解析入口；enabled=0 也 200；钉 Cache-Control: private, no-store",
 )
+# -- annotations (WP annotations, 4 routes; permission stays report.manage_own) --
+# Four routes reuse `report.manage_own`; **no new permission word** (`contracts/
+# permissions.json` is untouched). Object rules live in
+# `services/annotation_service.py`: someone else's report or someone else's
+# annotation is the same 404 as "does not exist" (no existence leak); annotations
+# are private to their author, admins do not bypass. Guest is 401 from `enforce()`.
+_ANN = "report.manage_own"
+_api(
+    "GET",
+    "/reports/{report_id}/annotations",
+    _ANN,
+    object_rule="拥有者 或 report.manage_any；只返回本人的行；否则 404（不泄露存在性）",
+)
+_api(
+    "POST",
+    "/reports/{report_id}/annotations",
+    _ANN,
+    object_rule="同 GET；body {blockId, kind, quote?, body?} → 201",
+)
+_api(
+    "PATCH",
+    "/annotations/{annotation_id}",
+    _ANN,
+    object_rule="仅本人书写的批注；他人 → 404（管理员也不越过）",
+)
+_api(
+    "DELETE",
+    "/annotations/{annotation_id}",
+    _ANN,
+    object_rule="同 PATCH",
+)
 _api("GET", "/reports/{report_id}/export", "export.read", rate="guest.export")
 _api(
     "POST",

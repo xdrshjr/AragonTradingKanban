@@ -18,7 +18,15 @@ from . import forecast_eval as forecast_eval_mod
 from . import fusion as fusion_mod
 from . import ledger as ledger_mod
 from . import robustness as robustness_mod
-from .forecast import ALPHA, BETA, HORIZONS, MIN_CLOSES, build_forecast, calibrate
+from .forecast import (
+    ALPHA,
+    BETA,
+    HORIZONS,
+    MIN_CLOSES,
+    build_forecast,
+    calibrate,
+    drift_from_score,
+)
 
 logger = logging.getLogger("aragon.quant")
 
@@ -272,7 +280,13 @@ def _pro_facts_for(
 def build_quant_pack(*, instrument: Mapping, bars: Sequence[BarRow], snapshot: Mapping,
                      news: Mapping | None, prior_ledgers: Sequence[Mapping] | None,
                      paths: int = 3000) -> dict:
-    """纯函数：同一份行情 + 资讯 + 上期 ledger ⇒ 逐字节相同的结果（AC-RD-17）。"""
+    """纯函数：同一份行情 + 资讯 + 上期 ledger ⇒ 逐字节相同的结果（AC-RD-17）。
+
+    预测在**融合之后**计算：先由 `fusion.build_fusion` 得到综合评分，再把评分映射成
+    受限年化对数漂移（`forecast.drift_from_score`，上限 `±forecast.DRIFT_CAP`）传给
+    `build_forecast`。这样 `pUp` 不再恒落在 47–50%——但漂移被封顶且只用于分布定位，
+    不改写 `rating.targetPrice`（RV-1）。融合评分本身不依赖预测，重排不改变其输入。
+    """
     inputs = _inputs(instrument, bars, snapshot)
     if len(bars) < MIN_CLOSES:
         return _short_pack(inputs, news, paths)
@@ -281,12 +295,13 @@ def build_quant_pack(*, instrument: Mapping, bars: Sequence[BarRow], snapshot: M
     dates = [_session_date(b.ts, market).isoformat() for b in bars]
     technical = _load_technical()(bars, market=market, symbol=instrument.get("symbol"),
                                   name=instrument.get("name"))
-    predicted = build_forecast(closes, symbol=instrument["symbol"], last_date=last,
-                               paths=paths, version=VERSION)
-    forecast = predicted["forecast"]
-    calibration = calibrate(closes, symbol=instrument["symbol"], last_date=last, version=VERSION)
     fusion = fusion_mod.build_fusion(snapshot, tech=technical.get("tech"),
                                      backtest=technical.get("backtest"), news=news)
+    drift = drift_from_score(fusion.get("score"), fusion.get("coverage"))
+    predicted = build_forecast(closes, symbol=instrument["symbol"], last_date=last,
+                               paths=paths, version=VERSION, drift=drift)
+    forecast = predicted["forecast"]
+    calibration = calibrate(closes, symbol=instrument["symbol"], last_date=last, version=VERSION)
     scenario = fusion_mod.build_scenario(fusion, forecast["horizons"][-1], forecast["s0"])
     ledger = ledger_mod.build_ledger(forecast, last, prior_ledgers, dates, closes)
     facts = {

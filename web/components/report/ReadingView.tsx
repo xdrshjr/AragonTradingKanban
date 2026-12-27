@@ -6,6 +6,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { blockIdOf } from '@/lib/blocks';
 import { cn } from '@/lib/cn';
 import { copy, fill } from '@/lib/copy';
+import {
+  attachScrollMemory,
+  restoreScrollPosition,
+} from '@/lib/readingPrefs';
 import type { Block, GroundingQuality, ReportDoc, Section } from '@/lib/types';
 
 import { ReportOutline } from './ReportOutline';
@@ -218,12 +222,29 @@ export function ReadingView({
     target.focus(FOCUS_OPTIONS);
   }, [outlineItems, reportId, tocButtonRef]);
 
-  /** 换报告：滚动归零，进度重新算（不能把上一份的进度留在新报告上）。 */
+  /**
+   * 换报告：恢复按 `reportId + view('full')` 记住的阅读位置（WP reading ③）。
+   *
+   * 深链优先：带 `?section` / `?block` 时（`activeSectionId` / `highlightBlockId`
+   * 由 `ReportPanel` 从 URL 透传）不恢复旧位置，下面两个深链 effect 会自己定位。
+   * 没有记忆位置时归零 —— 不能把上一份报告的滚动位置留在新报告上。
+   */
+  const deepLinkRef = useRef(false);
+  deepLinkRef.current = Boolean(activeSectionId || highlightBlockId);
+
   useEffect(() => {
     const scroller = scrollRef.current;
     if (!scroller) return;
-    scroller.scrollTop = 0;
+    if (deepLinkRef.current) scroller.scrollTop = 0;
+    else restoreScrollPosition(scroller, reportId, 'full');
     setProgress(0);
+  }, [reportId]);
+
+  /** 滚动位置记忆（full 视图）：节流写盘，卸载/换报告时落最后一份。 */
+  useEffect(() => {
+    const scroller = scrollRef.current;
+    if (!scroller) return;
+    return attachScrollMemory(scroller, reportId, 'full');
   }, [reportId]);
 
   /** 外部（深链 / URL）指定当前章时跟随；滚动高亮随后可以接管。 */
@@ -382,8 +403,18 @@ export function ReadingView({
         />
       </div>
 
-      <div data-print="full" ref={scrollRef} onScroll={handleScroll} className="min-h-0 flex-1 overflow-y-auto">
-        <div data-print="full" className="mx-auto flex w-full max-w-[900px] items-start gap-4 px-4 pb-8 pt-4">
+      {/* WP reading ①：全文视图同样按报告身份整体重新挂载滚动容器与正文子树。
+          切版本时旧 DOM（含查找高亮的 `<mark>` 与拆分分段）整体卸载，不在 React
+          已就地改写的文本节点上拆/并文本 —— 避免旧正文片段被拼回新段落。 */}
+      <div
+        key={reportId}
+        data-print="full"
+        data-report-scroll="full"
+        ref={scrollRef}
+        onScroll={handleScroll}
+        className="min-h-0 flex-1 overflow-y-auto"
+      >
+        <div data-print="full" className="report-reading-shell mx-auto flex w-full items-start gap-4 px-4 pb-8 pt-4">
           <ReportOutline
             ref={outlineRef}
             sections={sections}

@@ -255,11 +255,17 @@ def test_schema_bytes_and_sha1_come_from_the_real_file(capability_client) -> Non
     三条断言，一条比一条强：
     1. 两个字段存在（它们不在的话，界面上那一行就会是空的）；
     2. `schemaSha1` 与 `report_validator.schema_sha1()` **相等**（同一份实现，不是两份副本）；
-    3. 数值就是今天的真源：**18,162 B**、sha1 前缀 `e3deedccf9b9`。schema 真的变了而
+    3. 数值就是今天的真源：**18,057 B**、sha1 前缀 `9909fdb28811`。schema 真的变了而
        这条没跟着改，它就会红——那正是我们要的：“口径变了必须说出来”。
 
-    ★本轮（spec §16.6）：真源从 18,412 B 变为 18,162 B。新增了 `sections.maxItems 12`、
-    `matrix` / `execSummary` 两个块型与 `chart.kind=equity`，同时把序列化改为 `indent=1`
+    ★v16（BUG report-schema-polarity-enum / 方案 E）：真源从 18,162 B 收窄为 **18,057 B**
+    ——`$defs.metric` 移除与 `polarity` 语义重复的 `tone` 之后少了 105 B，
+    与 `tests/test_schema_budget.py::test_current_schema_budget`（`budget.bytes == 18057`）
+    必须是同一个数；两处对不上正是本用例曾经变红的原因。
+    `tests/test_quality_v2.py::test_schema_snapshot_assertions_agree_with_the_real_file`
+    把两处断言与磁盘真源互校，防止再次分叉。
+    （spec §16.6 旧记录：真源 18,412 → 18,162 B，新增 `sections.maxItems 12`、
+    `matrix` / `execSummary` 两个块型与 `chart.kind=equity`，并把序列化改为 `indent=1`）
     并为新块省掉了与 Pydantic 重复的长度约束——净效果是**体积略降**，
     因为 `prompt + system + schema` 的最坏组合预算是 31,744 B 的硬约束。
     """
@@ -274,8 +280,8 @@ def test_schema_bytes_and_sha1_come_from_the_real_file(capability_client) -> Non
     source = (get_settings().schemas_dir / "report_doc.schema.json").read_bytes()
     assert schema["bytes"] == len(source), f"应报 {len(source)} B，实报 {schema['bytes']} B"
     # 真源的今天：不是「一个大致合理的数」，而是一份可重算的快照。
-    assert len(source) == 18_162
-    assert report_validator.schema_sha1() == "e3deedccf9b9"
+    assert len(source) == 18_057
+    assert report_validator.schema_sha1() == "9909fdb28811"
 
 
 def test_aragon_payload_carries_the_loop_facts(capability_client) -> None:

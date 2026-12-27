@@ -114,6 +114,51 @@ def _grade(score: int) -> str:
     return "moderate" if score == 1 else "weak"
 
 
+def _facts_of(snapshot: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
+    """从 run 快照里取出 `quant.facts`；不是映射即视为缺位。"""
+    quant = (snapshot or {}).get("quant")
+    facts = quant.get("facts") if isinstance(quant, Mapping) else None
+    return facts if isinstance(facts, Mapping) else None
+
+
+def _sub_mapping(facts: Mapping[str, Any], key: str) -> Mapping[str, Any]:
+    """取一个必须是映射的子字段，缺位或类型不对时给空映射（旧形状兼容）。"""
+    value = facts.get(key)
+    return value if isinstance(value, Mapping) else {}
+
+
+def _calibration_of(facts: Mapping[str, Any]) -> Mapping[str, Any]:
+    """校准块：优先 `calibrationDepth`（三层新形状），回落旧 `calibration`。"""
+    depth = facts.get("calibrationDepth")
+    return depth if isinstance(depth, Mapping) else _sub_mapping(facts, "calibration")
+
+
+def _thresholds(event_study: Mapping[str, Any],
+                calibration: Mapping[str, Any]) -> tuple[float, float]:
+    """事件样本与复盘样本的门槛，各走自己的回退链。"""
+    event_need = _threshold(
+        event_study.get("minN"), "report_pro_event_study_min_n",
+        "app.services.quant.event_study", "DEFAULT_MIN_N", 5,
+    )
+    review_need = _threshold(
+        calibration.get("minSamples"), "report_min_reviews",
+        "app.services.quant.calibration", "MIN_REVIEWS", 8,
+    )
+    return event_need, review_need
+
+
+def _gap_text(event_ok: bool, review_ok: bool, event_samples: float | None,
+              review_samples: float | None, event_need: float,
+              review_need: float) -> list[str]:
+    """只给未达标的样本写缺口句：缺什么、缺多少都要写出来。"""
+    gaps: list[str] = []
+    if not event_ok:
+        gaps.append(f"事件样本 n={int(event_samples or 0)} < {int(event_need)}")
+    if not review_ok:
+        gaps.append(f"复盘样本 n={int(review_samples or 0)} < {int(review_need)}")
+    return gaps
+
+
 def grade_evidence_strength(snapshot: Mapping[str, Any] | None) -> dict[str, Any]:
     """对「量化结论」整体给出一个分级与可读缺口清单。
 
@@ -127,53 +172,33 @@ def grade_evidence_strength(snapshot: Mapping[str, Any] | None) -> dict[str, Any
     Raises:
         无。字段缺位只影响计分，不抛。
     """
-    quant = (snapshot or {}).get("quant")
-    facts = quant.get("facts") if isinstance(quant, Mapping) else None
-    if not isinstance(facts, Mapping):
+    facts = _facts_of(snapshot)
+    if facts is None:
         return {
             "available": False, "grade": None, "score": 0, "gaps": [],
             "parts": {}, "reason": "量化事实缺位，未做可信度分级",
         }
-    tech = facts.get("tech") if isinstance(facts.get("tech"), Mapping) else {}
-    fusion = facts.get("fusion") if isinstance(facts.get("fusion"), Mapping) else {}
-    depth = facts.get("calibrationDepth")
-    calibration = depth if isinstance(depth, Mapping) else (
-        facts.get("calibration") if isinstance(facts.get("calibration"), Mapping) else {}
-    )
-    event_study = facts.get("eventStudy") if isinstance(facts.get("eventStudy"), Mapping) else {}
-
-    event_samples = _finite(event_study.get("events"))
-    review_samples = _finite(calibration.get("samples"))
-    event_need = _threshold(
-        event_study.get("minN"), "report_pro_event_study_min_n",
-        "app.services.quant.event_study", "DEFAULT_MIN_N", 5,
-    )
-    review_need = _threshold(
-        calibration.get("minSamples"), "report_min_reviews",
-        "app.services.quant.calibration", "MIN_REVIEWS", 8,
-    )
+    tech, fusion = _sub_mapping(facts, "tech"), _sub_mapping(facts, "fusion")
+    calibration = _calibration_of(facts)
+    event_study = _sub_mapping(facts, "eventStudy")
+    event_samples, review_samples = _finite(event_study.get("events")), _finite(calibration.get("samples"))
+    event_need, review_need = _thresholds(event_study, calibration)
     event_ok = _sample_score(event_samples, event_need) == 1
     review_ok = _sample_score(review_samples, review_need) == 1
-
     parts = {
         "samples": int(event_ok) + int(review_ok),
         "alignment": _alignment_score(tech, fusion),
         "calibration": _calibration_score(calibration),
     }
     raw = sum(parts.values())
-    sample_ok = event_ok and review_ok
     # 样本未达标最高只能到「中」：否则零样本靠 alignment+calibration 会拿到 strong。
-    score = raw if sample_ok else min(raw, 1)
-    gaps: list[str] = []
-    if not event_ok:
-        gaps.append(f"事件样本 n={int(event_samples or 0)} < {int(event_need)}")
-    if not review_ok:
-        gaps.append(f"复盘样本 n={int(review_samples or 0)} < {int(review_need)}")
+    score = raw if (event_ok and review_ok) else min(raw, 1)
     grade = _grade(score)
     return {
-        "available": True, "grade": grade, "score": score, "gaps": gaps,
-        "parts": parts,
-        "gradeText": GRADE_TEXT[grade], "reason": None,
+        "available": True, "grade": grade, "score": score,
+        "gaps": _gap_text(event_ok, review_ok, event_samples, review_samples,
+                          event_need, review_need),
+        "parts": parts, "gradeText": GRADE_TEXT[grade], "reason": None,
     }
 
 

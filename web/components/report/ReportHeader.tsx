@@ -12,13 +12,7 @@ import type { ReportDetail } from '@/lib/types';
 import { GenerateButton } from '../generation/GenerateButton';
 import { Badge, Tag } from '../ui/Badge';
 import { IconButton } from '../ui/Button';
-import { DegradeBadge } from './DegradeBadge';
-import { DiffBadge } from './DiffBadge';
-import { HistoricalBanner } from './HistoricalBanner';
 import type { ReadingMode, ReportPanelProps } from './ReportPanel';
-import { ShareButton } from './ShareButton';
-import { VersionSwitcher } from './VersionSwitcher';
-import { WorkflowMeta } from './WorkflowMeta';
 
 /**
  * ★v6 G1：可信度徽标只在**这份报告真的有 `quality.grounding`** 时才需要，
@@ -39,6 +33,44 @@ const TrustBadge = dynamic(() => import('./TrustBadge').then((module) => module.
  */
 const ShareFromUrlDialog = dynamic(
   () => import('./ShareFromUrlDialog').then((module) => module.ShareFromUrlDialog),
+  { ssr: false, loading: () => null },
+);
+
+/**
+ * ★首屏预算：报告头里的低频控件同样按需加载。
+ *
+ * `VersionSwitcher` / `WorkflowMeta` / `ShareButton` / `DiffBadge` / `DegradeBadge` /
+ * `HistoricalBanner` **都不在每份报告的必经渲染路径上**：
+ * 版本切换器与分享按钮是交互控件、工作流胶囊只在报告带 `quality.workflow` 时出现、
+ * 差异徽标只在有 `diffCount` 时出现、降级徽标只在 `status === 'degraded'` 时出现、
+ * 历史横幅只在看旧版本时出现。
+ *
+ * 静态 import 会让 `/[symbol]` 首屏为「读者可能不会点的控件」付字节；
+ * 与 `TrustBadge` / `SalvageNotice` 同一条判据（`check-bundle.mjs` 250 kB 门禁）。
+ * `loading: () => null`：不新增占位骨架，避免控件「先出现再消失」。
+ */
+const VersionSwitcher = dynamic(
+  () => import('./VersionSwitcher').then((module) => module.VersionSwitcher),
+  { ssr: false, loading: () => null },
+);
+const WorkflowMeta = dynamic(
+  () => import('./WorkflowMeta').then((module) => module.WorkflowMeta),
+  { ssr: false, loading: () => null },
+);
+const ShareButton = dynamic(
+  () => import('./ShareButton').then((module) => module.ShareButton),
+  { ssr: false, loading: () => null },
+);
+const DiffBadge = dynamic(
+  () => import('./DiffBadge').then((module) => module.DiffBadge),
+  { ssr: false, loading: () => null },
+);
+const DegradeBadge = dynamic(
+  () => import('./DegradeBadge').then((module) => module.DegradeBadge),
+  { ssr: false, loading: () => null },
+);
+const HistoricalBanner = dynamic(
+  () => import('./HistoricalBanner').then((module) => module.HistoricalBanner),
   { ssr: false, loading: () => null },
 );
 

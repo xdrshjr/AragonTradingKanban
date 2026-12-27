@@ -6,7 +6,9 @@ import { createPortal } from 'react-dom';
 
 import { copy, fill } from '@/lib/copy';
 import { askDeepBlockedCopy } from '@/lib/copy.ask';
+import { readerCopy } from '@/lib/copy.reader';
 import { useReturnFocus } from '@/lib/focus';
+import { useUiStore } from '@/lib/store';
 
 import { Button, IconButton } from '../ui/Button';
 import { AskComposer, AskModePicker } from './AskComposer';
@@ -56,6 +58,34 @@ export function AskPanel(props: AskPanelProps) {
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const fallbackTrigger = useRef<HTMLElement | null>(null);
   const close = useCallback(() => onOpenChange(false), [onOpenChange]);
+  /**
+   * 选中正文 → 预填片段（WP reading ④）。片段只进输入框，**不会自动发送**。
+   *
+   * `token` 守卫保证同一条预填只消费一次（`conversation.setDraft` 是
+   * `useState` setter，重复 set 同值没副作用，但 focus 会被反复抢走）。
+   * 片段属于另一份报告时直接丢弃：`ReportAssistant` 按 reportId 重挂
+   * `AskPanel`，把 A 版的片段写进 B 版的草稿是错位。
+   */
+  const askPrefill = useUiStore((state) => state.askPrefill);
+  const consumeAskPrefill = useUiStore((state) => state.consumeAskPrefill);
+  const lastPrefillToken = useRef(0);
+  const setDraft = conversation.setDraft;
+  useEffect(() => {
+    if (!askPrefill) return;
+    if (askPrefill.reportId !== reportId) {
+      consumeAskPrefill();
+      return;
+    }
+    if (lastPrefillToken.current === askPrefill.token) return;
+    lastPrefillToken.current = askPrefill.token;
+    const draft = fill(readerCopy.selectionAsk.prefillTemplate, {
+      snippet: askPrefill.snippet,
+    });
+    const limit = Math.min(4000, Math.max(1, questionMaxChars));
+    setDraft(Array.from(draft).slice(0, limit).join(''));
+    consumeAskPrefill();
+    inputRef.current?.focus({ preventScroll: true });
+  }, [askPrefill, consumeAskPrefill, questionMaxChars, reportId, setDraft]);
   useReturnFocus(props.triggerRef ?? fallbackTrigger, open, close, {
     handleEscape: false, returnFocus: props.returnFocus ?? true,
   });

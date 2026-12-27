@@ -96,7 +96,7 @@ describe('ReportRenderer · 机构级块', () => {
     expect(screen.getByRole('img', { name: /权益/ })).toHaveAccessibleName(/最大回撤/);
   });
 
-  it('普通折线图不受影响（没有走 equity 分支）', () => {
+  it('普通折线图不受影响（没有走 equity 分支）', async () => {
     const line: Block = {
       type: 'chart',
       chart: {
@@ -108,7 +108,7 @@ describe('ReportRenderer · 机构级块', () => {
     };
     render(<ReportRenderer blocks={[line]} sources={SOURCES} />);
     expect(screen.queryByTestId('equity-chart')).not.toBeInTheDocument();
-    expect(screen.getByRole('img', { name: /近 5 日收盘/ })).toBeInTheDocument();
+    expect(await screen.findByRole('img', { name: /近 5 日收盘/ })).toBeInTheDocument();
   });
 
   it('未知块降级路径**保持不变**：标签卡片，且不影响其它块', async () => {
@@ -140,7 +140,7 @@ describe('ReportRenderer · 机构级块', () => {
     expect(container.querySelector('#block-technicals-3')).not.toBeNull();
   });
 
-  it('scenario 块走概率条版本（证伪条件缺省时不出折叠入口）', () => {
+  it('scenario 块走概率条版本（证伪条件缺省时不出折叠入口）', async () => {
     const scenario: Block = {
       type: 'scenario',
       scenarios: [
@@ -150,12 +150,12 @@ describe('ReportRenderer · 机构级块', () => {
       ],
     };
     render(<ReportRenderer blocks={[scenario]} sources={SOURCES} />);
-    expect(screen.getByTestId('scenario-table')).toBeInTheDocument();
-    expect(screen.getByText('悲观')).toBeInTheDocument();
-    expect(screen.getByText('1,980.00')).toBeInTheDocument();
-    expect(screen.getByText('55%')).toBeInTheDocument();
+    expect(await screen.findByTestId('scenario-table')).toBeInTheDocument();
+    expect(await screen.findByText('悲观')).toBeInTheDocument();
+    expect(await screen.findByText('1,980.00')).toBeInTheDocument();
+    expect(await screen.findByText('55%')).toBeInTheDocument();
     // 概率条宽度 = prob（条只是冗余编码，数字在旁边）。
-    const bar = screen.getByTestId('scenario-bar-base');
+    const bar = await screen.findByTestId('scenario-bar-base');
     expect(bar).toHaveStyle({ width: '55%' });
     expect(bar).toHaveAttribute('data-prob', '0.55');
     // `invalidators` 传不过来（schema 里没有这个字段）⇒ 不渲染折叠入口，

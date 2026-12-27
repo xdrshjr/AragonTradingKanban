@@ -9,6 +9,10 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
+from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FuturesTimeoutError
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
 from pathlib import Path
@@ -143,11 +147,136 @@ def professional_enabled() -> bool:
     return int(getattr(get_settings(), "report_depth_level", 1)) >= 2
 
 
+#: 三个机构级数据域（并发执行，互不阻塞）。
+PRO_DOMAINS: tuple[str, ...] = ("flows", "peers", "macro")
+#: 载荷里始终存在的键：缺位域给 `None`，消费端据此出 callout（不靠「键缺席」判缺）。
+PRO_DOMAIN_KEYS: tuple[str, ...] = ("flows", "sentiment", "rotation", "peers", "macro")
+#: 外层兜底比单域超时多等的秒数：三域并行后整块墙钟 ≈ 单域超时，外层只防线程池卡死。
+PRO_OUTER_GRACE_SEC = 3.0
+
+
+def _network_data_allowed() -> bool:
+    """配置的数据源链里是否有**非 synthetic** 的提供者（`DATA_PROVIDERS` 闸门）。
+
+    机构级三域（资金面 / 同业 / 宏观）读的是与行情同一批外部接口，因此必须服从同一个
+    闸门。过去三域直接 `import akshare`，绕过了 `DATA_PROVIDERS`：在离线演示与测试
+    （`DATA_PROVIDERS=synthetic`）里它们照样发起外网调用，每个流水线用例实打实等满一次
+    `report_pro_timeout_sec`（默认 25s），整套测试因此被拖到十几分钟以上，离线环境还会
+    拿到本不该出现的「部分可得」噪声。链里只剩 `synthetic` 时三域直接 `None`：
+    载荷结构不变、档位仍为 2，各章按既有 callout 语义说明不可得。
+
+    Returns:
+        `True` 表示链中存在真实数据源（线上默认 `akshare,yfinance,synthetic`）；
+        配置读不到时保守返回 `True`，保持线上行为不变。
+    """
+    try:
+        chain = get_settings().provider_chain
+    except Exception:  # noqa: BLE001 - 配置读不到时按线上行为放行
+        return True
+    return any(name != "synthetic" for name in chain)
+
+
+def _with_own_session(name: str, symbol: str, loader: Callable[[Session | None], Any]) -> Any:
+    """在**当前线程**里自建 `SessionLocal`、调用 `loader(session)`、用完即关。
+
+    SQLAlchemy 的 `Session` 与绑定它的 ORM 实例不能跨线程（实测报
+    `Instance is not bound to a Session`），所以每个数据域都必须自己开关会话，
+    不能共用调用方的那个。会话拿不到时传 `None`：子模块已按「无缓存可用」降级。
+    """
+    own: Session | None = None
+    try:
+        from ..db import SessionLocal
+
+        own = SessionLocal()
+    except Exception as exc:  # noqa: BLE001 - 拿不到会话时降级为「无缓存可用」，不是失败
+        logger.warning("professional %s session unavailable symbol=%s: %s", name, symbol, exc)
+    try:
+        return loader(own)
+    finally:
+        if own is not None:
+            own.close()
+
+
+def _domain_loaders(
+    *, symbol: str, market: str, sector: str, snapshot: Mapping[str, Any],
+    bars: list[BarRow],
+) -> dict[str, Callable[[Session | None], dict[str, Any]]]:
+    """三个域的调用闭包：入参只有 `session`，其余都是进线程前的纯数据。"""
+
+    def flows(session: Session | None) -> dict[str, Any]:
+        from . import flow
+
+        payload = flow.build_flows(
+            symbol, bars, market=market, industry=sector, session=session,
+        )
+        if not isinstance(payload, dict):
+            return {"flows": None, "sentiment": None, "rotation": None}
+        # `build_flows` 把三项并进同一返回体；这里拆开是因为 `professional`
+        # 与 `flows_blocks` 各自按不同粒度读取（章级 vs 指标级）。
+        return {
+            "flows": payload,
+            "sentiment": payload.get("sentiment"),
+            "rotation": payload.get("rotation"),
+        }
+
+    def peers(session: Session | None) -> dict[str, Any]:
+        from . import fundamentals
+
+        packed = fundamentals.build_fundamentals(symbol, market=market, session=session)
+        return {"peers": packed.get("peers") if isinstance(packed, dict) else None}
+
+    def macro(session: Session | None) -> dict[str, Any]:
+        del session  # 宏观只读快照与日线；会话仍按「每域独立」开好再关，口径一致
+        from . import macro as macro_mod
+
+        return {"macro": macro_mod.build_macro_context(snapshot, bars, industry=sector)}
+
+    return {"flows": flows, "peers": peers, "macro": macro}
+
+
+def _run_domains(
+    loaders: Mapping[str, Callable[[Session | None], Any]], *, symbol: str, budget: float,
+) -> dict[str, Any]:
+    """三域**并行**执行，每域独立 `SessionLocal`、独立超时；失败/超时只让该域 `None`。
+
+    并行是必要的：`report_pro_timeout_sec` 是**每域**预算，串行时整块墙钟是它的三倍，
+    6s 时代实测必超时 ⇒ 档位永远停在 1（12 章不可达）。并发后墙钟 ≈ 单域超时。
+
+    Args:
+        loaders: 域 → 只接受 `session` 的调用闭包。
+        symbol: 标的代码（日志定位用）。
+        budget: 每域超时（秒）。
+
+    Returns:
+        域 → 结果（`None` 表示该域不可得）。从不抛。
+    """
+    results: dict[str, Any] = {name: None for name in PRO_DOMAINS}
+    deadline = time.perf_counter() + budget
+    executor = ThreadPoolExecutor(max_workers=len(PRO_DOMAINS), thread_name_prefix="pro")
+    try:
+        futures = {
+            name: executor.submit(_with_own_session, name, symbol, loader)
+            for name, loader in loaders.items()
+        }
+        for name, future in futures.items():
+            try:
+                results[name] = future.result(timeout=max(0.0, deadline - time.perf_counter()))
+            except FuturesTimeoutError:
+                future.cancel()
+                logger.warning("professional %s timed out after %.1fs symbol=%s", name, budget, symbol)
+            except Exception as exc:  # noqa: BLE001 - 单域失败只让该章降级
+                logger.warning("professional %s failed symbol=%s: %s", name, symbol, exc)
+    finally:
+        # 不等待仍在网络里阻塞的线程：它们只影响自己的域，不能拖住整条 run。
+        executor.shutdown(wait=False, cancel_futures=True)
+    return results
+
+
 def build_professional_payload(
     instrument: Instrument,
     snapshot: dict[str, Any],
     bars: list[BarRow],
-    session: Session,
+    session: Session | None = None,
 ) -> dict[str, Any] | None:
     """装配 `snapshot["professional"]`（spec §4.1 / §8 / §9 / §10 的四个数据域）。
 
@@ -157,77 +286,58 @@ def build_professional_payload(
     本轮评审实测：全仓只有读取、没有写入 ⇒ 整个机构级特性在生产里不可达
     （`depthLevel` 恒为 1，12 章永不生成）。这个函数就是那个缺失的写入点。
 
-    **线程边界**：四个数据域是阻塞 IO（akshare / 数据库），必须在
-    `asyncio.to_thread` 里跑；但 SQLAlchemy 的 `Session` 与绑定它的 ORM 实例
-    **不能跨线程**（实测报 `Instance is not bound to a Session`）。因此这里
-    只收纯数据（symbol / market / sector），线程内用 `SessionLocal()` 自建会话，
-    用完即关。
+    **线程边界**：三个数据域是阻塞 IO（akshare / 数据库）。本函数只读取标量
+    （symbol / market / sector）后就把纯数据交出去；每个域在自己的线程里用
+    `SessionLocal()` 自建会话、用完即关——Session 与 ORM 实例不跨线程。
 
-    四个域各自独立降级（子模块内部已 `永不抛`），因此这里只兜最后一层：
-    任一域失败 ⇒ 该域 `None`，由对应章出 callout 并计入 `professionalCoverage.missing`。
+    **并发与超时**：三域并行，各自有独立超时（`report_pro_timeout_sec`，默认 25s）。
+    任一域失败或超时只让该域为 `None`，由对应章出 callout 并计入
+    `professionalCoverage.missing`；整块载荷仍然返回，于是 `depthLevel=2` 可达。
 
     Args:
         instrument: 标的 ORM 实例；**只在本线程内读取标量字段**后即不再触碰。
         snapshot: 行情快照（纯 dict）。
         bars: 日线列表（纯数据）。
-        session: 调用方会话；仅用于判断「是否已有可用会话」的兼容位，不跨线程使用。
+        session: 兼容保留位（旧调用方会传）；**从不跨线程使用**，可为 `None`。
 
     Returns:
         `{"flows", "sentiment", "rotation", "peers", "macro", "enable_flows",
-        "enable_peers", "enable_macro"}`；总闸关闭时返回 `None`
-        （此时档位停在 1，仍是完整的 8 章报告）。
+        "enable_peers", "enable_macro"}`（缺位域的值为 `None`）；总闸关闭时返回
+        `None`（此时档位停在 1，仍是完整的 8 章报告）。
     """
+    del session  # 每域各自开关会话；调用方会话不入线程
     if not professional_enabled():
         return None
     settings = get_settings()
-    # 只取标量，避免 ORM 实例逃逸到别处。
+    if not _network_data_allowed():
+        logger.info(
+            "professional domains skipped: DATA_PROVIDERS 无真实数据源 symbol=%s",
+            getattr(instrument, "symbol", "-"),
+        )
+        payload: dict[str, Any] = {key: None for key in PRO_DOMAIN_KEYS}
+        for key in ("enable_flows", "enable_peers", "enable_macro"):
+            payload[key] = bool(getattr(settings, f"report_pro_{key}", True))
+        return payload
+    # 只取标量，避免 ORM 实例逃逸到别的线程。
     symbol = str(instrument.symbol)
     market = str(instrument.market or "")
-    sector = instrument.sector
-    payload: dict[str, Any] = {}
-    own_session = None
-    try:
-        from ..db import SessionLocal
-
-        own_session = SessionLocal()
-    except Exception as exc:  # noqa: BLE001 - 拿不到会话时降级为「无缓存可用」，不是失败
-        logger.warning("professional session unavailable symbol=%s: %s", symbol, exc)
-    try:
-        try:
-            from . import flow
-
-            flows = flow.build_flows(
-                symbol, bars, market=market, industry=sector, session=own_session,
-            )
-            # `build_flows` 把三项并进同一返回体；这里拆开是因为 `professional`
-            # 与 `flows_blocks` 各自按不同粒度读取（章级 vs 指标级）。
-            payload["flows"] = flows
-            payload["sentiment"] = flows.get("sentiment") if isinstance(flows, dict) else None
-            payload["rotation"] = flows.get("rotation") if isinstance(flows, dict) else None
-        except Exception as exc:  # noqa: BLE001 - 资金面失败只让该章降级
-            logger.warning("professional flows failed symbol=%s: %s", symbol, exc)
-        try:
-            from . import fundamentals
-
-            packed = fundamentals.build_fundamentals(symbol, market=market, session=own_session)
-            payload["peers"] = packed.get("peers") if isinstance(packed, dict) else None
-        except Exception as exc:  # noqa: BLE001 - 同业失败只让该章降级
-            logger.warning("professional peers failed symbol=%s: %s", symbol, exc)
-        try:
-            from . import macro
-
-            payload["macro"] = macro.build_macro_context(snapshot, bars, industry=sector)
-        except Exception as exc:  # noqa: BLE001 - 宏观失败只让该章降级
-            logger.warning("professional macro failed symbol=%s: %s", symbol, exc)
-    finally:
-        if own_session is not None:
-            own_session.close()
+    sector = str(instrument.sector or "")
+    budget = float(getattr(settings, "report_pro_timeout_sec", 25))
+    loaders = _domain_loaders(
+        symbol=symbol, market=market, sector=sector, snapshot=snapshot, bars=bars,
+    )
+    results = _run_domains(loaders, symbol=symbol, budget=budget)
+    payload: dict[str, Any] = {key: None for key in PRO_DOMAIN_KEYS}
+    for name in PRO_DOMAINS:
+        chunk = results.get(name)
+        if isinstance(chunk, dict):
+            payload.update(chunk)
     # 键名必须与消费端 `professional._is_enabled()` 的读取键一致（snake_case）：
     # 写成驼峰会让 `_professional(snapshot).get(key)` 取不到，开关静默失效。
     payload["enable_flows"] = bool(getattr(settings, "report_pro_enable_flows", True))
     payload["enable_peers"] = bool(getattr(settings, "report_pro_enable_peers", True))
     payload["enable_macro"] = bool(getattr(settings, "report_pro_enable_macro", True))
-    if not any(payload.get(key) for key in ("flows", "peers", "macro")):
+    if not any(payload.get(key) for key in PRO_DOMAINS):
         # 三个域全不可得：仍返回载荷（章要出 callout 并计缺），但档位由
         # `snapshot_depth_level` 的判据决定——这里保留 `dict` 以暴露真实缺口。
         logger.info("professional domains all unavailable symbol=%s", symbol)
@@ -284,14 +394,21 @@ async def attach_depth(
     # `build_snapshot` 上，会把整条 run 拖到测试/请求超时之外，让原本
     # 十几秒完成的生成变成「trial 一直 running」。所以给它一个**硬上限**：
     # 超时即放弃整块载荷（档位停在 1，仍是完整的 8 章报告），绝不拖累主链路。
-    budget = float(getattr(get_settings(), "report_pro_timeout_sec", 6))
+    #
+    # ★本轮修复（WP-quality ③）：三个域已经在 `_run_domains` 里**并行**、每域独立
+    # `SessionLocal` 与独立超时（`report_pro_timeout_sec`，默认 25s 由 6s 上调）。
+    # 外层 `wait_for` 的语义因此从「整块预算」变成「整块兜底」：它只防线程池卡死，
+    # 比单域预算多等 `PRO_OUTER_GRACE_SEC`。默认 6s 时实测三域串行必超时 ⇒ 档位永远
+    # 停在 1、12 章永不可达；慢域现在只让自己那一章降级，其余章照常成立。
+    budget = float(getattr(get_settings(), "report_pro_timeout_sec", 25))
+    outer = budget + PRO_OUTER_GRACE_SEC if professional_enabled() else budget
     try:
         professional = await asyncio.wait_for(
             asyncio.to_thread(build_professional_payload, instrument, snapshot, bars, session),
-            timeout=budget,
+            timeout=outer,
         )
     except TimeoutError:
-        logger.warning("professional payload timed out after %.1fs; 降级为 8 章", budget)
+        logger.warning("professional payload timed out after %.1fs; 降级为 8 章", outer)
         professional = None
     except Exception as exc:  # noqa: BLE001 - 机构级数据域失败永远不使 run 失败
         logger.warning("professional payload failed: %s", exc)

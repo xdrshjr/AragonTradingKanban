@@ -31,13 +31,41 @@
 ```bash
 ssh -i ~/.ssh/inkclaw.pem root@47.82.166.177
 
-/opt/aragon-trading/ops/status.sh          # 一眼看全：服务/端口/健康/引擎/数据/证书
+/opt/aragon-trading/ops/status.sh          # 一眼看全：服务/端口/健康/引擎/数据/备份/cron/证书
+/opt/aragon-trading/ops/smoke.sh           # 只读冒烟（4 项，任一失败退出码非 0）
 /opt/aragon-trading/ops/logs.sh api 200    # API 最近 200 行
 /opt/aragon-trading/ops/logs.sh web follow # 实时跟随 web 日志
 /opt/aragon-trading/ops/logs.sh nginx-err  # nginx 错误日志
 ```
 
 `status.sh` 的「认证与安全」一节（v15）会打印 `auth: enforced|open`（取自**运行中的进程**，不是 `.env`）、`trust_proxy: 1`、`cookie_secure: 1`、root 是否仍是默认口令。上线检查清单：`auth: enforced`、`trust_proxy: 1`、root 口令已更换。写路由与运维读路由（`/cost`、`/schedules`、`/agent/probe`、`capabilities` 全量）现在需要 `API_TOKEN`（service 凭据）：`deploy/remote/*.sh` 已自动读取环境变量或 `/opt/aragon-trading/.env`，且**绝不**把它发往 `http://`。忘记 root 密码：`sudo -u aragon /opt/aragon-trading/api/.venv/bin/python -m app.cli reset-root-password`（在 `/opt/aragon-trading/api` 下执行，见仓库根 README）。
+
+`status.sh` 的「备份与定时任务」一节（本轮新增）打印：最近一份备份的**时间与年龄**
+（超过 `BACKUP_MAX_AGE_HOURS`，默认 36 h，就标 `[✗]`）、备份目录名与份数、最新那份
+备份库的 `PRAGMA integrity_check` 结果，以及 `/etc/cron.d/aragon-trading-backup`
+是否存在、是否恰好一条备份行、命令行里有没有 `flock`、cron/crond 守护进程是否在跑。
+「健康检查」一节覆盖 api `:8000`、web `:3000`、公网首页与 `/api/v1/health`，以及
+nginx（`is-active` + `nginx -t` + 443 监听）。最后一行给出「N 项异常」的结论。
+`status.sh` 是只读诊断，始终退出 0；真正的非零门禁是 `ops/smoke.sh`。
+
+### 只读冒烟（`ops/smoke.sh`）
+
+```bash
+bash /opt/aragon-trading/ops/smoke.sh                       # 默认打 https://aragontrading.online
+bash /opt/aragon-trading/ops/smoke.sh --base https://aragontrading.online --timeout 15
+SMOKE_BASE=http://127.0.0.1:3000 bash /opt/aragon-trading/ops/smoke.sh   # 本机直连 web
+```
+
+四项断言，**任一项失败退出码非 0**（可以直接当发版或巡检脚本的判据）：
+
+1. `GET /api/v1/health` —— 200 且响应里 `status=ok`、`db=ok`（顺带打印 `commit`）；
+2. `GET /` —— 200 且响应体 ≥ 512 字节（空壳页面不算过；品牌文案没匹配到只是提醒）；
+3. `GET /pricing` —— 200 且响应体 ≥ 512 字节；
+4. `GET /api/v1/capabilities` —— 200 且是合法 JSON、含 `agentMode` 与 `aragon` 对象。
+
+脚本**不读也不发送 `API_TOKEN`**：这四条都在公开读面上（`/health`、`/capabilities`
+在 `policy.py` 里是 `public`，`/` 与 `/pricing` 是页面路由），少一处凭据传递就少一处
+泄露面。全部只发 `GET`，不写任何文件、不重启任何服务。
 
 | 操作 | 命令 |
 | --- | --- |
@@ -46,7 +74,8 @@ ssh -i ~/.ssh/inkclaw.pem root@47.82.166.177
 | 重载 nginx | `nginx -t && systemctl reload nginx` |
 | 看实时日志 | `journalctl -u aragon-trading-api -f` |
 | 手动备份 | `bash /opt/aragon-trading/ops/backup.sh 7` |
-| 重装 unit / nginx | `bash /opt/aragon-trading/ops/install.sh` |
+| 只读冒烟 | `bash /opt/aragon-trading/ops/smoke.sh` |
+| 重装 unit / nginx / cron | `bash /opt/aragon-trading/ops/install.sh` |
 
 ## 二、发版（本地一条命令）
 
@@ -60,6 +89,30 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\deploy.ps1
 `NEXT_PUBLIC_API_BASE=https://aragontrading.online` 本地 `next build` 并打包
 standalone 产物 → scp 两个包 → 远程跑 `ops/deploy.sh`（备份 → 解包 →
 `pip install -e .[data]` → `alembic upgrade head` → 重启 → 冒烟）。
+
+### 发版前配置闸门（`deploy.ps1` 的 0.5 步）
+
+打包/上传**之前**先读生产上的 `.env`（`/opt/aragon-trading/.env` 与
+`/opt/aragon-trading/api/.env`，后者覆盖前者，与 pydantic-settings 的读取顺序一致），
+断言两项并逐项打印结论：
+
+| 变量 | 必须 | 不满足时 |
+| --- | --- | --- |
+| `REPORT_DEPTH_LEVEL` | 显式等于 `2` | 中止发版：12 章会被静默退回 8 章（=1）或 5 章（=0） |
+| `QUANT_ENABLED` | 显式等于 `1` | 中止发版：八章总闸关掉会连资讯一起关掉 |
+
+判据是「**显式写了这个值**」：缺失、写错、被注释掉都算不通过——这两项的代码默认值
+恰好也是 2 / 1，所以"没写"在运行期看不出差别，一次紧急回退（`QUANT_ENABLED=0`）后
+忘了改回来会静默降级，这条闸门专门拦这一类。不满足时脚本 `throw` 终止，此时**什么都
+还没打包、没上传**，线上保持原样。
+
+想离线验一份 `.env`（不连 SSH、不构建、不碰生产）：
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\deploy\deploy.ps1 -EnvCheckFile .\.env.example
+```
+
+通过时退出码 0，不通过时退出码 1 并打印缺哪一项。
 
 > **为什么在本地构建前端**：这台服务器 2 vCPU / 3.4 GiB，`next build` 大概率 OOM，
 > 而且 `NEXT_PUBLIC_*` 是**构建期内联**的——在服务器上构建就得在服务器上放一份
@@ -162,14 +215,51 @@ tail -50 /var/log/nginx/aragon-trading.error.log
 
 ## 六、备份与恢复
 
+### 定时任务（`/etc/cron.d/aragon-trading-backup`）
+
+每天 03:30 的备份由 **`ops/install.sh` 幂等安装**，不要再手工 `crontab -e`：
+
 ```bash
-bash /opt/aragon-trading/ops/backup.sh 7      # 手动
-crontab -e                                    # 每天 03:30
-# 30 3 * * * /opt/aragon-trading/ops/backup.sh 7
+sudo bash /opt/aragon-trading/ops/install.sh     # 装/刷新 cron（连带 unit 与 nginx site）
+bash /opt/aragon-trading/ops/install.sh --self-test   # 只验 cron 幂等（不用 root，不碰 /etc）
+```
+
+装出来的 `/etc/cron.d/aragon-trading-backup` 是**整份重写**（不是往 crontab 追加一行）：
+
+```text
+SHELL=/bin/sh
+PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+30 3 * * * root flock -n /run/aragon-trading-backup.lock /bin/bash /opt/aragon-trading/ops/backup.sh 7 >> /var/log/aragon-trading-backup.log 2>&1
+```
+
+（最后一行在文件里是**一整行**，上面为了排版折行——cron 不认 `\` 续行。）
+
+- **幂等**：渲染结果与现有文件逐字节 `cmp`，相同就不重写（mtime 不变），不同才整份替换。
+  重复执行 `install.sh` 不会产生第二条备份行；装完还会断言备份行**恰好一条**，多一条就报错。
+- **防重入**：`flock -n` 非阻塞 —— 备份是 SQLite 热备 + 打包，机器慢时可能跨越一天，
+  `-n` 让重叠的那一次直接退出，不排队、不堆积，也不会互相踩 `.backups` 目录。
+- 文件权限 `0644`：cron 会拒读组可写的 `cron.d` 文件。
+- 若 root 的 crontab 里还留着旧手册时代的 `30 3 * * * .../backup.sh` 行，
+  `install.sh` 会**只读提示**（它不改 root 的 crontab），请 `crontab -e` 删掉那一行。
+- 日志：`/var/log/aragon-trading-backup.log`。备份是否真的跑过，看 `ops/status.sh`
+  「最近备份」那一行的年龄（`status.sh` 不读这个日志文件，日志可能很大）；
+  「备份与定时任务」一节核对的是 **cron 文件** `/etc/cron.d/aragon-trading-backup`：
+  是否存在、是否恰好一条备份行、命令行里有没有 `flock`，外加 cron/crond 守护进程是否在跑。
+
+### 备份与完整性校验
+
+```bash
+bash /opt/aragon-trading/ops/backup.sh 7      # 手动（7 = 保留份数）
 ```
 
 备份落在 `/opt/aragon-trading/.backups/<时间戳>/`：SQLite 热备（走 `.backup` API，
-WAL 下自洽）+ `.env` + nginx 站点 + 两个 unit。
+WAL 下自洽）+ `.env` + nginx 站点 + 两个 unit，另附 `created_at.txt`（`status.sh` 用它算年龄）。
+
+**热备之后立刻对备份出来的那份库跑 `PRAGMA integrity_check`**：期望输出单行 `ok`，
+任何其它结果（含 `database disk image is malformed`、索引缺行等页级损坏）都打印
+明细并**退出码 1**。判据落在备份文件上而不是源库上——我们承诺能恢复的是这一份。
+失败的那次不会触发保留份数裁剪（裁剪在校验之后），所以不会把还能用的旧备份冲掉。
+`status.sh` 也会对最新那一份复验同一项。
 
 恢复：
 
@@ -201,6 +291,7 @@ ARAGON_PRICE_OVERRIDE={"deepseek-flash":{"in":0.00014,"out":0.00028}}
 ```bash
 systemctl disable --now aragon-trading-web aragon-trading-api
 rm /etc/systemd/system/aragon-trading-{api,web}.service
+rm -f /etc/cron.d/aragon-trading-backup        # 每日备份 cron
 systemctl daemon-reload
 rm /etc/nginx/sites-enabled/aragon-trading.conf \
    /etc/nginx/sites-available/aragon-trading.conf
@@ -209,4 +300,7 @@ certbot delete --cert-name aragontrading.online
 rm -rf /opt/aragon-trading
 ```
 
-`aragon-router` 不受影响（不同 unit、不同 site、不同端口）。
+`aragon-router` 不受影响（不同 unit、不同 site、不同端口）。本项目的脚本同样**只碰
+自己的** unit / nginx site / cron 文件：`ops/install.sh` 只写
+`aragon-trading-api.service`、`aragon-trading-web.service`、`aragon-trading.conf` 与
+`/etc/cron.d/aragon-trading-backup`，不修改、不重启、也不列举其它项目的任何配置。

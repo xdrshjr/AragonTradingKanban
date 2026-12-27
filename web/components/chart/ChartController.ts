@@ -1,123 +1,36 @@
 import {
   ColorType, CrosshairMode, LineStyle, PriceScaleMode, createChart,
-  type IChartApi, type IPriceLine, type ISeriesApi, type SeriesType,
-  type LogicalRange, type MouseEventParams, type Time,
-  type UTCTimestamp, type AutoscaleInfo,
+  type MouseEventParams, type Time, type UTCTimestamp,
 } from 'lightweight-charts';
 
 import type {
-  ChartDataset, ChartSelection, ChartTool, PanelKey,
+  ChartDataset, ChartSelection, ChartTool,
 } from '@/lib/chartDataset';
 import type { ChartPreferences } from '@/lib/chartPreferences';
 import { readChartPalette } from '@/lib/chartPalette';
 import { formatVolume, pricePrecision } from '@/lib/chartFormat';
 import {
-  formatMarketSignal, isMarketSignal, marketSignalRange, MARKET_SIGNALS,
+  formatMarketSignal, isMarketSignal, MARKET_SIGNALS,
 } from '@/lib/marketSignals';
-import { activePanels } from '@/lib/chartPreferences';
 import {
-  formatStudio, isReusedKey, isStudioKey, panelSeries, studioDefinition,
-  studioReferences,
+  formatStudio, isReusedKey, isStudioKey, studioDefinition,
 } from '@/lib/indicatorStudio';
 import { paneCaption } from '@/lib/chartExport';
 import { MarketSignalSeries } from './MarketSignalSeries';
 import type { ChartPaneCapture } from '@/lib/chartExport';
 
-type PaneName = 'main' | 'volume' | 'oscillator' | 'oscillator2' | 'oscillator3';
-/**
- * 三个并列副图位的 pane 名，下标与 `ChartPreferences.panels` 一一对应。
- * 首个沿用旧名 `oscillator`：DOM 类名、e2e 选择器与既有用例都锚在它上面。
- */
-const SLOT_PANES = ['oscillator', 'oscillator2', 'oscillator3'] as const;
-/** 副图槽位下标（0–2）；`main` / `volume` 不属于任何槽位。 */
-export type SlotIndex = 0 | 1 | 2;
-type Series = ISeriesApi<SeriesType>;
-interface Range { from: number; to: number }
-interface Pane {
-  name: PaneName;
-  container: HTMLElement;
-  chart: IChartApi;
-  series: Map<string, Series>;
-  references: Map<string, IPriceLine[]>;
-  carrier: ISeriesApi<'Line'>;
-  guide: HTMLDivElement;
-  rangeListener: (range: LogicalRange | null) => void;
-  crosshairListener: (event: MouseEventParams<Time>) => void;
-  pointerListener: (event: PointerEvent) => void;
-  pointerHost: HTMLElement;
-}
-export interface ChartRuntime {
-  datasetVersion?: number;
-  viewport: Range | null;
-  selection: ChartSelection;
-  selectionTs?: number;
-  leftTs?: number;
-  leftOffset?: number;
-  rightTs?: number;
-  rightOffset?: number;
-  followsLatest?: boolean;
-  tool: ChartTool;
-}
-export interface ControllerOptions {
-  /** 缺省的容器即「这个槽位没有 DOM 宿主」，对应 pane 不创建。 */
-  containers: Partial<Record<PaneName, HTMLElement>>;
-  initialSettings: ChartPreferences;
-  onSelection: (selection: ChartSelection) => void;
-  onViewport?: (range: Range) => void;
-  onMessage?: (message: string) => void;
-}
-export interface ChartControllerApi {
-  setDataset: (dataset: ChartDataset) => void;
-  applySettings: (settings: ChartPreferences) => void;
-  setTool: (tool: ChartTool) => void;
-  setGesturing: (active: boolean) => void;
-  setSelection: (index: number | null,
-    origin: ChartSelection['origin']) => void;
-  releasePointer: () => void;
-  setViewport: (range: Range) => void;
-  zoom: (factor: number) => void;
-  fit: () => void;
-  latest: () => void;
-  locate: (index: number) => void;
-  coordinateToIndex: (target: HTMLElement, clientX: number,
-    clamp?: boolean, clientY?: number) => number | null;
-  snapshotRuntime: () => ChartRuntime;
-  restoreRuntime: (runtime: ChartRuntime) => void;
-  capturePanes: () => ChartPaneCapture[];
-  /**
-   * 固定轴域：忽略数据范围，超出的点被裁剪而不是把线压扁（spec §14.3 / R13）。
-   *
-   * `slot` 省略时作用于**当前交互的槽位**（没有交互过则为首个副图位）；
-   * 三副图并看时必须逐个推进，否则只有一张图拿到固定刻度（`A13`）。
-   * 传 `null` 表示**清除**该槽位的固定域，交还数据自适应——切换槽位时必需，
-   * 否则上一项指标的轴域会残留到新指标上。
-   */
-  setDomain: (domain: [number, number] | null, slot?: SlotIndex) => void;
-  /** 参考线：与网格同一次 clear→draw 周期内绘制，不新建图层（R14）。 */
-  setReferences: (refs: { value: number; label: string }[], slot?: SlotIndex) => void;
-  refreshTheme: () => void;
-  destroy: () => void;
-}
+import {
+  CLASSIC_REFERENCE_LEVELS, keysForPane, oscillatorKeys, paneAxisRange,
+  panelAtOf, rangesEqual, signalReferenceOf, slotIndexFor, slotKeysOf,
+  slotPanesOf, slotsEqual, studioReferenceListOf, valueAtOf, valuesOf,
+  SLOT_PANES,
+} from './chartControllerModel';
+import type {
+  ChartControllerApi, ChartRuntime, ControllerOptions, Pane, PaneName,
+  Range, Series, SlotIndex,
+} from './chartControllerModel';
 
-const OSCILLATORS: Record<string, string[]> = {
-  macd: ['macd', 'macdSignal', 'macdHistogram'], rsi: ['rsi14'],
-  kdj: ['kdjK', 'kdjD', 'kdjJ'], atr: ['atr14'], none: [],
-};
-
-function rangesEqual(a: Range | null, b: Range | null) {
-  return Boolean(a && b && Math.abs(a.from - b.from) <= 1e-6
-    && Math.abs(a.to - b.to) <= 1e-6);
-}
-
-/** 三槽位数组逐项相等；`null` 与缺省视为同义。 */
-function slotsEqual(
-  a: readonly (string | null)[] | undefined,
-  b: readonly (string | null)[] | undefined,
-): boolean {
-  const left = a ?? [], right = b ?? [];
-  return left.length === right.length
-    && left.every((item, index) => (item ?? null) === (right[index] ?? null));
-}
+export type { ChartControllerApi, ChartRuntime, ControllerOptions, SlotIndex };
 
 /** Keeps native chart state separate from PricePanel's data and preferences. */
 export function createController(
@@ -158,7 +71,7 @@ class ChartController implements ChartControllerApi {
     this.resize();
   }
 
-  private axisDate(time: Time) {
+  private axisDate(time: unknown) {
     const ts = Number(time);
     const index = this.dataset?.indexByTimestamp.get(ts);
     return index === undefined ? '' : this.dataset!.stats[index]!.periodEnd;
@@ -244,140 +157,26 @@ class ChartController implements ChartControllerApi {
       .timeScale().applyOptions({ visible: index === present.length - 1 }));
   }
 
-  /** 生效槽位里非空的那些 → 它们的 pane 名（spec §4.5 的三个并列副图）。 */
-  private slotPanes(): PaneName[] {
-    return activePanels(this.settings).flatMap((panel, position) => {
-      // 旧 `atr` 不映射到任何槽位（新目录无 ATR 线），但它是 v2 的合法单值，
-      // 仍应保留原来的 atr14 副图，不能让老用户升级后凭空少一张图。
-      const legacyAtr = position === 0 && panel === null
-        && this.settings.oscillator === 'atr';
-      return panel !== null || legacyAtr ? [SLOT_PANES[position]!] : [];
-    });
+  private slotPanes() { return slotPanesOf(this.settings); }
+
+  private slotIndex(pane: Pane) { return slotIndexFor(pane.name); }
+
+  private panelAt(slot: number) { return panelAtOf(this.settings, slot); }
+
+  private slotKeys(slot: number) { return slotKeysOf(this.settings, slot); }
+
+  private keysFor(pane: Pane) { return keysForPane(this.settings, pane.name); }
+
+  private values(key: string) { return valuesOf(this.dataset, key); }
+
+  private valueAt(key: string, index: number) {
+    return valueAtOf(this.dataset, key, index);
   }
 
-  /** pane → 槽位下标；`main` / `volume` 返回 -1。 */
-  private slotIndex(pane: Pane): number {
-    return (SLOT_PANES as readonly string[]).indexOf(pane.name);
-  }
-
-  private panelAt(slot: number): PanelKey | null {
-    return activePanels(this.settings)[slot] ?? null;
-  }
-
-  /**
-   * 一个槽位要画的列。
-   *
-   * 统计线一条、经典振荡展开成它自己的那组列。`activePanels()` 已把旧
-   * `oscillator` 单值协调进 `panels[0]`，因此既有「单值切副图」的调用点与
-   * 三槽位走同一条路径，行为不会分叉。
-   */
-  private slotKeys(slot: number): string[] {
-    const panel = this.panelAt(slot);
-    if (panel === null) {
-      return slot === 0 && this.settings.oscillator === 'atr' ? ['atr14'] : [];
-    }
-    if (isStudioKey(panel)) return [panel];
-    if (panel === 'macd') return ['macd', 'macdSignal', 'macdHistogram'];
-    if (panel === 'kdjK') return ['kdjK', 'kdjD', 'kdjJ'];
-    return [panel];
-  }
-
-  private keysFor(pane: Pane) {
-    if (pane.name === 'volume') return ['volume', 'volumeMa5', 'volumeMa10'];
-    const slot = this.slotIndex(pane);
-    if (slot >= 0) return this.slotKeys(slot);
-    const keys: string[] = [this.settings.style];
-    Object.entries(this.settings.main).forEach(([key, enabled]) => {
-      if (!enabled) return;
-      if (key === 'ema') keys.push('ema12', 'ema26');
-      else if (key === 'boll') {
-        keys.push('bollUpper', 'bollMiddle', 'bollLower');
-      }
-      else keys.push(key);
-    });
-    return keys;
-  }
-
-  private values(key: string): (number | null)[] {
-    if (!this.dataset) return [];
-    if (isStudioKey(key)) {
-      // 复用六项在旧服务上只由 `marketSignals` 提供，必须走同一条回退链
-      // （`panelSeries`），否则同一指标在新旧服务上会表现不一致。
-      return panelSeries(this.dataset.chart, this.dataset.studio, key);
-    }
-    if (isMarketSignal(key)) return this.dataset.chart.marketSignals?.series[key] ?? [];
-    if (key === 'volume') return this.dataset.bars.map((bar) => bar.v);
-    if (key === 'line' || key === 'candlestick') {
-      return this.dataset.bars.map((bar) => bar.c);
-    }
-    const fields = this.dataset.indicators as unknown as
-      Record<string, (number | null)[]>;
-    return fields[key] ?? this.dataset.bars.map(() => null);
-  }
-
-  private valueAt(key: string, index: number): number | null {
-    if (!this.dataset) return null;
-    if (isStudioKey(key)) {
-      return panelSeries(this.dataset.chart, this.dataset.studio, key)[index] ?? null;
-    }
-    if (isMarketSignal(key)) return this.dataset.chart.marketSignals?.series[key][index] ?? null;
-    const bar = this.dataset.bars[index];
-    if (key === 'volume') return bar?.v ?? null;
-    if (key === 'line' || key === 'candlestick') return bar?.c ?? null;
-    const fields = this.dataset.indicators as unknown as
-      Record<string, (number | null)[]>;
-    return fields[key]?.[index] ?? null;
-  }
-
-  private paneRange(pane: Pane): AutoscaleInfo | null {
-    // 呈现模型推来的固定轴域**先于任何数据判断**：目录决定轴域，数据只决定点
-    // 落在哪里（spec §14.3 规则 1）。放在「无有效值 → null」之后，会让整段
-    // 全空或短历史的副图丢掉固定刻度，正好丢在最需要它的时候。
-    const pushedSlot = this.slotIndex(pane);
-    const pushedDomain = pushedSlot >= 0
-      ? this.slotDomains.get(pushedSlot) : undefined;
-    if (pushedDomain) {
-      return {
-        priceRange: { minValue: pushedDomain[0], maxValue: pushedDomain[1] },
-      };
-    }
-    const from = Math.max(0, Math.floor(this.viewport?.from ?? 0));
-    const to = Math.min(this.dataset?.bars.length ?? 0,
-      Math.ceil(this.viewport?.to ?? Infinity) + 1);
-    const values = this.keysFor(pane).flatMap((key) =>
-      this.values(key).slice(from, to).filter((v): v is number => v !== null));
-    if (!values.length) return null;
-    let min = Math.min(...values), max = Math.max(...values);
-    const slot = this.slotIndex(pane);
-    const studioKey = this.keysFor(pane).find(
-      (key): key is PanelKey => isStudioKey(key)
-        && !isReusedKey(this.dataset?.chart, key),
-    );
-    if (slot >= 0 && studioKey) {
-      // 固定轴：线的高低必须能横向比较，不让每条线自己缩放到满屏（spec §4.5）。
-      const definition = studioDefinition(this.dataset?.chart, studioKey);
-      if (definition) {
-        return {
-          priceRange: {
-            minValue: definition.min ?? (min < 0 ? min : 0),
-            maxValue: definition.max ?? (max > 0 ? max : 1),
-          },
-        };
-      }
-    }
-    const panel = slot >= 0 ? this.panelAt(slot) : null;
-    if (panel !== null && isMarketSignal(panel)) {
-      return { priceRange: marketSignalRange(panel, min, max) };
-    }
-    if (pane.name === 'volume' || panel === 'rsi14') min = 0;
-    if (panel === 'kdjK') {
-      min = Math.min(min, 20); max = Math.max(max, 80);
-    } else if (slot >= 0 && panel === null && this.settings.oscillator === 'atr') {
-      min = 0;
-    } else if (slot >= 0) {
-      min = Math.min(min, 0); max = Math.max(max, 0);
-    }
-    return { priceRange: { minValue: min, maxValue: min === max && max === 0 ? 1 : max } };
+  private paneRange(pane: Pane) {
+    return paneAxisRange({ paneName: pane.name, settings: this.settings,
+      dataset: this.dataset, viewport: this.viewport,
+      slotDomains: this.slotDomains });
   }
 
   private addSeries(pane: Pane, key: string): Series {
@@ -388,6 +187,15 @@ class ChartController implements ChartControllerApi {
     });
     const autoscale = pane.name === 'main' ? undefined
       : () => this.paneRange(pane);
+    if (isMarketSignal(key)) {
+      const line = pane.chart.addCustomSeries(new MarketSignalSeries(), {
+        ...common, color: theme.seriesColor(key), autoscaleInfoProvider: autoscale,
+        priceFormat: { type: 'custom', minMove: MARKET_SIGNALS[key].unit ? .01 : .001,
+          formatter: (value: number) => formatMarketSignal(key, value) },
+      });
+      this.addReferences(pane, key, line);
+      return line;
+    }
     if (isStudioKey(key)) {
       // 统计线走 `MarketSignalSeries`：原生折线会跨空点相连，中间缺口被画成
       // 连续线就成了误导（spec R4）。
@@ -405,15 +213,6 @@ class ChartController implements ChartControllerApi {
       this.addReferences(pane, key, line);
       return line;
     }
-    if (isMarketSignal(key)) {
-      const line = pane.chart.addCustomSeries(new MarketSignalSeries(), {
-        ...common, color: theme.seriesColor(key), autoscaleInfoProvider: autoscale,
-        priceFormat: { type: 'custom', minMove: MARKET_SIGNALS[key].unit ? .01 : .001,
-          formatter: (value: number) => formatMarketSignal(key, value) },
-      });
-      this.addReferences(pane, key, line);
-      return line;
-    }
     if (key === 'volume' || key === 'macdHistogram') {
       return pane.chart.addHistogramSeries({ ...common,
         autoscaleInfoProvider: autoscale });
@@ -426,21 +225,13 @@ class ChartController implements ChartControllerApi {
   }
 
   private addReferences(pane: Pane, key: string, line: Series) {
-    const reference = isMarketSignal(key) ? MARKET_SIGNALS[key].reference : undefined;
-    const levels: Record<string, number[]> = {
-      rsi14: [30, 70], kdjK: [20, 80], macd: [0],
-    };
-    // 统计线的参考线取目录里的 `reference`（恐慌/情绪 50、差值/背离 0、
-    // 波动率分位/尾部风险 80、趋势强度 25 与 50）。漏掉这一条，固定轴会画成
-    // 一条没有任何刻度提示的空副图，用户无从判断「80 算高还是低」（spec §4.5）。
-    const definition = isStudioKey(key)
-      ? studioDefinition(this.dataset?.chart, key) : undefined;
     const slot = this.slotIndex(pane);
     const pushed = slot >= 0 ? this.slotReferences.get(slot) : undefined;
-    const studioLevels = definition ? studioReferences(definition) : undefined;
+    const studioLevels = studioReferenceListOf(this.dataset, key);
+    const reference = signalReferenceOf(key);
     const prices = pushed?.length ? pushed.map(ref => ref.value)
       : studioLevels?.length ? studioLevels
-        : (reference === undefined ? levels[key] : [reference]);
+        : (reference === undefined ? CLASSIC_REFERENCE_LEVELS[key] : [reference]);
     if (!prices) return;
     pane.references.set(key, prices.map(price => line.createPriceLine({
       price, color: this.palette.text, lineStyle: LineStyle.Dashed,
@@ -463,7 +254,7 @@ class ChartController implements ChartControllerApi {
       return { time, value,
         color: isHistogram ? (isUp ? theme.up : theme.down) : undefined };
     });
-    series.setData(points);
+    series.setData(points as never);
     // 统计线与量价代理在 `addSeries` 里已写好自定义精度与 formatter，
     // 这里不能再用通用 `price` 格式把它盖掉（否则 1 位小数的刻度会变成价格精度）。
     if (isMarketSignal(key) || isStudioKey(key)) return;
@@ -476,7 +267,7 @@ class ChartController implements ChartControllerApi {
     const slot = this.slotIndex(pane);
     const panel = slot >= 0 ? this.panelAt(slot) : null;
     const classic = panel === 'macd'
-      ? OSCILLATORS.macd!.flatMap(field => this.values(field)) : priceValues;
+      ? oscillatorKeys('macd').flatMap(field => this.values(field)) : priceValues;
     const precision = slot >= 0 && (panel === 'rsi14' || panel === 'kdjK')
       ? 2 : pricePrecision(slot >= 0 ? classic : priceValues);
     const isVolume = pane.name === 'volume';
@@ -546,7 +337,7 @@ class ChartController implements ChartControllerApi {
     });
   }
 
-  private queueRange(range: LogicalRange | null) {
+  private queueRange(range: Range | null) {
     if (!range || this.syncing || this.destroyed
       || rangesEqual(this.viewport, range)) return;
     this.pendingRange = { from: range.from, to: range.to };
@@ -859,7 +650,7 @@ class ChartController implements ChartControllerApi {
   capturePanes() {
     if (this.destroyed) throw new Error('图表已关闭，请重新导出');
     const order: PaneName[] = ['main', 'volume', ...SLOT_PANES];
-    return order.flatMap((name) => {
+    return order.flatMap((name): ChartPaneCapture[] => {
       const pane = this.panes.get(name);
       if (!pane) return [];
       const slot = this.slotIndex(pane);

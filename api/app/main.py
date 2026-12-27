@@ -43,6 +43,7 @@ from .routers import (
     admin,
     admin_billing,
     agent,
+    annotations,
     asks,
     auth,
     billing,
@@ -571,6 +572,9 @@ def create_app() -> FastAPI:
     # 迭代 3（workflow-entry-visibility）：报告级流程明细投影。字面量尾段 `/workflow-outline`
     # 与 `reports.router` 的 `/{report_id}` 家族同前缀，但完整路径唯一，顺序无约束。
     app.include_router(reports_workflow.router, prefix=api_prefix, dependencies=gated)
+    # WP annotations: 批注与书签（4 条路由，权限复用 report.manage_own；对象级规则
+    # 与本人可见性在 services/annotation_service.py）。
+    app.include_router(annotations.router, prefix=api_prefix, dependencies=gated)
     app.include_router(runs.router, prefix=api_prefix, dependencies=gated)
     app.include_router(asks.router, prefix=api_prefix, dependencies=gated)
     app.include_router(search.router, prefix=api_prefix, dependencies=gated)

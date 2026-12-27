@@ -82,7 +82,10 @@ def test_sweep_removes_only_expired(session) -> None:
     moment = now + timedelta(days=2)
     removed = me.sweep_expired(session, now=moment)
     assert removed == 1
-    assert me.get(session, "event_study", "600519.SH", DAY) == {"value": 2}
+    # 读路径必须注入同一个 `now`：该行的 `expires_at` 是用夹具的 `now`（2026-11-28）
+    # 算出来的，而 `get(now=None)` 读真实时钟——写死日期的夹具一旦过了 `now + TTL`
+    # 就必然读不到，这条用例会在日历前进后无故变红（同文件已有同款注释的先行修法）。
+    assert me.get(session, "event_study", "600519.SH", DAY, now=moment) == {"value": 2}
 
 
 def test_sweep_once_reports_count(session) -> None:

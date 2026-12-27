@@ -289,13 +289,64 @@ button {
 
 /* ============================================================================
    Report typography — the reading surface. 15px/1.8 with a 72ch measure.
+
+   WP reading 的 `reader-prefs` 契约：正文排版由三个 CSS 变量驱动，变量由
+   `lib/readingPrefs.ts::applyReaderPrefs` 在报告滚动容器上写入（继承下来），
+   默认值与改前的现状逐字一致：15px / 1.8 / 820px —— 没动过偏好的读者看到的
+   还是同一套版式（`globals.css` 的默认值就是"现状"，不是新发明的档位）。
    ========================================================================== */
 
 .report-prose {
-  font-size: 15px;
-  line-height: 1.8;
+  font-size: var(--report-font-size, 15px);
+  line-height: var(--report-line-height, 1.8);
+  max-width: var(--report-max-width, 820px);
   color: var(--text-primary);
   text-wrap: pretty;
+}
+
+/* tabs 视图的正文栏：原本写死 `max-w-[820px]`，改成跟着偏好走，
+   默认 820px 与现状完全一致。 */
+.report-measure {
+  max-width: var(--report-max-width, 820px);
+}
+
+/* 全文视图的外壳：原本 `max-w-[900px]`，默认 900px 与现状一致；
+   「宽」档（`--report-shell-width` 由 `readingPrefs` 一并写入）才放宽。 */
+.report-reading-shell {
+  max-width: var(--report-shell-width, 900px);
+}
+
+/* ============================================================================
+   报告内查找（WP reading ①）—— 命中高亮的两条路径。
+
+   1. 现代浏览器：`CSS Custom Highlight API` 的 `::highlight()` 伪元素，
+      零 DOM 变更；名字与 `lib/reportFind.ts` 的 `HIGHLIGHT_*` 常量逐字一致。
+   2. 回退（老浏览器 / jsdom）：`<mark class="report-find-hit">` 节点，
+      由 `clearFindHighlights()` 原样拆回文本节点。
+   ========================================================================== */
+
+mark.report-find-hit {
+  background: var(--warn-weak);
+  color: inherit;
+  border-radius: 2px;
+  padding: 0 1px;
+}
+
+mark.report-find-hit[data-report-find-active='true'] {
+  background: var(--accent);
+  color: var(--accent-text);
+  outline: 1px solid var(--accent-ring);
+  outline-offset: 1px;
+}
+
+::highlight(report-find) {
+  background-color: var(--warn-weak);
+  color: inherit;
+}
+
+::highlight(report-find-active) {
+  background-color: var(--accent);
+  color: var(--accent-text);
 }
 
 .report-prose p {
@@ -435,6 +486,12 @@ button {
   .report-prose {
     font-size: 11pt;
     line-height: 1.65;
+    /* 纸面固定 A4 页边距，阅读偏好的正文宽度只用于屏幕。 */
+    max-width: none;
+  }
+  .report-measure,
+  .report-reading-shell {
+    max-width: none !important;
   }
 
   h1,

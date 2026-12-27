@@ -14,6 +14,9 @@
 .PARAMETER SkipBuild      复用本机已有的 web/.next/standalone（不重新构建）
 .PARAMETER SkipWeb        只发后端
 .PARAMETER SkipSrc        只发前端产物
+.PARAMETER EnvCheckFile   只做「发版前配置闸门」的离线自检：对这个本地 .env 文件跑
+                          同一套判据（REPORT_DEPTH_LEVEL=2 / QUANT_ENABLED=1），
+                          打印逐项结论后退出。不连 SSH、不构建、不碰生产。
 .PARAMETER Wait           remote 跑完后等待秒数再冒烟（默认 0）
 
 .EXAMPLE
@@ -21,6 +24,9 @@
 
 .EXAMPLE
     .\deploy\deploy.ps1 -SkipWeb          # 只更后端
+
+.EXAMPLE
+    .\deploy\deploy.ps1 -EnvCheckFile .\.env.example   # 只验配置闸门（离线）
 #>
 [CmdletBinding()]
 param(
@@ -30,6 +36,7 @@ param(
     [string]$KeyPath = (Join-Path $env:USERPROFILE '.ssh\inkclaw.pem'),
     [string]$SshHost = 'root@47.82.166.177',
     [string]$Domain  = 'aragontrading.online',
+    [string]$EnvCheckFile = '',
     [int]$Wait = 0
 )
 
@@ -40,6 +47,82 @@ function Step($msg) { Write-Host "`n==> $msg" -ForegroundColor Cyan }
 function Ok($msg)   { Write-Host "    $msg" -ForegroundColor Green }
 function Warn($msg) { Write-Host "    $msg" -ForegroundColor Yellow }
 
+# ── 发版前配置闸门（12 章报告的运行期前提）──────────────────────────────────
+# 本轮把「研报深度档位」与「量化/资讯总闸」定为生产必须显式打开的开关：
+#   * REPORT_DEPTH_LEVEL=2  —— 机构级 12 章（1 = 八章，0 = 五章）；
+#   * QUANT_ENABLED=1       —— 八章总闸，=0 会连资讯一起关掉并退回五章。
+# 这两个默认值恰好也是 2 / 1，所以「.env 里没写」在生产上看起来一样 —— 但也意味着
+# 一次误写（`REPORT_DEPTH_LEVEL=1` 或 `QUANT_ENABLED=0` 紧急回退后忘了改回来）会
+# 静默把 12 章退回五章，而发版脚本此前完全不会察觉。所以这里判的是「.env 里
+# 显式等于目标值」：缺失、写错、被注释掉 ⇒ 显式中止发版，并打印改哪个文件。
+#
+# 读的是**生产上的 .env**（/opt/aragon-trading/.env 与 api/.env），不是本机 .env：
+# 生效的是服务器上的那份。两个文件都读、后者覆盖前者，与 pydantic-settings 的
+# env_file=(REPO_DIR/.env, API_DIR/.env) 顺序一致；systemd 单元没有 Environment=
+# 覆盖这两项（单元里只写 TRUST_PROXY / COOKIE_SECURE / AUTH_MODE），所以 .env 即真源。
+$RequiredEnv = [ordered]@{ 'REPORT_DEPTH_LEVEL' = '2'; 'QUANT_ENABLED' = '1' }
+
+# 从 .env 文本行里取某个键的**最后一次**赋值（支持注释、空行、`export KEY=`、引号）。
+function Get-DotEnvValue {
+    param([string[]]$Lines, [string]$Key)
+    $found = $null
+    foreach ($line in $Lines) {
+        $trim = "$line".Trim()
+        if ($trim -eq '' -or $trim.StartsWith('#')) { continue }
+        if ($trim.StartsWith('export ')) { $trim = $trim.Substring(7).TrimStart() }
+        $eq = $trim.IndexOf('=')
+        if ($eq -lt 1) { continue }
+        if ($trim.Substring(0, $eq).Trim() -ne $Key) { continue }
+        $value = $trim.Substring($eq + 1).Trim()
+        if ($value.Length -ge 2 -and (($value.StartsWith('"') -and $value.EndsWith('"')) -or
+                                      ($value.StartsWith("'") -and $value.EndsWith("'")))) {
+            $value = $value.Substring(1, $value.Length - 2)
+        }
+        $found = $value
+    }
+    return $found
+}
+
+# 逐项断言并打印结论；任一项不满足就抛（throw 在 $ErrorActionPreference='Stop'
+# 下是终止性的，脚本不会再往下打包/上传任何东西）。
+function Assert-RequiredDotEnv {
+    param([string[]]$Lines, [string]$Source)
+    $problems = @()
+    foreach ($key in $RequiredEnv.Keys) {
+        $want = $RequiredEnv[$key]
+        $got = Get-DotEnvValue -Lines $Lines -Key $key
+        if ([string]::IsNullOrEmpty($got)) {
+            $problems += "$key 缺失（需要显式写 $key=$want）"
+            Warn "✗ $key 缺失（需要显式写 $key=$want）"
+        } elseif ("$got" -ne "$want") {
+            $problems += "$key=$got（需要 $key=$want）"
+            Warn "✗ $key=$got（需要 $key=$want）"
+        } else {
+            Ok "$key=$got"
+        }
+    }
+    if ($problems.Count -gt 0) {
+        throw ("$Source 不满足发版前配置闸门：$($problems -join '；')。发版已显式中止 —— " +
+               "在服务器上把这两项改成 REPORT_DEPTH_LEVEL=2 与 QUANT_ENABLED=1，重启 API 后重跑本脚本。")
+    }
+}
+
+# 离线自检：对本地一份 .env 跑同一套判据（不连 SSH、不构建、不碰生产）。
+if ($EnvCheckFile) {
+    Step "离线配置闸门自检（$EnvCheckFile）"
+    if (-not (Test-Path $EnvCheckFile)) { throw "找不到文件: $EnvCheckFile" }
+    $lines = @(Get-Content -Path $EnvCheckFile -Encoding UTF8)
+    try {
+        Assert-RequiredDotEnv -Lines $lines -Source $EnvCheckFile
+        Step '通过'
+        Ok '配置闸门自检通过（REPORT_DEPTH_LEVEL=2 / QUANT_ENABLED=1 均在）'
+        exit 0
+    } catch {
+        Write-Host "    $($_.Exception.Message)" -ForegroundColor Red
+        exit 1
+    }
+}
+
 if (-not (Test-Path $KeyPath)) { throw "SSH 私钥不存在: $KeyPath" }
 $sshOpts = @('-i', $KeyPath, '-o', 'IdentitiesOnly=yes', '-o', 'ConnectTimeout=20')
 $tmp = $env:TEMP
@@ -49,6 +132,27 @@ Step '检查 SSH 连通性'
 & ssh @sshOpts $SshHost 'echo SSH_OK; hostname; df -h / | tail -1'
 if ($LASTEXITCODE -ne 0) { throw "SSH 连接失败 ($SshHost)" }
 Ok 'SSH ok'
+
+# ── 0.5 生产 .env 配置闸门（判据在前面的 Assert-RequiredDotEnv）──────────────
+# 在**打包/上传之前**就断言：不满足时脚本立刻终止，等于这一次发版什么都没发生。
+# 读的是生产机器上的两份 .env（仓库根一份、api/ 一份），不是本机 .env。
+Step '发版前配置闸门：生产 .env（REPORT_DEPTH_LEVEL=2 / QUANT_ENABLED=1）'
+# PowerShell 5.1 在 $ErrorActionPreference='Stop' 下会把原生命令写到 stderr 的**任何**
+# 一行当成终止性错误（即使已经 2>$null）：ssh 的一句 host key 警告就会在这里炸成
+# RemoteException，绕过下面那句「无法确认配置闸门，发版中止」的说明。这一段临时降回
+# Continue，只认退出码决定要不要中止；上面的判据才是闸门本身。
+$prevEap = $ErrorActionPreference
+$ErrorActionPreference = 'Continue'
+try {
+    $remoteEnvText = (& ssh @sshOpts $SshHost 'cat /opt/aragon-trading/.env /opt/aragon-trading/api/.env 2>/dev/null || true' 2>$null)
+    $envReadExit = $LASTEXITCODE
+} finally {
+    $ErrorActionPreference = $prevEap
+}
+if ($envReadExit -ne 0) { throw '读取生产 .env 失败（ssh 返回非零）—— 无法确认配置闸门，发版中止' }
+$remoteEnvLines = @($remoteEnvText | ForEach-Object { "$_" })
+Assert-RequiredDotEnv -Lines $remoteEnvLines -Source '生产 /opt/aragon-trading/.env'
+Ok '配置闸门通过：REPORT_DEPTH_LEVEL=2 且 QUANT_ENABLED=1'
 
 # ── 1. 源码包 ───────────────────────────────────────────────────────────────
 if (-not $SkipSrc) {
@@ -67,7 +171,12 @@ if (-not $SkipSrc) {
         #   api/workspace 是生成快照与审计日志，同理只属于那一台机器。
         '--exclude=api/data', '--exclude=api/workspace',
         '--exclude=.env', '--exclude=api/.env',
-        '--exclude=api/.venv', '--exclude=web-dist', '--exclude=.aragon-home'
+        '--exclude=api/.venv', '--exclude=web-dist', '--exclude=.aragon-home',
+        # ★ 本地调试残留绝不能被推上生产：tar 不读 .gitignore，仓库根的
+        #   pytest-*.log / tst1_*.log 这类一次性日志曾被整包发到
+        #   /opt/aragon-trading/ 下（生产目录里出现 23 个 .log 与 0 字节垃圾）。
+        #   排除在后端打包这一层做，而不是依赖「谁记得先清干净工作区」。
+        '--exclude=*.log', '--exclude=tst1_*'
     )
     & tar -czf $srcTar @excludes .
     if ($LASTEXITCODE -ne 0) { throw '打包源码失败' }
@@ -206,3 +315,4 @@ try {
 Step '完成'
 Write-Host "    https://$Domain" -ForegroundColor Green
 Write-Host "    运维手册: /opt/aragon-trading/ops/README.md" -ForegroundColor Gray
+Write-Host "    只读冒烟: bash /opt/aragon-trading/deploy/ops/smoke.sh  （install.sh 也会装到 ops/smoke.sh）" -ForegroundColor Gray

@@ -14,6 +14,12 @@ from __future__ import annotations
 import re
 from typing import Any
 
+#: 交叉印证四态的唯一实现住在 `agent/cross_validation.py`：`agent/mock_runner.py`
+#: 要复用它来让示例模式与正式报告逐字同源，而 `agent/` 不得反向依赖 `services/`
+#: （`tests/test_boundaries.py::test_agent_never_imports_services`）。这里只做
+#: re-export，所以「一份实现、两个调用点」与层次边界同时成立。
+from ..agent.cross_validation import CROSS_VALIDATION as CROSS_VALIDATION
+from ..agent.cross_validation import cross_validation
 from .indicator_studio import (
     STUDIO_GROUPS,
     STUDIO_KEYS,
@@ -218,25 +224,10 @@ def _chart(packet: dict) -> dict | None:
     }
 
 
-#: 交叉印证四态（spec §15.4）。`divergence20` 正号＝价格强、资金弱，
-#: 负号＝价格弱、资金强；`sentimentSpread` 正号＝风险偏好占优。
-#: **严禁**「同为正＝资金偏强」这类措辞——那会把背离线读反（P0-2）。
-CROSS_VALIDATION = {
-    (True, False): "同向印证：风险偏好占优，且价量同向、资金未见撤离",
-    (True, True): "同向印证：风险偏好占优，但价格强于资金，量能未跟上",
-    (False, True): "相互矛盾：避险占优，且资金弱于价格，双重承压",
-    (False, False): "相互矛盾：避险占优，但资金仍在价格之上，跌势缺乏量能确认",
-}
-
-
-def cross_validation(observations: dict[str, dict]) -> str | None:
-    """按冻结观测定四态；缺任一条线时返回 `None`，不猜。"""
-    spread = observations.get("sentimentSpread") or {}
-    divergence = observations.get("divergence20") or {}
-    left, right = spread.get("current"), divergence.get("current")
-    if left is None or right is None:
-        return None
-    return CROSS_VALIDATION[(left > 0, right > 0)]
+#: 交叉印证四态（spec §15.4）与 `cross_validation()` 的实现已上移到
+#: `agent/cross_validation.py`，本文件在模块顶部 re-export 同一对象——这里不再
+#: 保留第二份副本（`test_import_cycle.py::test_regexes_have_exactly_one_owner`
+#: 同类纪律：判定式只能有一份真源）。
 
 
 def _mentioned_shorts(body: str, available: list[dict]) -> list[str]:

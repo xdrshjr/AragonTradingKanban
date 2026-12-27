@@ -58,6 +58,51 @@ def _impact(notional: float, adv: float | None, coefficient: float) -> dict:
             "basis": f"平方根律 k={coefficient:g}：impact = k·√(notional/ADV)"}
 
 
+def _shortfall(bars: int) -> dict:
+    """日线不足时的返回体：ADV 与冲击成本全部留空，并把真实根数写进 reason。"""
+    return {"available": False, "bars": bars,
+            "reason": f"日线不足（{bars} 根 < {MIN_BARS} 根），ADV 与冲击成本不可算",
+            "adv20": None, "adv60": None, "impact": None, "capacityNotional": None}
+
+
+def _order_notional(order_notional: float | None, adv20: float | None) -> tuple[float | None, str]:
+    """单笔规模与它的来源说明；未给定且 ADV20 可得时按 `DEFAULT_PARTICIPATION` 反推。"""
+    if order_notional is not None:
+        return order_notional, "调用方给定"
+    if not adv20:
+        return None, "无 ADV20，单笔规模不可反推"
+    return (adv20 * DEFAULT_PARTICIPATION,
+            f"未给定单笔规模，按 ADV20 × {DEFAULT_PARTICIPATION:g} 反推参考规模")
+
+
+def _impact_or_missing(notional: float | None, adv20: float | None,
+                       impact_k: float) -> dict:
+    """有单笔规模才算冲击成本；没有就显式写清缺什么，不假装冲击为 0。"""
+    if notional is None:
+        return {"available": False, "participationPct": None, "impactPct": None,
+                "basis": "无单笔规模，冲击成本不可算"}
+    return _impact(notional, adv20, impact_k)
+
+
+def _assemble(series, basis: str, adv: dict, notional: float | None, source: str,
+              impact: dict, impact_k: float) -> dict:
+    """按固定字段顺序拼出返回值，金额一律两位小数、比例一律整数。"""
+    capacity = None if adv["adv20"] is None else adv["adv20"] * CAPACITY_SHARE
+    close = series.close[-1]
+    return {
+        "available": True, "bars": len(series), "turnoverBasis": basis,
+        **{key: None if value is None else round(value, 2) for key, value in adv.items()},
+        "orderNotional": None if notional is None else round(notional, 2),
+        "orderSource": source,
+        "impact": impact,
+        "capacityNotional": None if capacity is None else round(capacity, 2),
+        "capacityPct": None if capacity is None else round(capacity / close, 0),
+        "turnoverAnnual": None if adv["adv20"] is None else round(adv["adv20"] * TRADING_DAYS, 2),
+        "impactK": impact_k,
+        "capacityShare": CAPACITY_SHARE,
+    }
+
+
 def liquidity_profile(bars: Sequence[BarRow], *, order_notional: float | None = DEFAULT_ORDER_NOTIONAL,
                       impact_k: float = DEFAULT_IMPACT_K) -> dict:
     """ADV(20/60)、给定单笔规模的冲击成本与容量上限。
@@ -82,32 +127,9 @@ def liquidity_profile(bars: Sequence[BarRow], *, order_notional: float | None = 
         raise ValueError(f"order_notional={order_notional!r} 不能为负")
     series = build_series(list(bars))
     if len(series) < MIN_BARS:
-        return {"available": False, "bars": len(series),
-                "reason": f"日线不足（{len(series)} 根 < {MIN_BARS} 根），ADV 与冲击成本不可算",
-                "adv20": None, "adv60": None, "impact": None, "capacityNotional": None}
+        return _shortfall(len(series))
     turnovers, basis = _turnover(list(bars))
     adv = {f"adv{window}": _median(turnovers[-window:]) for window in ADV_WINDOWS}
-    notional = order_notional
-    if notional is None and adv["adv20"]:
-        notional = adv["adv20"] * DEFAULT_PARTICIPATION
-        source = f"未给定单笔规模，按 ADV20 × {DEFAULT_PARTICIPATION:g} 反推参考规模"
-    else:
-        source = "调用方给定"
-    impact = _impact(notional, adv["adv20"], impact_k) if notional is not None else {
-        "available": False, "participationPct": None, "impactPct": None,
-        "basis": "无单笔规模，冲击成本不可算",
-    }
-    capacity = None if adv["adv20"] is None else adv["adv20"] * CAPACITY_SHARE
-    close = series.close[-1]
-    return {
-        "available": True, "bars": len(series), "turnoverBasis": basis,
-        **{key: None if value is None else round(value, 2) for key, value in adv.items()},
-        "orderNotional": None if notional is None else round(notional, 2),
-        "orderSource": source,
-        "impact": impact,
-        "capacityNotional": None if capacity is None else round(capacity, 2),
-        "capacityPct": None if capacity is None else round(capacity / close, 0),
-        "turnoverAnnual": None if adv["adv20"] is None else round(adv["adv20"] * TRADING_DAYS, 2),
-        "impactK": impact_k,
-        "capacityShare": CAPACITY_SHARE,
-    }
+    notional, source = _order_notional(order_notional, adv["adv20"])
+    impact = _impact_or_missing(notional, adv["adv20"], impact_k)
+    return _assemble(series, basis, adv, notional, source, impact, impact_k)

@@ -143,6 +143,90 @@ def _group(key: str, samples: Sequence[Mapping[int, float]], horizons: Sequence[
     return group
 
 
+def _validate_params(horizons: Sequence[int], min_n: int, layer: str) -> None:
+    """校验三处入参；不合法的取值在这里就抛，不进入后面的计算。"""
+    if not horizons:
+        raise ValueError("horizons 不能为空")
+    if min_n < 2:
+        raise ValueError(f"min_n={min_n!r} 必须 ≥ 2：单样本的 t 值没有意义")
+    if layer not in LAYERS:
+        raise ValueError(f"layer={layer!r} 必须是 {LAYERS} 之一")
+
+
+def _base_block(benchmark_reason: str | None, resolved_layer: str,
+                horizons: Sequence[int], min_n: int, est_window: int,
+                events: Sequence[tuple[str, date | str]]) -> dict:
+    """所有分支都要返回的口径字段：基准、层级、期限与样本量。"""
+    base: dict = {
+        "benchmark": "market" if benchmark_reason is None else "demeaned",
+        "layer": resolved_layer, "t0Rule": T0_RULE,
+        "minN": min_n, "estWindow": est_window, "horizonsRequested": list(horizons),
+        "events": len(events),
+    }
+    if benchmark_reason is not None:
+        base["benchmarkReason"] = benchmark_reason
+    return base
+
+
+def _insufficient_reason(events: Sequence[tuple[str, date | str]],
+                         days: Sequence[date], needed: int, min_n: int,
+                         resolved_layer: str, layer: str) -> str:
+    """「算不了」的中文原因：区分无事件与历史不足，两者都要带真实 n 与层级。"""
+    if not events:
+        return f"本标的暂无可比历史事件样本（n=0 < {min_n}，来源 {LAYER_TEXT['L3']}）"
+    return (f"历史不足（{len(days)} 个交易日 < {needed}），事件研究不可算"
+            f"（n=0 < {min_n}，来源 {LAYER_TEXT.get(resolved_layer, layer)}）")
+
+
+def _collect_grouped(events: Sequence[tuple[str, date | str]], days: Sequence[date],
+                     returns: Sequence[float], market: Sequence[float | None],
+                     est_window: int, horizons: Sequence[int]) -> tuple[dict[str, list], int]:
+    """逐事件算 CAR 并归组；返回 `(按事件类型分组的样本, 被跳过的样本数)`。"""
+    grouped: dict[str, list[Mapping[int, float]]] = {}
+    skipped = 0
+    for key, raw_day in ((item[0], item[1]) for item in events):
+        event_day = _as_date(raw_day)
+        t0 = None if event_day is None else _t0_index(days, event_day)
+        abnormal = None if t0 is None else _abnormal(returns, market, t0, est_window)
+        if abnormal is None:
+            skipped += 1
+            continue
+        cars = {horizon: sum(abnormal[:horizon])
+                for horizon in horizons if len(abnormal) >= horizon}
+        if not cars:
+            skipped += 1
+            continue
+        grouped.setdefault(str(key), []).append(cars)
+    return grouped, skipped
+
+
+def _pool_horizons(grouped: Mapping[str, Sequence[Mapping[int, float]]],
+                   horizons: Sequence[int], min_n: int, layer: str) -> dict:
+    """跨事件类型的合并口径：某个期限的合并样本达标才入表。"""
+    pooled = {}
+    for horizon in horizons:
+        values = [cars[horizon] for samples in grouped.values()
+                  for cars in samples if horizon in cars]
+        block = _horizon_block(values, horizon, min_n, layer)
+        if block["available"]:
+            pooled[str(horizon)] = block
+    return pooled
+
+
+def _assemble(grouped: Mapping[str, Sequence[Mapping[int, float]]], skipped: int,
+              base: dict, horizons: Sequence[int], min_n: int, layer: str) -> dict:
+    """把分组样本收成最终返回体：无可用组即判不可用，否则附上合并口径。"""
+    groups = [_group(key, samples, horizons, min_n, layer)
+              for key, samples in sorted(grouped.items())]
+    result = {**base, "skipped": skipped, "groups": groups}
+    if not any(group["available"] for group in groups):
+        best = max((group["n"] for group in groups), default=0)
+        return {"available": False, **result, "reason": _shortfall(best, min_n, layer),
+                "horizons": {}}
+    return {"available": True, **result,
+            "horizons": _pool_horizons(grouped, horizons, min_n, layer)}
+
+
 def run_event_study(bars: Sequence[BarRow],
                     events: Sequence[tuple[str, date | str]], *,
                     horizons: tuple[int, ...] = DEFAULT_HORIZONS,
@@ -165,68 +249,24 @@ def run_event_study(bars: Sequence[BarRow],
 
     Returns:
         `{"available", "reason"?, "benchmark", "benchmarkReason"?, "layer", "t0Rule",
-        "minN", "estWindow", "horizonsRequested", "events", "skipped", "groups", "horizons"}`。
-        每个 group 给各期限的 `mean / median / hitRate / n / tStat`；`horizons` 是
-        跨事件类型的合并口径，只在样本足够时出现。样本不足之处都带中文 `reason`
-        （含真实 n 与层级）。
+        "minN", "estWindow", "horizonsRequested", "events", "skipped", "groups", "horizons"}`；
+        每个 group 给各期限的 `mean / median / hitRate / n / tStat`，`horizons` 是跨事件
+        类型的合并口径（样本足够才出现），缺口处都带含真实 n 与层级的中文 `reason`。
 
     Raises:
         ValueError: `horizons` 为空、`min_n < 2`，或 `layer` 不在 `L1/L2/L3`。
     """
-    if not horizons:
-        raise ValueError("horizons 不能为空")
-    if min_n < 2:
-        raise ValueError(f"min_n={min_n!r} 必须 ≥ 2：单样本的 t 值没有意义")
-    if layer not in LAYERS:
-        raise ValueError(f"layer={layer!r} 必须是 {LAYERS} 之一")
+    _validate_params(horizons, min_n, layer)
     series = build_series(list(bars))
     days = [day for day in (_as_date(value) for value in series.dates) if day is not None]
     returns = _simple_returns(series)
     market, benchmark_reason = _align_market(market_bars, days)
     resolved_layer = "L3" if not events else layer
     needed = max(est_window, MIN_EST) + 2
-    base: dict = {
-        "benchmark": "market" if benchmark_reason is None else "demeaned",
-        "layer": resolved_layer, "t0Rule": T0_RULE,
-        "minN": min_n, "estWindow": est_window, "horizonsRequested": list(horizons),
-        "events": len(events),
-    }
-    if benchmark_reason is not None:
-        base["benchmarkReason"] = benchmark_reason
+    base = _base_block(benchmark_reason, resolved_layer, horizons, min_n, est_window, events)
     if not events or len(days) < needed:
-        reason = (
-            f"本标的暂无可比历史事件样本（n=0 < {min_n}，来源 {LAYER_TEXT['L3']}）"
-            if not events else
-            f"历史不足（{len(days)} 个交易日 < {needed}），事件研究不可算"
-            f"（n=0 < {min_n}，来源 {LAYER_TEXT.get(resolved_layer, layer)}）"
-        )
-        return {"available": False, "reason": reason, **base, "skipped": len(events),
-                "groups": [], "horizons": {}}
-    grouped: dict[str, list[Mapping[int, float]]] = {}
-    skipped = 0
-    for key, raw_day in ((item[0], item[1]) for item in events):
-        event_day = _as_date(raw_day)
-        t0 = None if event_day is None else _t0_index(days, event_day)
-        abnormal = None if t0 is None else _abnormal(returns, market, t0, est_window)
-        if abnormal is None:
-            skipped += 1
-            continue
-        cars = {horizon: sum(abnormal[:horizon]) for horizon in horizons if len(abnormal) >= horizon}
-        if not cars:
-            skipped += 1
-            continue
-        grouped.setdefault(str(key), []).append(cars)
-    groups = [_group(key, samples, horizons, min_n, resolved_layer)
-              for key, samples in sorted(grouped.items())]
-    result = {**base, "skipped": skipped, "groups": groups}
-    if not any(group["available"] for group in groups):
-        best = max((group["n"] for group in groups), default=0)
-        return {"available": False, **result, "reason": _shortfall(best, min_n, resolved_layer),
-                "horizons": {}}
-    pooled = {}
-    for horizon in horizons:
-        values = [cars[horizon] for samples in grouped.values() for cars in samples if horizon in cars]
-        block = _horizon_block(values, horizon, min_n, resolved_layer)
-        if block["available"]:
-            pooled[str(horizon)] = block
-    return {"available": True, **result, "horizons": pooled}
+        return {"available": False, "reason": _insufficient_reason(
+            events, days, needed, min_n, resolved_layer, layer), **base,
+            "skipped": len(events), "groups": [], "horizons": {}}
+    grouped, skipped = _collect_grouped(events, days, returns, market, est_window, horizons)
+    return _assemble(grouped, skipped, base, horizons, min_n, resolved_layer)

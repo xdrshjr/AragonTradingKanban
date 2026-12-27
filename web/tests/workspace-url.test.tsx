@@ -321,19 +321,31 @@ function replaceCall(index = 0): { url: string; query: URLSearchParams; options:
 }
 
 /**
+ * `VersionSwitcher` 是 `ReportHeader` 用 `next/dynamic` 懒加载的
+ * （`ReportHeader.tsx`：首屏预算 250 kB 的代价就是它晚一拍挂载）。
+ * 在 `npm run ci` 的全量并行跑里，加载 chunk 的等待受 CPU 抢占影响，
+ * 默认 1 s 的 `waitFor` 上限偶发不够 —— 这里统一给 10 s，与
+ * `auth-flow.test.tsx` 对懒加载对话框的口径一致。只影响等待上限，
+ * 不断言任何业务语义。
+ */
+const LAZY_UI_TIMEOUT = { timeout: 10_000 } as const;
+
+/**
  * 真实 UI 路径：打开 `VersionSwitcher`，点一行版本。
  *
  * 版本选择与管理操作共享一个非模态对话框。
  */
 async function pickVersion(user: ReturnType<typeof userEvent.setup>, label: 'v2' | 'v3') {
-  const trigger = await waitFor(() => {
-    const node = document.querySelector<HTMLElement>('button[aria-haspopup="dialog"][aria-label^="报告版本"]');
-    if (!node) throw new Error('版本切换器还没渲染出来');
-    return node;
-  });
+  // 先等版本切换器自己挂出来（`next/dynamic` 的 `loading: () => null` 意味着
+  // 挂载之前 DOM 里没有它的任何占位，只能按可访问名找）。
+  const trigger = await screen.findByRole(
+    'button',
+    { name: /^报告版本/ },
+    LAZY_UI_TIMEOUT,
+  );
   await user.click(trigger);
 
-  const dialog = await screen.findByRole('dialog', { name: '报告版本' });
+  const dialog = await screen.findByRole('dialog', { name: '报告版本' }, LAZY_UI_TIMEOUT);
   const option = within(dialog)
     .getAllByRole('button')
     .find((candidate) => (candidate.textContent ?? '').trim().startsWith(label));

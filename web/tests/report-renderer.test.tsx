@@ -35,28 +35,28 @@ describe('ReportRenderer', () => {
     expect(screen.getByRole('heading', { level: 4, name: '跟踪节奏' })).toBeInTheDocument();
   });
 
-  it('renders bullets with source refs', () => {
+  it('renders bullets with source refs', async () => {
     const blocks: Block[] = [
       { type: 'bullets', items: [{ text: '直营占比 46%', sourceRefs: ['S2'] }, { text: '批价企稳' }] },
     ];
     render(<ReportRenderer blocks={blocks} sources={SOURCES} />);
-    expect(screen.getByText('直营占比 46%')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: /查看来源 S2/ })).toBeInTheDocument();
+    expect(await screen.findByText('直营占比 46%')).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: /查看来源 S2/ })).toBeInTheDocument();
   });
 
-  it('renders all three callout tones', () => {
+  it('renders all three callout tones', async () => {
     const blocks: Block[] = [
       { type: 'callout', tone: 'info', title: '说明标题', text: '说明内容' },
       { type: 'callout', tone: 'warn', title: '警告标题', text: '警告内容' },
       { type: 'callout', tone: 'insight', title: '洞察标题', text: '洞察内容' },
     ];
     render(<ReportRenderer blocks={blocks} sources={SOURCES} />);
-    expect(screen.getByText('说明标题')).toBeInTheDocument();
-    expect(screen.getByText('警告标题')).toBeInTheDocument();
-    expect(screen.getByText('洞察标题')).toBeInTheDocument();
+    expect(await screen.findByText('说明标题')).toBeInTheDocument();
+    expect(await screen.findByText('警告标题')).toBeInTheDocument();
+    expect(await screen.findByText('洞察标题')).toBeInTheDocument();
   });
 
-  it('renders a metrics block with delta arrows instead of colour alone', () => {
+  it('renders a metrics block with delta arrows instead of colour alone', async () => {
     const blocks: Block[] = [
       {
         type: 'metrics',
@@ -67,12 +67,12 @@ describe('ReportRenderer', () => {
       },
     ];
     render(<ReportRenderer blocks={blocks} sources={SOURCES} />);
-    expect(screen.getByText('24.1×')).toBeInTheDocument();
-    expect(screen.getByText(/▼ 6\.2%/)).toBeInTheDocument();
-    expect(screen.getByText(/▲ 2\.4%/)).toBeInTheDocument();
+    expect(await screen.findByText('24.1×')).toBeInTheDocument();
+    expect(await screen.findByText(/▼ 6\.2%/)).toBeInTheDocument();
+    expect(await screen.findByText(/▲ 2\.4%/)).toBeInTheDocument();
   });
 
-  it('renders a table with right-aligned numeric columns', () => {
+  it('renders a table with right-aligned numeric columns', async () => {
     const blocks: Block[] = [
       {
         type: 'table',
@@ -85,11 +85,11 @@ describe('ReportRenderer', () => {
       },
     ];
     render(<ReportRenderer blocks={blocks} sources={SOURCES} />);
-    expect(screen.getByText('收入与利润')).toBeInTheDocument();
-    expect(screen.getByRole('cell', { name: '373.5' })).toBeInTheDocument();
+    expect(await screen.findByText('收入与利润')).toBeInTheDocument();
+    expect(await screen.findByRole('cell', { name: '373.5' })).toBeInTheDocument();
   });
 
-  it('renders a line chart as inline SVG with an accessible label', () => {
+  it('renders a line chart as inline SVG with an accessible label', async () => {
     const blocks: Block[] = [
       {
         type: 'chart',
@@ -104,11 +104,11 @@ describe('ReportRenderer', () => {
       },
     ];
     render(<ReportRenderer blocks={blocks} sources={SOURCES} />);
-    expect(screen.getByRole('img', { name: /近 5 日收盘/ })).toBeInTheDocument();
-    expect(screen.getByText('近 5 日收盘')).toBeInTheDocument();
+    expect(await screen.findByRole('img', { name: /近 5 日收盘/ })).toBeInTheDocument();
+    expect(await screen.findByText('近 5 日收盘')).toBeInTheDocument();
   });
 
-  it('degrades an unsupported chart kind to a data table', () => {
+  it('degrades an unsupported chart kind to a data table', async () => {
     const blocks: Block[] = [
       {
         type: 'chart',
@@ -121,17 +121,17 @@ describe('ReportRenderer', () => {
       },
     ];
     render(<ReportRenderer blocks={blocks} sources={SOURCES} />);
-    expect(screen.getByText('瀑布图')).toBeInTheDocument();
-    expect(screen.getByRole('columnheader', { name: '变化' })).toBeInTheDocument();
+    expect(await screen.findByText('瀑布图')).toBeInTheDocument();
+    expect(await screen.findByRole('columnheader', { name: '变化' })).toBeInTheDocument();
   });
 
-  it('renders a quote with its attribution', () => {
+  it('renders a quote with its attribution', async () => {
     const blocks: Block[] = [
       { type: 'quote', text: '公司将继续推进渠道改革。', attribution: '业绩说明会', sourceRefs: ['S2'] },
     ];
     render(<ReportRenderer blocks={blocks} sources={SOURCES} />);
-    expect(screen.getByText('公司将继续推进渠道改革。')).toBeInTheDocument();
-    expect(screen.getByText(/业绩说明会/)).toBeInTheDocument();
+    expect(await screen.findByText('公司将继续推进渠道改革。')).toBeInTheDocument();
+    expect(await screen.findByText(/业绩说明会/)).toBeInTheDocument();
   });
 
   it('renders a timeline whose ISO dates can jump to the chart', async () => {
@@ -148,13 +148,13 @@ describe('ReportRenderer', () => {
       },
     ];
     render(<ReportRenderer blocks={blocks} sources={SOURCES} />);
-    expect(screen.getByText('中期分红落地')).toBeInTheDocument();
+    expect(await screen.findByText('中期分红落地')).toBeInTheDocument();
 
-    await userEvent.click(screen.getByTitle(/在 K 线中定位 2025-08-14/));
+    await userEvent.click(await screen.findByTitle(/在 K 线中定位 2025-08-14/));
     expect(focusChartRange).toHaveBeenCalledTimes(1);
   });
 
-  it('renders comparables as peer cards', () => {
+  it('renders comparables as peer cards', async () => {
     const blocks: Block[] = [
       {
         type: 'comparables',
@@ -165,11 +165,11 @@ describe('ReportRenderer', () => {
       },
     ];
     render(<ReportRenderer blocks={blocks} sources={SOURCES} />);
-    expect(screen.getByText('五粮液')).toBeInTheDocument();
-    expect(screen.getByText('18.2×')).toBeInTheDocument();
+    expect(await screen.findByText('五粮液')).toBeInTheDocument();
+    expect(await screen.findByText('18.2×')).toBeInTheDocument();
   });
 
-  it('renders a scenario block with probabilities', () => {
+  it('renders a scenario block with probabilities', async () => {
     const blocks: Block[] = [
       {
         type: 'scenario',
@@ -181,9 +181,9 @@ describe('ReportRenderer', () => {
       },
     ];
     render(<ReportRenderer blocks={blocks} sources={SOURCES} />);
-    expect(screen.getByText('悲观')).toBeInTheDocument();
-    expect(screen.getByText('1,980.00')).toBeInTheDocument();
-    expect(screen.getByText('55%')).toBeInTheDocument();
+    expect(await screen.findByText('悲观')).toBeInTheDocument();
+    expect(await screen.findByText('1,980.00')).toBeInTheDocument();
+    expect(await screen.findByText('55%')).toBeInTheDocument();
   });
 
   it('renders a divider', () => {

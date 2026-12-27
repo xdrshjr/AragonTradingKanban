@@ -22,6 +22,11 @@
  *   1. 单文件 ≤ MAX_FILE_LINES；
  *   2. 单函数 ≤ MAX_FUNCTION_LINES（Python，按缩进块算）。
  *
+ * ## 覆盖范围
+ *
+ * `api/app` + **`api/tests`** + `web`：测试目录曾经漏检（见 `SOURCE_ROOTS` 的注释），
+ * 现在与产品代码同一套阈值、同一个基线文件。
+ *
  * 用法：`node scripts/check-code-budget.mjs [--json] [--prune]`
  * 退出码：0 = 无新增违规；1 = 存在新增违规（列出清单）。
  */
@@ -35,7 +40,19 @@ const ROOT = dirname(dirname(fileURLToPath(import.meta.url)));
 const MAX_FILE_LINES = 800;
 const MAX_FUNCTION_LINES = 50;
 
-const SOURCE_ROOTS = ['api/app', 'web'];
+/**
+ * 扫描范围。**`api/tests` 本轮补上**：在此之前测试目录完全不在判据里，于是
+ * 「单文件 ≤ 800 行」对测试文件是空的 —— 实测 `api/tests/test_admin_api.py`
+ * 已达 1461 行、`test_numeric_claims.py` 1066 行、`api/tests/quant_gold.py` 的
+ * `gold_model_document()` 127 行，全部**漏检**。测试代码同样是代码：一个千行的
+ * 测试文件在评审时没有人能读完，新增用例只会继续往里堆。
+ *
+ * 补扫描会一次性暴露出此前从未被统计过的既有超限（它们已存在于上一版 HEAD，
+ * 与本轮改动无关），按既有规则入 `code-budget-baseline.json` 作为历史债；
+ * 新增/新改的测试文件不得进基线（例如本轮 `api/tests/test_quality_v2.py`
+ * 实测 878 行 ⇒ 拆成两个 ≤ 800 行的文件，而不是给自己开豁免）。
+ */
+const SOURCE_ROOTS = ['api/app', 'api/tests', 'web'];
 const SKIP_DIRS = new Set([
   'node_modules',
   '.next',

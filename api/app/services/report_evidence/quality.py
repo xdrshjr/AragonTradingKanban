@@ -9,7 +9,7 @@ from typing import Any
 
 from .common import fmt_pct, fmt_range, fmt_signed, quant_facts
 from .news_blocks import news_is_available
-from .outlook_blocks import forecast_horizon
+from .outlook_blocks import drift_note, forecast_horizon
 
 DIGEST_MAX_BYTES = 1024
 LEVELS_KEEP = 6
@@ -27,7 +27,8 @@ def build_digest(facts: dict[str, Any]) -> dict[str, Any] | None:
     fusion = facts.get("fusion")
     if not fusion:
         return None
-    row = forecast_horizon(facts.get("forecast") or {}, 63) or {}
+    forecast = facts.get("forecast") or {}
+    row = forecast_horizon(forecast, 63) or {}
     return {
         "score": fusion.get("score"),
         "lean": fusion.get("lean"),
@@ -48,7 +49,9 @@ def build_digest(facts: dict[str, Any]) -> dict[str, Any] | None:
             for d in fusion.get("dims") or []
         ],
         "interval": fmt_range(row.get("p10"), row.get("p90")) if row else None,
-        "intervalText": "3月80%区间（中性漂移）" if row else None,
+        # 口径必须与 `facts.forecast` 一致：有受限漂移时写 `forecast.note`，否则写
+        # 「中性漂移」。写成字面量会让同一份报告里研判一览条与预测表说两套话。
+        "intervalText": f"3月80%区间（{drift_note(forecast)}）" if row else None,
     }
 
 

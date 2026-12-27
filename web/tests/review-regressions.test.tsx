@@ -202,7 +202,7 @@ describe('report panel', () => {
       await user.click(within(screen.getByRole('tablist', { name: '章节' })).getByRole('tab', { name: '核心逻辑' }));
       expect(screen.getByRole('tabpanel')).toHaveAttribute('id', 'report-section-thesis');
 
-      await user.click(screen.getByTestId('trust-badge'));
+      await user.click(await screen.findByTestId('trust-badge'));
       await user.click(screen.getByRole('link', { name: /1672\.00/ }));
 
       // 章节 Tab 不能被一个不是章节的 id 改写；正文必须还在。
@@ -227,7 +227,7 @@ describe('report panel', () => {
     expect(container.querySelector('#report-body')).not.toBeNull();
   });
 
-  it('states that a degraded report is degraded, without reusing the ratio (§16 verdict 4)', () => {
+  it('states that a degraded report is degraded, without reusing the ratio (§16 verdict 4)', async () => {
     const degraded: ReportDetail = {
       report: { ...SUMMARY, status: 'degraded', quality: { ...SUMMARY.quality, groundedRatio: 0.72 } },
       doc: DETAIL.doc,
@@ -249,7 +249,7 @@ describe('report panel', () => {
     // 用比率解释自己。未接地个数仍由 `TrustBadge` 面板给出（本夹具无 `grounding`，
     // 所以那里不渲染——不是信息被删，而是这份载荷本来就没有核验记录）。
     // 报告头的降级徽标是可展开形态（`<button>`）：成因缺席时可访问名退回「降级」。
-    const badge = screen.getByRole('button', { name: copy.report.degraded });
+    const badge = await screen.findByRole('button', { name: copy.report.degraded });
     expect(badge).toHaveAttribute('aria-expanded', 'false');
     // 全页不得再有任何 `title` 拿接地率解释降级。
     const ratioTitles = [...document.querySelectorAll('[title]')]

@@ -19,6 +19,31 @@ import { applyTheme, readTheme, writeTheme, type ThemeMode } from './theme';
 
 export type { ThemeMode } from './theme';
 
+/**
+ * 选中的正文片段，等 `AskPanel` 把它写进输入框（一次预填 = 一条记录）。
+ *
+ * 为什么带 `reportId`：片段来自哪一版报告必须能核对 —— 换了报告版本之后，
+ * 上一份报告的草稿不能被另一份吃掉。
+ */
+export interface AskPrefill {
+  reportId: string;
+  /** 已净化的片段文本（截断上限在 `SelectionAsk`）。 */
+  snippet: string;
+  /** 递增序号：同一片段连续选两次也算两次新预填。 */
+  token: number;
+}
+
+/**
+ * 预填序号：模块级单调递增，跨 `prefillAsk` 调用只增不减。
+ *
+ * 为什么不是 `(askPrefill?.token ?? 0) + 1`：`consumeAskPrefill` 会把
+ * `askPrefill` 置空，下一次自增又从 1 开始；而 `AskPanel` 用 token 去重
+ * （`lastPrefillToken.current === askPrefill.token` 即 return），于是同一次
+ * 挂载里会出现「第 1 次成功、第 2 次静默丢失、第 3 次成功」。计数器独立于
+ * 被清空的 `askPrefill`，保证每次预填都是一个新序号。
+ */
+let prefillSequence = 0;
+
 interface SourceDrawerState {
   open: boolean;
   activeSourceId: string | null;
@@ -37,6 +62,19 @@ interface UiState {
   klineDrawerOpen: boolean;
   assistantOpen: boolean;
   setAssistantOpen: (open: boolean) => void;
+  /**
+   * 选中正文后的「追问片段」预填（WP reading ④）。
+   *
+   * 为什么走 store 而不是 prop 链：`AskPanel` 是 `ReportPanel` 下 `next/dynamic`
+   * 的懒加载组件，草稿状态住在 `useAskConversation` 里；把片段穿过
+   * `ReportPanel → ReportAssistant → AskPanel` 三层 props 只会给每次新增片段
+   * 再加一条链。这里只放「待消费的一次预填」，绝不保存业务数据。
+   */
+  askPrefill: AskPrefill | null;
+  /** 写入一次预填请求；`token` 自增，保证同文本连续两次也能被消费到。 */
+  prefillAsk: (prefill: { reportId: string; snippet: string }) => void;
+  /** 消费（清空）预填请求 —— 只有 `AskPanel` 在把片段写进草稿之后调用。 */
+  consumeAskPrefill: () => void;
   /** The generation card is minimised to its header row. */
   overlayCollapsed: boolean;
   chartFocus: { from: string; to: string } | null;
@@ -75,6 +113,18 @@ export const useUiStore = create<UiState>((set, get) => ({
   setAssistantOpen: (assistantOpen) => set({ assistantOpen }),
   overlayCollapsed: false,
   chartFocus: null,
+
+  askPrefill: null,
+  prefillAsk: ({ reportId, snippet }) => {
+    const trimmed = snippet.trim();
+    if (!reportId || !trimmed) return;
+    const token = (prefillSequence += 1);
+    set({ askPrefill: { reportId, snippet: trimmed, token } });
+  },
+  consumeAskPrefill: () => {
+    if (get().askPrefill === null) return;
+    set({ askPrefill: null });
+  },
 
   setSelectedInstrument: (id) => set({ selectedInstrumentId: id }),
   setActiveReport: (id) => set({ activeReportId: id }),

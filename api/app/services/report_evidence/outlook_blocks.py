@@ -8,6 +8,7 @@ from __future__ import annotations
 import math
 from typing import Any
 
+from ..quant.forecast import calibration_layers
 from . import interpretation as interp
 from .common import (
     DASH,
@@ -40,6 +41,35 @@ CONFLICT_TEXT = {
     "target": "目标价与评级方向不一致，或超出六个月模拟分布的极端分位区间，需要额外论据。",
 }
 SCENARIO_NAMES = ("bear", "base", "bull")
+#: 背离提示的固定尾句（RV-1：只标不改）。不含数字，因此不会变成不可溯源的数字声明。
+CONFLICT_SUFFIX = "以上仅为一致性提示，只标不改：引擎不改写评级与目标价。"
+
+
+def forecast_calib_layers(calibration: dict[str, Any]) -> list[dict[str, Any]]:
+    """`facts.calibration` → 校准层清单（唯一入口是 `quant.forecast.calibration_layers`）。
+
+    层映射与层文字的**唯一真源**是 `quant.forecast`（`CALIB_LEVELS` → `cover95/80/50`，
+    文字在 `CALIB_INTERVAL_TEXT` / `CALIB_NOMINAL_TEXT`）。`report_evidence` → `quant`
+    的依赖方向合法（`quant` 不反向 import 本包），所以这里是**顶层导入**而不是本地兜底表：
+    复制一份兜底表会让真源改一次而报告继续输出旧文案，没有任何测试会红。
+
+    Args:
+        calibration: `facts.calibration`；`levels` 缺省/空（老报告与夹具）时由
+            `calib_layers` 自己退回老口径两层，这里不另立一套层集合语义。
+
+    Returns:
+        `[{"level", "coverKey", "interval", "nominal"}]`，按 `CALIB_LEVELS` 排序。
+    """
+    layers = calibration_layers(calibration)
+    # 空清单只可能来自「`layers` 键给了非空但畸形、且 `levels` 也没登记过」——
+    # 交给同一个入口按缺省口径再取一次，绝不在此处手写第二份层集合。
+    return layers or calibration_layers({"levels": None})
+
+
+def drift_note(forecast: dict[str, Any]) -> str:
+    """预测口径的一句话：有受限漂移时用 `forecast.note`（非承诺），否则用 `NEUTRAL_NOTE`。"""
+    note = forecast.get("note")
+    return str(note) if note else NEUTRAL_NOTE
 
 
 def forecast_horizon(forecast: dict[str, Any], h: int) -> dict[str, Any] | None:
@@ -100,7 +130,7 @@ def _fan_chart(plot: dict[str, Any], forecast: dict[str, Any]) -> dict[str, Any]
     for key, name in (("p5", "P5"), ("p25", "P25"), ("p50", "P50"), ("p75", "P75"), ("p95", "P95")):
         junction = closes[-1]
         series.append({"name": name, "data": [*([None] * (hist_n - 1)), junction, *[future[key][i] for i in keep]]})
-    note = f"{forecast.get('method', 'FHS-GARCH(1,1)')}，{NEUTRAL_NOTE}；{METHOD_STATEMENT}"
+    note = f"{forecast.get('method', 'FHS-GARCH(1,1)')}，{drift_note(forecast)}；{METHOD_STATEMENT}"
     prefix = contract()["captionPrefix"]
     return chart("band", f"{prefix}价格扇形图", labels, series, note)
 
@@ -133,11 +163,12 @@ def _forecast_table(forecast: dict[str, Any]) -> dict[str, Any]:
         ("cvar", "CVaR95"),
         ("touch", "触及±10%"),
     ]
-    caption = fit_caption(contract()["captions"]["forecast"], f"{METHOD_STATEMENT}{NEUTRAL_NOTE}", SOURCE)
+    caption = fit_caption(contract()["captions"]["forecast"], f"{METHOD_STATEMENT}{drift_note(forecast)}", SOURCE)
     return table(caption, columns, rows)
 
 
-def _ladder_table(ladder: list[dict[str, Any]]) -> dict[str, Any]:
+def _ladder_table(ladder: list[dict[str, Any]], forecast: dict[str, Any]) -> dict[str, Any]:
+    """目标空间对照表。`ladder` 与扇形图出自同一批模拟路径，所以口径取自同一个 `forecast`。"""
     rows = [
         {
             "d": fmt_signed_pct(row["d"], 0),
@@ -148,7 +179,7 @@ def _ladder_table(ladder: list[dict[str, Any]]) -> dict[str, Any]:
         for row in ladder
     ]
     columns = [("d", "档位"), ("price", "价位"), ("end", "6个月后到达概率"), ("touch", "6个月内触及概率")]
-    detail = f"{NEUTRAL_NOTE}；价位为现价的固定涨跌幅档，不是目标价；可对照评级目标价"
+    detail = f"{drift_note(forecast)}；价位为现价的固定涨跌幅档，不是目标价；可对照评级目标价"
     return table(fit_caption(contract()["captions"]["ladder"], detail, SOURCE), columns, rows)
 
 
@@ -175,23 +206,30 @@ def _scenario_blocks(scenario: dict[str, Any], model_assumptions: dict[str, str]
     return [{"type": "scenario", "scenarios": items}, {"type": "paragraph", "text": note}], used_fallback
 
 
+def _calibration_rows(calibration: dict[str, Any]) -> list[dict[str, Any]]:
+    """校准表的行：层文字与覆盖字段的映射**只**取自 `forecast.calib_layers`（单一真源）。
+
+    老报告的 `levels` 是 `(80, 50)`，于是只出两行；新口径 `(95, 80, 50)` 出三行。
+    每一行的名义层与它自己的 `coverKey` 绑定（95→cover95 / 80→cover80 / 50→cover50），
+    绝不把某一层的覆盖率安到另一层的名义覆盖率上。
+    """
+    rows: list[dict[str, Any]] = [
+        {"item": "名义起点数", "value": f"{calibration['origins']} 个（窗口重叠，有效样本更少）"},
+    ]
+    for layer in forecast_calib_layers(calibration):
+        rows.append({
+            "item": f"{layer['interval']} 区间覆盖",
+            "value": f"{fmt_pct(calibration.get(layer['coverKey']))}（{layer['nominal']}）",
+        })
+    rows.append({"item": "判读", "value": calibration.get("text") or DASH})
+    return rows
+
+
 def _calibration_table(calibration: dict[str, Any]) -> dict[str, Any]:
     if calibration.get("status") != "ok":
         rows = [{"item": "判读", "value": calibration.get("text") or "样本不足，不判断"}]
     else:
-        rows = [
-            {"item": "名义起点数", "value": f"{calibration['origins']} 个（窗口重叠，有效样本更少）"},
-            {"item": "P10 至 P90 区间覆盖", "value": f"{fmt_pct(calibration.get('cover80'))}（理论值约八成）"},
-            {"item": "P25 至 P75 区间覆盖", "value": f"{fmt_pct(calibration.get('cover50'))}（理论值约五成）"},
-            {"item": "判读", "value": calibration.get("text") or DASH},
-        ]
-        # 95% 层只有新口径（`CALIB_LEVELS = (95, 80, 50)`）才算得出来。老报告的
-        # `levels` 是 `(80, 50)`，多写一行等于让读者看见一个从未被检验的层。
-        if 95 in (calibration.get("levels") or []):
-            rows.insert(1, {
-                "item": "P2.5 至 P97.5 区间覆盖",
-                "value": f"{fmt_pct(calibration.get('cover95'))}（理论值约九成五）",
-            })
+        rows = _calibration_rows(calibration)
     detail = "滚动起点自检，区间覆盖率偏离时需谨慎使用预测区间"
     return table(
         fit_caption(contract()["captions"]["calibration"], detail, SOURCE), [("item", "项目"), ("value", "取值")], rows
@@ -325,7 +363,9 @@ def rating_conflict(rating: dict[str, Any], fusion: dict[str, Any], forecast: di
 
 def conflict_callout(conflict: dict[str, Any]) -> dict[str, Any]:
     text = "".join(CONFLICT_TEXT[kind] for kind in conflict["kinds"])
-    return callout("warn", callout_title("ratingConflict"), text)
+    # RV-1 的「只标不改」必须写在读者看得见的地方：引擎不重写 rating.targetPrice，
+    # 也不把评级改成融合倾向——它只把背离标出来，让读者自行判断。
+    return callout("warn", callout_title("ratingConflict"), f"{text}{CONFLICT_SUFFIX}")
 
 
 def _calibration_warning(calibration: dict[str, Any]) -> dict[str, Any] | None:
@@ -383,7 +423,7 @@ def build_outlook_section(
     fan = _fan_chart(plot, forecast)
     if fan is not None:
         blocks.append(fan)
-    blocks += [_forecast_table(forecast), _ladder_table(facts.get("ladder") or [])]
+    blocks += [_forecast_table(forecast), _ladder_table(facts.get("ladder") or [], forecast)]
     scenario_blocks, scenario_fallback = _scenario_blocks(facts["scenario"], assumptions)
     blocks += scenario_blocks
     blocks += [heading(contract()["falsifiers"]["heading"]), {"type": "bullets", "items": falsifiers or fallback_items}]

@@ -1,6 +1,7 @@
 """Re-export every ORM model so Alembic autogenerate and the test schema see them."""
 
 from .alias import SymbolAlias
+from .annotation import ANNOTATION_KINDS, ReportAnnotation
 from .ask import ASK_ACTIVE_STATUSES, ASK_TERMINAL_STATUSES, AskEvent, ReportAsk
 from .bar import Bar
 from .billing import (
@@ -32,6 +33,7 @@ from .workflow import WorkflowChatMessage, WorkflowRoute, WorkflowTemplate, Work
 
 __all__ = [
     "ACTIVE_STATUSES",
+    "ANNOTATION_KINDS",
     "ORDER_STATUSES",
     "ASK_ACTIVE_STATUSES",
     "ASK_TERMINAL_STATUSES",
@@ -55,6 +57,7 @@ __all__ = [
     "TERMINAL_STATUSES",
     "AskEvent",
     "AuditLog",
+    "ReportAnnotation",
     "Bar",
     "CostLedger",
     "EngineProbe",

@@ -8,23 +8,67 @@ import { sectionOfBlockId } from '@/lib/evidence';
 import type { Block, GroundingQuality, SourceRef } from '@/lib/types';
 
 import { RichText } from './CitationChip';
-import { CalloutCard } from './blocks/CalloutBlock';
-import { ChartView } from './blocks/ChartBlock';
-import { BulletList, Comparables, QuoteCard, Timeline } from './blocks/MiscBlocks';
-import { MetricGrid } from './blocks/MetricsBlock';
-import { ScenarioTable } from './blocks/ScenarioTable';
-import { DataTable } from './blocks/TableBlock';
+
+/**
+ * ★首屏预算：块渲染器全部按需加载（`next/dynamic({ ssr: false })`）。
+ *
+ * 这些组件**只在对应 `block.type` 出现时**才需要渲染；把它们静态 import 进来会让
+ * `/[symbol]` 首屏为「读者可能根本不会滚到的块」付字节（`check-bundle.mjs` 250 kB
+ * 门禁）。`ssr: false` 与 `MatrixBlock` / `EquityChart` / `ExecSummaryCard` 同一
+ * 形态：报告正文是用户交互后才展开的区域，首屏不需要它们的 SSR HTML。
+ *
+ * `paragraph` / `heading` / `divider` 与 `UnknownBlock` 保持静态：它们是最常见的
+ * 块，且 `RichText` 是内联引用来源的公共路径。
+ *
+ * 功能一个不少：每个块类型的分派键与 props 完全不变，只是移到了独立 async chunk。
+ */
+const CalloutCard = dynamic(() => import('./blocks/CalloutBlock').then((module) => module.CalloutCard), {
+  ssr: false,
+  loading: () => <BlockLoading label="提示卡" />,
+});
+const ChartView = dynamic(() => import('./blocks/ChartBlock').then((module) => module.ChartView), {
+  ssr: false,
+  loading: () => <BlockLoading label="图表" />,
+});
+const BulletList = dynamic(() => import('./blocks/MiscBlocks').then((module) => module.BulletList), {
+  ssr: false,
+  loading: () => <BlockLoading label="要点" />,
+});
+const QuoteCard = dynamic(() => import('./blocks/MiscBlocks').then((module) => module.QuoteCard), {
+  ssr: false,
+  loading: () => <BlockLoading label="引述" />,
+});
+const Timeline = dynamic(() => import('./blocks/MiscBlocks').then((module) => module.Timeline), {
+  ssr: false,
+  loading: () => <BlockLoading label="时间线" />,
+});
+const Comparables = dynamic(() => import('./blocks/MiscBlocks').then((module) => module.Comparables), {
+  ssr: false,
+  loading: () => <BlockLoading label="同业对比" />,
+});
+const MetricGrid = dynamic(() => import('./blocks/MetricsBlock').then((module) => module.MetricGrid), {
+  ssr: false,
+  loading: () => <BlockLoading label="指标" />,
+});
+const ScenarioTable = dynamic(() => import('./blocks/ScenarioTable').then((module) => module.ScenarioTable), {
+  ssr: false,
+  loading: () => <BlockLoading label="情景表" />,
+});
+const DataTable = dynamic(() => import('./blocks/TableBlock').then((module) => module.DataTable), {
+  ssr: false,
+  loading: () => <BlockLoading label="表格" />,
+});
 
 /**
  * ★机构级 §15.2 / §11.2：三个**重**块渲染器是独立 async chunk。
  *
- * 首屏预算只剩 0.6 KB（实测 249.4 / 250）。把矩阵、双轴权益图、结论卡静态 import
- * 进来会让 `/[symbol]` 首屏直接超预算（实测 +4.2 KB，闸门红）。而它们只在特定块
- * 出现时才有用，普通报告一个字节都不该为它们付出 —— 与 `BandChart` /
- * `BlockFootnote` 同一条判据（`check-bundle.mjs` 的懒加载边界）。
+ * 把矩阵、双轴权益图、结论卡静态 import 进来会让 `/[symbol]` 首屏直接超预算
+ * （实测 +4.2 KB，闸门红）。而它们只在特定块出现时才有用，普通报告一个字节都不该
+ * 为它们付出 —— 与 `BandChart` / `BlockFootnote` 同一条判据（`check-bundle.mjs`
+ * 的懒加载边界）。
  *
- * `ScenarioTable` 保持静态：它是 `scenario` 块的**既有**分派目标（旧实现本来就在
- * 首屏里），换成懒加载会让老报告多一次"情景表加载中…"的闪烁，也破坏既有同步断言。
+ * `ScenarioTable` 同样已经是 async chunk（见文件顶部）：`/[symbol]` 首屏实测 246.2
+ * / 250 kB（gzip），块渲染器全部按需加载后不再为"读者没滚到的块"付字节。
  *
  * 打印与导出不受影响：读者按下打印时页面早已水合完成，`next/dynamic` 的 chunk 已到位。
  */

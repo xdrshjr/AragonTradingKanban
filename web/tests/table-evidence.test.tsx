@@ -50,10 +50,10 @@ describe('系统事实表的「系统计算」角标', () => {
     expect(screen.queryByTestId('evidence-badge')).not.toBeInTheDocument();
   });
 
-  it('经 ReportRenderer：块 id 的章节前缀决定是否挂角标', () => {
+  it('经 ReportRenderer：块 id 的章节前缀决定是否挂角标', async () => {
     const block = scoreTable(`${CAPTION_PREFIX}x`);
     render(<ReportRenderer blocks={[block]} blockIds={['technicals#0']} />);
-    expect(screen.getByTestId('evidence-badge')).toBeInTheDocument();
+    expect(await screen.findByTestId('evidence-badge')).toBeInTheDocument();
   });
 });
 

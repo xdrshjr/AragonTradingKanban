@@ -98,6 +98,18 @@ def history(monkeypatch):
     return module
 
 
+@pytest.fixture()
+def chart_clock(monkeypatch):
+    """把 `chart_history` 的时钟钉在 `NOW`（与 `history()` 助手同一口径）。
+
+    `short_series()` 的日期是写死的 2026-11-02..11-11，而走 HTTP 的用例没有钉时钟：
+    `range=1m` 的裁切窗口是「真实当前时刻 − 30 天」，日历一过 2026-12-11 这 10 根就
+    整体落在窗口之外 ⇒ `chart.stats == []`。钉住时钟后裁切窗口与夹具日期重新自洽，
+    用例测的仍然是它原本要测的东西（长度对齐 / 旧契约兼容）。
+    """
+    return history(monkeypatch)
+
+
 def load(session, instrument, monkeypatch, **request):
     module = history(monkeypatch)
     return asyncio.run(module.load_chart_bars(
@@ -158,7 +170,7 @@ def test_studio_series_align_with_stats(client, stub, instrument) -> None:
 
 
 def test_studio_series_align_with_stats_on_short_history(
-    client, stub, instrument,
+    client, stub, instrument, chart_clock,
 ) -> None:
     """短历史（ADX 未预热）时长度对齐成立，证明对齐逻辑本身没有错位。"""
     stub.rows = short_series()
@@ -240,7 +252,7 @@ def test_empty_display_slice_has_fifteen_empty_arrays(
 
 
 def test_response_without_studio_still_passes_old_validation(
-    client, stub, instrument,
+    client, stub, instrument, chart_clock,
 ) -> None:
     """模拟旧服务：摘掉 `indicatorStudio` 后仍通过引入前的契约校验。"""
     stub.rows = short_series()

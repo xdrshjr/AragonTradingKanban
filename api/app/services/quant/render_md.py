@@ -12,6 +12,8 @@ import json
 from collections.abc import Mapping
 from typing import Any
 
+from .forecast import calibration_layers
+
 MAX_BYTES = 6 * 1024
 DASH = "—"
 BASIS_TEXT = {"ma60": "MA60", "ma120": "MA120", "high52w": "52周高点", "low52w": "52周低点"}
@@ -130,9 +132,20 @@ def _assumption_lines(facts: Mapping) -> list[str]:
     if "paths" in a:
         lines.append(
             f"预测：FHS-GARCH(1,1) 固定参数 α={_num(a['alpha'])}、β={_num(a['beta'])}，"
-            f"{a['paths']} 路径，中性漂移，种子由标的与最后交易日决定，可复现。"
+            f"{a['paths']} 路径，{_drift_label(facts)}，种子由标的与最后交易日决定，可复现。"
         )
     return lines
+
+
+def _drift_label(facts: Mapping) -> str:
+    """漂移口径的一句话：有受限漂移时用 `facts.forecast.note`（非承诺），否则写“中性漂移”。
+
+    文案只来自 `forecast.DRIFT_NOTE` 或字面量“中性漂移”，不含数字，因此不会成为
+    不可溯源的数字声明（接地门禁据此判定）。
+    """
+    forecast = facts.get("forecast")
+    note = forecast.get("note") if isinstance(forecast, Mapping) else None
+    return str(note) if note else "中性漂移"
 
 
 def _forecast_part(facts: Mapping) -> list[str]:
@@ -141,7 +154,7 @@ def _forecast_part(facts: Mapping) -> list[str]:
         return ["## 5 概率预测", "数据不足：日线少于 60 根，不提供预测。"]
     short = "；样本偏短" if forecast.get("shortHistory") else ""
     lines = [
-        f"## 5 概率预测（S0={_price(forecast['s0'])}；中性漂移；{forecast['paths']} 路径；"
+        f"## 5 概率预测（S0={_price(forecast['s0'])}；{_drift_label(facts)}；{forecast['paths']} 路径；"
         f"年化波动 {_pct(forecast['sigmaAnnual'])}{short}）",
         "期限｜P5｜P25｜P50｜P75｜P95｜上涨概率｜VaR95｜CVaR95｜触及+10%/-10%",
     ]
@@ -188,24 +201,35 @@ def _fusion_part(facts: Mapping, *, compact_ladder: bool) -> list[str]:
     if ladder:
         keep = {10, -10, 20, -20} if compact_ladder else None
         scope = "（精简为 ±10% / ±20%）" if compact_ladder else ""
-        lines.append(f"目标空间对照（6 个月，中性漂移，价位为 S0 的固定涨跌幅档，不是目标价）{scope}："
-                     + _ladder_text(ladder, keep=keep))
+        # 漂移口径必须与第 5 段**同一个**来源：ladder 与 fan 出自同一批带漂移的模拟路径，
+        # 这里再写“中性漂移”会让同一份 quant.md 出现互相矛盾的两次口径。
+        lines.append(f"目标空间对照（6 个月，{_drift_label(facts)}，价位为 S0 的固定涨跌幅档，"
+                     f"不是目标价）{scope}：" + _ladder_text(ladder, keep=keep))
     if facts.get("scenario"):
         lines.append(_scenario_text(facts["scenario"]))
     return lines
 
 
 def _calibration_part(facts: Mapping) -> list[str]:
+    """校准自检段：每层名义覆盖率与它自己的覆盖字段一一对应（`CALIB_LAYER_KEYS`）。
+
+    层映射的唯一真源是 `forecast.calib_layers`（95→cover95 / 80→cover80 / 50→cover50）。
+    历史上这里按下标取 `levels[:2]`，当 `levels` 升到 `(95, 80, 50)` 时把 `cover80`
+    错标成 95% 覆盖——正是“标签与字段错位”的 bug；现在逐层查表，字段缺值写 `—`，
+    绝不把某一层的覆盖率安到另一层的名义覆盖率上。
+    """
     cal = facts.get("calibration")
     if not cal:
         return []
     if cal["status"] != "ok":
         return [f"## 7 校准自检（h={cal['h']}）：{cal['text']}"]
-    # 名义覆盖率取自 facts（CALIB_LEVELS），不在渲染层写死数字，否则无法溯源。
-    level80, level50 = (cal.get("levels") or (80, 50))[:2]
+    layers = calibration_layers(cal)
+    rendered = "，".join(
+        f"{layer['level']}% 区间覆盖 {_pct(cal.get(layer['coverKey']))}"
+        for layer in layers
+    )
     return [f"## 7 校准自检（h={cal['h']}，名义起点 {cal['origins']}，窗口重叠）："
-            f"{level80}% 区间覆盖 {_pct(cal['cover80'])}，"
-            f"{level50}% 区间覆盖 {_pct(cal['cover50'])}，{cal['text']}"]
+            f"{rendered}，{cal['text']}"]
 
 
 def _ledger_row_text(row: Mapping) -> str:
@@ -264,6 +288,11 @@ def render_quant_md(quant: Mapping, *, max_bytes: int = MAX_BYTES) -> str:
 
 
 def quant_json(quant: Mapping) -> str:
-    """审计 / 重放用的全量（含 plot）；`allow_nan=False` 保证产物是合法 JSON。"""
-    return json.dumps(quant, ensure_ascii=False, indent=1, allow_nan=False)
+    """审计 / 重放用的全量（含 plot）；`allow_nan=False` 保证产物是合法 JSON。
+
+    用**紧凑**分隔符而不是 `indent=1`：48 KB 的审计体积是契约（spec §9.1），
+    而缩进空白实测占了约 1/3 体积——同内容下紧凑写法留出充足余量，读者侧也只是
+    `json.loads` 消费，不依赖排版。确定性不变（同一对象逐字节一致）。
+    """
+    return json.dumps(quant, ensure_ascii=False, separators=(",", ":"), allow_nan=False)
 

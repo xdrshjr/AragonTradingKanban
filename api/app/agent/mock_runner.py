@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import Any
 
 from ..logging import get_logger
-from ..services.report_indicator_studio import cross_validation
+from .cross_validation import cross_validation
 from .mock_depth import depth_sections, load_depth_files
 from .runner_base import AgentError, AgentEvent, AgentEventType, AgentRequest, AgentResult, AgentUsage
 

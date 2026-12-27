@@ -101,7 +101,12 @@ def test_report_and_exports_keep_the_frozen_daily_observations(session, instrume
     facts = frozen["marketSignals"]["observations"]
     blocks = next(s["blocks"] for s in doc["sections"] if s["id"] == "thesis")
     # 研报深度化（research-report-depth）：默认开启八章（原五章 + technicals/news/outlook）。
-    assert len(doc["sections"]) == 8
+    # ★WP-quality ③：机构级三域改为并行 + 每域独立超时后，`professional` 载荷确实会被
+    # 装配出来（`snapshot_depth_level()` 的 level 2 判据成立，`REPORT_DEPTH_LEVEL` 默认 2），
+    # 于是章节数是 **12**（八章 + macro/peers/flows/disclosure）。此前这一步因为 6 秒
+    # 串行超时必然拿不到载荷、档位停在 1，所以只出 8 章——那是缺陷不是契约。
+    assert len(doc["sections"]) == 12
+    assert "outlook" in [s["id"] for s in doc["sections"]]
     callout, = [b for b in blocks if b.get("title") == "量价与风险"]
     assert callout["tone"] == "insight" and callout["text"].endswith("[S2]")
     table, = [b for b in blocks if b.get("caption", "").startswith("量价读数｜")]

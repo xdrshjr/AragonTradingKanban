@@ -69,13 +69,13 @@ function Harness({ onParentKeyDown }: { onParentKeyDown: () => void }) {
 }
 
 describe('ReadingView · 全文视图', () => {
-  it('把每一章都渲染进同一根连续列里', () => {
+  it('把每一章都渲染进同一根连续列里', async () => {
     const { container } = render(<ReadingView reportId="rp_1" doc={DOC} />);
 
     expect(container.querySelectorAll('[data-reading-section]')).toHaveLength(DOC.sections.length);
     expect(screen.getByRole('heading', { level: 2, name: '核心逻辑' })).toBeInTheDocument();
     expect(screen.getByText(/营收同比 \+15\.2%/)).toBeInTheDocument();
-    expect(screen.getByText('直营占比 46%')).toBeInTheDocument();
+    expect(await screen.findByText('直营占比 46%')).toBeInTheDocument();
     expect(screen.getByText('当前 PE 处于近三年中位。')).toBeInTheDocument();
     // 空章节明说"没有内容"，而不是渲染一片空白让人以为坏了。
     expect(screen.getByText(copy.reading.emptySection)).toBeInTheDocument();
