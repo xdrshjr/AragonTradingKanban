@@ -16,6 +16,7 @@
 
 from __future__ import annotations
 
+import json
 import re
 import subprocess
 from pathlib import Path
@@ -227,6 +228,154 @@ def test_round_commit_is_a_plain_fast_forward_child() -> None:
     assert parents[1] == "9cae55c271266a056d66f4fe0eb918b2e5dc9aff", (
         f"{sha[:7]} 的父提交不是本轮起点 9cae55c，历史上被改写过或跳过了提交"
     )
+
+
+# ── ⑤ 跨模块边界：批注 / 阅读偏好 契约在三个真源之间一致 ─────────────────────────
+
+
+def test_annotation_routes_agree_across_router_policy_and_web_client() -> None:
+    """路由装饰器、策略表、前端客户端三处必须描述同一组批注路径。
+
+    这是本 WP 会「悄悄做坏」的类型：只改一处会得到「前端能发、后端 403」或
+    「后端有、策略表漏登记」这种在单元测试里全绿、上线才炸的缺口。
+    """
+    router = (REPO / "api/app/routers/annotations.py").read_text(encoding="utf-8")
+    declared = set(re.findall(r'@router\.\w+\(\s*"([^"]+)"', router))
+    assert declared == {
+        "/reports/{report_id}/annotations",
+        "/annotations/{annotation_id}",
+    }, f"路由声明与契约不符：{sorted(declared)}"
+
+    policy = (REPO / "api/app/security/policy.py").read_text(encoding="utf-8")
+    for path in declared:
+        assert f'"/api/v1{path}"' in policy or f'"{path}"' in policy, (
+            f"策略表未登记 {path}（默认拒绝会把它变成 403）"
+        )
+
+    dock = (REPO / "web/components/report/annotations/AnnotationDock.tsx").read_text(
+        encoding="utf-8"
+    )
+    for needle in (
+        "`/reports/${encodeURIComponent(reportId)}/annotations`",
+        "`/annotations/${encodeURIComponent(item.id)}`",
+    ):
+        assert needle in dock, f"AnnotationDock 的请求路径与后端路由不一致：缺 {needle}"
+    for method in ("'POST'", "'PATCH'", "'DELETE'"):
+        assert f"method: {method}" in dock, f"AnnotationDock 缺 {method}"
+
+
+def test_annotation_kind_set_and_columns_agree_between_model_migration_and_ui() -> None:
+    """`kind` 的两值集合与列集合在 ORM、迁移、路由 Literal、前端类型四处同一份。"""
+    model = (REPO / "api/app/models/annotation.py").read_text(encoding="utf-8")
+    migration = (
+        REPO / "api/app/db/migrations/versions/0019_report_annotations.py"
+    ).read_text(encoding="utf-8")
+    router = (REPO / "api/app/routers/annotations.py").read_text(encoding="utf-8")
+    dock = (REPO / "web/components/report/annotations/AnnotationDock.tsx").read_text(
+        encoding="utf-8"
+    )
+
+    assert 'ANNOTATION_KINDS = ("note", "bookmark")' in model
+    assert "kind IN ('note','bookmark')" in migration
+    assert 'Literal["note", "bookmark"]' in router
+    assert "type AnnotationKind = 'note' | 'bookmark'" in dock
+
+    model_columns = re.findall(r"^\s{4}(\w+):\s*Mapped", model, re.M)
+    migration_columns = re.findall(r'sa\.Column\(\s*"(\w+)"', migration)
+    assert model_columns == migration_columns == [
+        "id", "user_id", "report_id", "block_id", "kind", "quote", "body", "created_at",
+    ], f"ORM 列 {model_columns} != 迁移列 {migration_columns}"
+
+
+def test_reader_prefs_keys_and_css_vars_are_consumed_by_the_stylesheet() -> None:
+    """排版偏好写的 localStorage 键与四个 CSS 变量必须被样式表真的消费。
+
+    变量名对不上时偏好"保存成功但版面不变"，只有跨 `readingPrefs.ts` ↔
+    `globals.css` 的断言能挡住这种沉默失效。
+    """
+    prefs = (REPO / "web/lib/readingPrefs.ts").read_text(encoding="utf-8")
+    css = (REPO / "web/app/globals.css").read_text(encoding="utf-8")
+    assert "READER_PREFS_KEY = 'aragon.reader.prefs.v1'" in prefs
+    assert "READER_SCROLL_KEY = 'aragon.reader.scroll.v1'" in prefs
+    for var in (
+        "--report-font-size",
+        "--report-line-height",
+        "--report-max-width",
+        "--report-shell-width",
+    ):
+        assert var in prefs, f"readingPrefs.ts 缺 CSS 变量名 {var}"
+        assert f"var({var}" in css, f"globals.css 未消费 {var}（偏好会静默失效）"
+
+    report_panel = (REPO / "web/components/report/ReportPanel.tsx").read_text(
+        encoding="utf-8"
+    )
+    for component in ("ReadingControls", "SelectionAsk", "AnnotationDock"):
+        assert component in report_panel, f"ReportPanel 未挂载 {component}"
+
+
+# ── ⑥ 跨模块边界：门禁范围与提交范围 ────────────────────────────────────────────
+
+
+def test_code_budget_scans_api_tests_and_round_files_stay_under_the_cap() -> None:
+    """`api/tests` 已进尺寸门禁扫描范围，且本轮新增文件都 ≤800 行、未进基线。"""
+    budget = (REPO / "scripts/check-code-budget.mjs").read_text(encoding="utf-8")
+    m = re.search(r"SOURCE_ROOTS\s*=\s*\[([^\]]+)\]", budget)
+    assert m, "找不到 SOURCE_ROOTS"
+    roots = re.findall(r"'([^']+)'", m.group(1))
+    assert roots == ["api/app", "api/tests", "web"], f"扫描范围被改回漏检状态：{roots}"
+
+    baseline = json.loads(
+        (REPO / "scripts/code-budget-baseline.json").read_text(encoding="utf-8")
+    )["allowed"]
+    for path in ROUND_DELIVERABLES:
+        source = REPO / path
+        lines = len(source.read_text(encoding="utf-8").splitlines())
+        assert lines <= 800, f"{path} 有 {lines} 行，超过单文件 800 行门槛"
+        assert not any(entry.endswith(path) for entry in baseline), (
+            f"本轮新增文件 {path} 不得进技术债基线"
+        )
+
+
+def test_round_commit_touches_only_owned_paths_and_no_runtime_artifacts() -> None:
+    """本轮提交只碰 WP 拥有的目录，且不含二进制产物、删除或改名。"""
+    files = _git("show", "--name-only", "--format=", "3443709").split()
+    assert files, "找不到本轮提交 3443709"
+    assert len(_git("show", "--name-only", "--format=", "3443709").splitlines()) > 80, (
+        "本轮提交的文件数明显少于交付清单"
+    )
+    owned = ("api/", "web/", "deploy/", "scripts/", "tests/")
+    stray = [p for p in files if not p.startswith(owned)]
+    assert stray == [], f"本轮提交夹带了 WP 所有权之外的路径：{stray}"
+
+    numstat = _git("show", "--numstat", "--format=", "3443709").splitlines()
+    binary = [r.split("\t")[-1] for r in numstat if r.strip() and r.split("\t")[0] == "-"]
+    assert binary == [], f"本轮提交混进二进制产物：{binary}"
+
+    for flag in ("D", "R", "C"):
+        deleted = _git("diff", "--diff-filter=" + flag, "--name-only", "9cae55c..3443709")
+        assert deleted.split() == [], f"本轮提交出现 {flag} 类改动：{deleted.split()}"
+
+
+def test_push_history_is_a_linear_fast_forward_from_the_round_base() -> None:
+    """两个提交都是 9cae55c 之上的单亲快进，origin 的 reflog 只有 push 没有改写。"""
+    base = "9cae55c271266a056d66f4fe0eb918b2e5dc9aff"
+    assert _git("rev-list", "--merges", "9cae55c..HEAD").split() == [], "历史里出现 merge 提交"
+
+    # 9cae55c 之后每个提交都必须是单亲（无 merge、无 rebase 造成的双亲）。
+    for sha in _git("rev-list", "9cae55c..HEAD").split():
+        parents = _git("rev-list", "--parents", "-n", "1", sha).split()
+        assert len(parents) == 2, f"{sha[:7]} 不是单亲提交（parents={parents[1:]}）"
+
+    chain = [("3443709", base), ("3af6056", "3443709")]
+    for child, parent in chain:
+        parents = _git("rev-list", "--parents", "-n", "1", child).split()
+        assert len(parents) == 2, f"{child} 不是单亲提交"
+        assert parents[1].startswith(parent), f"{child} 的父提交不是 {parent}"
+
+    reflog = _git("reflog", "show", "origin/master")
+    pushes = [ln for ln in reflog.splitlines() if "update by push" in ln]
+    assert len(pushes) >= 2, "远端跟踪引用的更新方式不是 push"
+    assert "commit:" not in reflog and "rebase" not in reflog, "origin/master 上出现改写历史痕迹"
 
 
 def test_worktree_has_no_uncommitted_changes_besides_this_test_file() -> None:
